@@ -10,7 +10,11 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-/** The backlog's single-threaded dispatcher. The IDE adapter serializes all calls on the EDT. */
+/**
+ * The backlog's single-threaded dispatcher. The IDE adapter serializes every
+ * call on the EDT, with one exception: {@link Attempt#prepared} may arrive
+ * off the EDT and only writes the attempt's {@code volatile} session field.
+ */
 final class BacklogDispatch<T, S> {
     private final Function<T, String> identity;
     private final Map<String, Attempt<T, S>> claimed = new HashMap<>();
