@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -36,7 +37,11 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
 
     /** Coalescing window for change notifications. */
     public static final long COALESCE_MILLIS = 150;
-    /** 128 settled + 32 unfinished: the store's own bound. */
+    /**
+     * 128 settled + 32 unfinished: the store's own bound. The mirror's
+     * eviction budget only; UI budgets (transcript turns, open composers)
+     * are their own constants.
+     */
     static final int MAX_ROWS = 160;
     private static final int MAX_NOTICES = 8;
 
@@ -127,6 +132,15 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
             }
             out.sort(Comparator.comparingLong((Row x) -> x.record().acceptanceSequence()));
             return out;
+        }
+    }
+
+    /** A live block follows its exact turn without sorting or copying checkout history. */
+    Optional<Row> row(String root, String id) {
+        synchronized (lock) {
+            Root r = roots.get(root);
+            Item item = r == null ? null : r.items.get(id);
+            return item == null || item.record == null ? Optional.empty() : Optional.of(row(item));
         }
     }
 

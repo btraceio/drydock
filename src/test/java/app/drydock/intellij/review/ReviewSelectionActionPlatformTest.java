@@ -9,14 +9,17 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 /** The review diff's selection action: registered in the diff editor's popup, shown only in a review diff. */
 public class ReviewSelectionActionPlatformTest extends BasePlatformTestCase {
@@ -30,11 +33,11 @@ public class ReviewSelectionActionPlatformTest extends BasePlatformTestCase {
                 .map(child -> ActionManager.getInstance().getId(child)).toList();
         assertTrue(ids.toString(), ids.contains("Drydock.Review.CommentOnSelection"));
         assertEquals("Ask follows Comment", ids.indexOf("Drydock.Review.CommentOnSelection") + 1,
-                ids.indexOf("Drydock.Review.AskAboutSelection"));
+                ids.indexOf("Drydock.EditorAsk.Ask"));
     }
 
     public void testItShowsOnlyInADrydockReviewDiffWithAnEditor() {
-        AnAction action = new ReviewSelectionAction.Comment();
+        AnAction action = new ReviewSelectionAction();
         Editor editor = EditorFactory.getInstance().createViewer(EditorFactory.getInstance().createDocument("a\n"),
                 getProject());
         try {
@@ -49,7 +52,37 @@ public class ReviewSelectionActionPlatformTest extends BasePlatformTestCase {
         }
     }
 
+    public void testAskAgentRequiresALocalDrydockReviewButCommentDoesNot() {
+        AnAction ask = ActionManager.getInstance().getAction("Drydock.EditorAsk.Ask");
+        assertEquals("Ask Agent…", ask.getTemplatePresentation().getText());
+        Editor editor = EditorFactory.getInstance().createViewer(EditorFactory.getInstance().createDocument("a\n"),
+                getProject());
+        try {
+            var plan = new ReviewDiffRequests.Plan("a\n", "a\n", List.of(), Side.RIGHT, 0);
+            SimpleDiffRequest local = request();
+            ReviewDiffRequests.applyUserData(local, new ReviewDiffRequests.RequestContext("A.java", plan,
+                    Optional.empty(), Optional.of(new ReviewDiffRequests.AskSource(Path.of("/review"),
+                            Path.of("/repo"), "Old.java", "A.java"))));
+            SimpleDiffRequest other = request();
+            ReviewDiffRequests.applyUserData(other, new ReviewDiffRequests.RequestContext("A.java", plan));
+            editor.getSelectionModel().setSelection(0, 1);
+            assertTrue(ReviewAskSelection.refusal(local, editor).isEmpty());
+            assertTrue(presentation(ask, local, editor).isVisible());
+            var remote = presentation(ask, other, editor);
+            assertFalse("remote or unbound review", remote.isEnabled());
+            assertEquals("Ask Agent needs a locally checked-out review", remote.getDescription());
+            assertFalse("ordinary diff", presentation(ask, request(), editor).isVisible());
+            assertTrue(visible(new ReviewSelectionAction(), other, editor));
+        } finally {
+            EditorFactory.getInstance().releaseEditor(editor);
+        }
+    }
+
     private boolean visible(AnAction action, SimpleDiffRequest request, Editor editor) {
+        return presentation(action, request, editor).isEnabledAndVisible();
+    }
+
+    private Presentation presentation(AnAction action, SimpleDiffRequest request, Editor editor) {
         SimpleDataContext.Builder data = SimpleDataContext.builder()
                 .add(CommonDataKeys.PROJECT, getProject())
                 .add(DiffDataKeys.DIFF_REQUEST, request);
@@ -58,7 +91,7 @@ public class ReviewSelectionActionPlatformTest extends BasePlatformTestCase {
         }
         AnActionEvent event = TestActionEvent.createTestEvent(action, data.build());
         action.update(event);
-        return event.getPresentation().isEnabledAndVisible();
+        return event.getPresentation();
     }
 
     private static SimpleDiffRequest request() {

@@ -1099,6 +1099,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // the removal action sits under several menu entries but is one
         // button (TaskActions.toolbarActions).
         toolbarActions.addAll(TaskActions.toolbarActions(taskActions));
+        toolbarActions.add(TaskActions.STOP_QA);
         toolbarActions.addSeparator();
         toolbarActions.add(GraphActions.viewToggle(inbox, this::viewState));
         toolbarActions.add(windowFocusAction());
@@ -1392,6 +1393,10 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             // actions, and the Tasks node offers New Task over the T18a
             // form and the task store's fresh re-read -- everything else
             // keeps the session-layer menu it had.
+            if (Boolean.TRUE.equals(e.getData(TaskActions.INBOX_QA_SELECTION))) {
+                return e.getData(TaskActions.INBOX_QA) == null ? AnAction.EMPTY_ARRAY
+                        : new AnAction[] { TaskActions.STOP_QA };
+            }
             AnAction[] mirrorMenu = TaskMirrorSelection.menu(e, delayedTaskActions);
             if (mirrorMenu != null) return mirrorMenu;
             AnAction[] graphMenu = GraphActions.menu(e, startGraph, delayedTaskActions);
@@ -1426,6 +1431,15 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
     @Override
     public void uiDataSnapshot(@NotNull DataSink sink) {
         sink.set(WORKTREE_REMOVAL_UI, this::worktreesRemoved);
+        List<InboxModel.Item> picked = inboxSelection();
+        if (picked.stream().anyMatch(item -> InboxList.qaRow(item).isPresent())) {
+            // A Q&A selection never exposes general task data to toolbars, menus or shortcuts.
+            sink.set(TaskActions.INBOX_QA_SELECTION, true);
+            if (picked.size() == 1) {
+                InboxList.qaRow(picked.getFirst()).ifPresent(row -> sink.set(TaskActions.INBOX_QA, row));
+            }
+            return;
+        }
         selected().ifPresent(node -> sink.set(SELECTED_NODE, node));
         // T20a: a task node is its own selection data -- the task-node
         // actions key on it; selected() answers only session-layer rows.

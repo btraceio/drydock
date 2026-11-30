@@ -20,18 +20,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.swing.SwingUtilities;
 
-import com.intellij.collaboration.ui.codereview.editor.EditorComponentInlaysUtilKt;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.editor.Inlay;
 import com.intellij.openapi.editor.RangeMarker;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.editor.ex.EditorEx;
-import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
@@ -43,7 +40,6 @@ import app.drydock.editorqa.EditorAskAnchorValidator.DocumentView;
 import app.drydock.editorqa.EditorAskAnchorValidator.TrackedUpdate;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.state.json.JsonValue;
-import kotlin.jvm.functions.Function1;
 
 /**
  * Shows each editor question as a foldable card below its last selected
@@ -71,7 +67,6 @@ import kotlin.jvm.functions.Function1;
 public final class EditorAskInlayPresenter implements AutoCloseable {
 
     private static final Logger LOG = System.getLogger(EditorAskInlayPresenter.class.getName());
-    private static final Function1<Inlay<?>, GutterIconRenderer> NO_GUTTER = inlay -> null;
 
     /** Where a file belongs: its canonical checkout and checkout-relative path. */
     public record Location(String checkout, String relativeFile) {
@@ -89,7 +84,7 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
         /** Persists the best-known anchor of {@code id}; may block, called off the EDT. */
         void persistAnchor(String checkout, String id, JsonValue anchor);
 
-        /** The "Open session" navigation for the exchange; EDT. */
+        /** Explicit History navigation for the exchange; EDT. */
         void openSession(Project project, EditorAskRecord record);
     }
 
@@ -101,10 +96,11 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
     private static final class Handle {
         final String id;
         EditorAskRecord record;
+        List<EditorAskRecord> records = List.of();
         RangeMarker marker;
         EditorAskAnchor anchor;
         EditorAskInlayCard card;
-        Runnable inlayRelease;
+        EditorAskInlayPlacement placement;
         int cardLine = -1;
         boolean verifying;
         boolean rejected;
@@ -135,6 +131,7 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
     private final Executor background;
     private final Executor edt;
     private final ZoneId zone;
+    private final EditorAskCollapseState collapse;
     private final Disposable lifetime = Disposer.newDisposable("editor-ask-presenter");
     private final EditorAskEditorObserver observer;
     private final Runnable removeModelListener;
@@ -143,25 +140,28 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
     private final AtomicBoolean refreshPending = new AtomicBoolean();
     private boolean closed;
     private boolean lifetimeDisposing;
+    private EditorAskThreads.Active active = (editor, start, end, path, side, records) -> false;
 
     /** The production presenter: platform editors, the EDT queue. Create on the EDT. */
     public static EditorAskInlayPresenter platform(
-            Project project, Disposable parent, EditorAskUiModel model, Source source, Executor background) {
+            Project project, Disposable parent, EditorAskUiModel model, Source source, Executor background,
+            EditorAskCollapseState collapse) {
         return new EditorAskInlayPresenter(project, parent, EditorAskEditorObserver.platformSources(), model,
                 source, background,
                 runnable -> ApplicationManager.getApplication().invokeLater(runnable, ModalityState.any()),
-                ZoneId.systemDefault());
+                ZoneId.systemDefault(), collapse);
     }
 
     public EditorAskInlayPresenter(Project project, Disposable parent, EditorAskEditorObserver.Sources sources,
                                    EditorAskUiModel model, Source source, Executor background, Executor edt,
-                                   ZoneId zone) {
+                                   ZoneId zone, EditorAskCollapseState collapse) {
         this.project = Objects.requireNonNull(project, "project");
         this.model = Objects.requireNonNull(model, "model");
         this.source = Objects.requireNonNull(source, "source");
         this.background = Objects.requireNonNull(background, "background");
         this.edt = Objects.requireNonNull(edt, "edt");
         this.zone = Objects.requireNonNull(zone, "zone");
+        this.collapse = Objects.requireNonNull(collapse, "collapse");
         Disposer.register(Objects.requireNonNull(parent, "parent"), lifetime);
         Disposer.register(lifetime, () -> {
             lifetimeDisposing = true;
@@ -176,33 +176,20 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
         observer.start(lifetime);
     }
 
-    // ---- adoption of a freshly captured selection --------------------------------
+    void activeThreads(EditorAskThreads.Active active) {
+        this.active = active;
+    }
 
-    /**
-     * Takes over the live marker of a just-captured selection for exchange
-     * {@code id} in {@code editor}, so the card follows the range from capture
-     * through the response. EDT. Returns false -- the caller keeps ownership of
-     * the snapshot -- if the editor is not attached or the ID is already held.
-     */
-    public boolean adopt(Editor editor, EditorAskCapture.Snapshot snapshot, Location where, String id) {
+    void refreshEditor(Editor editor) {
         State state = states.get(editor);
-        if (closed || state == null || state.disposed || state.handles.containsKey(id)) {
-            return false;
+        if (state != null) {
+            refresh(state);
         }
-        Handle handle = new Handle(id);
-        handle.marker = snapshot.marker();
-        try {
-            handle.anchor = EditorAskAnchor.capture(where.checkout(), where.relativeFile(), snapshot.document(),
-                    snapshot.range().startOffset(), snapshot.range().endOffset());
-        } catch (RuntimeException e) {
-            handle.rejected = true;
-        }
-        state.handles.put(id, handle);
-        if (state.location == null) {
-            state.location = where;
-        }
-        refreshLater();
-        return true;
+    }
+
+    private boolean showingInComposer(State state, Handle h) {
+        return h.marker != null && h.marker.isValid() && active.absorb(state.editor, h.marker.getStartOffset(),
+                h.marker.getEndOffset(), state.location.relativeFile(), null, h.records);
     }
 
     // ---- editor lifecycle --------------------------------------------------------
@@ -343,25 +330,28 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
         }
         Location where = state.location;
         Set<String> seen = new HashSet<>();
-        for (EditorAskUiModel.Row row : model.rows(where.checkout())) {
-            EditorAskRecord rec = row.record();
-            if (rec.isTab() || !where.relativeFile().equals(rec.relativeFile())) {
-                continue;
-            }
-            seen.add(rec.id());
-            Handle h = state.handles.get(rec.id());
-            if (h == null) {
-                h = new Handle(rec.id());
-                h.anchor = EditorAskAnchor.fromJson(rec.anchor()).orElse(null);
-                state.handles.put(rec.id(), h);
-            }
-            h.record = rec;
+        var rows = model.rows(where.checkout());
+        var groups = EditorAskThreads.source(rows, where.checkout(), where.relativeFile());
+        for (var records : groups) {
+            var first = records.getFirst();
+            seen.add(first.id());
+            Handle h = state.handles.computeIfAbsent(first.id(), id -> {
+                Handle created = new Handle(id);
+                created.anchor = EditorAskAnchor.fromJson(first.anchor()).orElse(null);
+                return created;
+            });
+            h.records = List.copyOf(records);
+            h.record = records.getLast();
             if (h.rejected) {
                 continue;
             }
             if (h.card != null) {
-                h.card.update(rec);
-            } else if (!h.verifying) {
+                if (showingInComposer(state, h)) {
+                    removeCard(h);
+                } else {
+                    h.card.update(records);
+                }
+            } else if (!h.verifying && !showingInComposer(state, h)) {
                 verify(state, h);
             }
         }
@@ -444,6 +434,10 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
             reject(h);
             return;
         }
+        if (showingInComposer(state, h)) {
+            removeCard(h);
+            return;
+        }
         Document doc = editor.getDocument();
         int line = doc.getLineNumber(
                 EditorAskAnchorValidator.cardLineOffset(h.marker.getStartOffset(), h.marker.getEndOffset()));
@@ -451,20 +445,43 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
             return;
         }
         removeCard(h);
-        EditorAskRecord rec = h.record;
-        EditorAskInlayCard card = new EditorAskInlayCard(rec, zone, () -> source.openSession(project, h.record));
-        Inlay<?> inlay = EditorComponentInlaysUtilKt.insertComponentAfter(editor, line, card, 0, NO_GUTTER);
-        if (inlay == null) {
-            card.dispose();
-            return;
-        }
+        String heading = EditorAskThreadPanel.heading(state.location.relativeFile(),
+                doc.getLineNumber(h.marker.getStartOffset()), line, null);
+        EditorAskInlayCard card = new EditorAskInlayCard(heading, h.records, zone,
+                () -> source.openSession(project, h.record),
+                () -> {
+                    if (h.marker != null && h.marker.isValid()) {
+                        EditorAskAction.beginFollowUp(project, editor, h.marker.getStartOffset(), h.marker.getEndOffset(),
+                                h.record);
+                    }
+                }, () -> setCollapsed(h, true));
         h.card = card;
         h.cardLine = line;
-        h.inlayRelease = () -> {
-            if (inlay.isValid()) {
-                inlay.dispose();
+        h.placement = new EditorAskInlayPlacement(editor);
+        card.resizeWith(h.placement::updateSize);
+        if (!setPlacement(h, h.records.stream().anyMatch(r -> collapse.isCollapsed(r.id())))) {
+            removeCard(h);
+        }
+    }
+
+    private void setCollapsed(Handle h, boolean hidden) {
+        if (h.card != null && h.marker != null && h.marker.isValid() && setPlacement(h, hidden)) {
+            collapse.set(h.records.stream().map(EditorAskRecord::id).toList(), hidden);
+            if (!hidden) {
+                h.card.focusCollapse();
             }
-        };
+        }
+    }
+
+    /** A failed mount drops the card, so no unmounted card lingers; the next refresh may place it again. */
+    private boolean setPlacement(Handle h, boolean hidden) {
+        try {
+            return hidden ? h.placement.collapse(h.cardLine, () -> setCollapsed(h, false))
+                    : h.placement.expand(h.cardLine, h.card, h.marker.getStartOffset(), h.marker.getEndOffset());
+        } catch (RuntimeException | Error e) {
+            removeCard(h);
+            throw e;
+        }
     }
 
     private void removeCard(Handle h) {
@@ -472,12 +489,12 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
             h.card.dispose();
             h.card = null;
         }
-        Runnable release = h.inlayRelease;
-        h.inlayRelease = null;
+        EditorAskInlayPlacement placement = h.placement;
+        h.placement = null;
         h.cardLine = -1;
-        if (release != null) {
+        if (placement != null) {
             try {
-                release.run();
+                placement.clear();
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "card release failed", e);
             }
@@ -557,16 +574,18 @@ public final class EditorAskInlayPresenter implements AutoCloseable {
         TrackedUpdate update = new TrackedUpdate(view(state), h.marker.getStartOffset(), h.marker.getEndOffset());
         EditorAskAnchor before = h.anchor;
         String checkout = state.location.checkout();
+        List<String> ids = h.records.stream().map(EditorAskRecord::id).toList();
         background(() -> EditorAskAnchorValidator.retrack(before, update).ifPresent(anchor -> {
             if (!anchor.equals(before)) {
-                persistNow(checkout, h.id, anchor);
+                ids.forEach(id -> persistNow(checkout, id, anchor));
             }
         }));
     }
 
     private void persist(State state, Handle h, EditorAskAnchor anchor) {
         String checkout = state.location.checkout();
-        background(() -> persistNow(checkout, h.id, anchor));
+        List<String> ids = h.records.stream().map(EditorAskRecord::id).toList();
+        background(() -> ids.forEach(id -> persistNow(checkout, id, anchor)));
     }
 
     private void persistNow(String checkout, String id, EditorAskAnchor anchor) {

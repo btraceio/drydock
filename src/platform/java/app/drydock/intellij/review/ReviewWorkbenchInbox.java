@@ -98,9 +98,8 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         void choose(WorkbenchState.InboxChoice choice);
 
         /**
-         * The composer was submitted with {@code text} (never blank); a
-         * comment carries the {@code severity} chosen for it, a question
-         * ignores it.
+         * The comment composer was submitted with {@code text} (never blank)
+         * and the reviewer's chosen {@code severity}.
          */
         CompletableFuture<Optional<String>> submit(Composer composer, String text, Severity severity);
 
@@ -120,21 +119,16 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     }
 
     /**
-     * What the composer writes: a comment on the selected lines, or a
-     * question about them, over a range already resolved within one hunk.
+     * The selected lines a comment will be anchored to, resolved within one hunk.
      */
-    record Composer(Mode mode, DiffSelection.Range range) {
-        enum Mode { COMMENT, ASK }
-
+    record Composer(DiffSelection.Range range) {
         Composer {
-            Objects.requireNonNull(mode, "mode");
             Objects.requireNonNull(range, "range");
         }
 
         /** The composer's title (pure): "Comment on A.java, lines 10–12". */
         String title() {
-            String verb = mode == Mode.COMMENT ? "Comment on " : "Ask about ";
-            return verb + range.file() + ", " + lines(range.startKey(), range.endKey());
+            return "Comment on " + range.file() + ", " + lines(range.startKey(), range.endKey());
         }
 
         /** The note under the title when the selection was cut at its hunk; empty otherwise. */
@@ -142,15 +136,6 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
             return range.clamped()
                     ? Optional.of("The selection is cut at the end of its hunk: a review comment cannot span hunks.")
                     : Optional.empty();
-        }
-
-        String submitText() {
-            return mode == Mode.COMMENT ? "Add Comment" : "Ask Agent";
-        }
-
-        /** The same range in {@code other} mode. */
-        Composer as(Mode other) {
-            return new Composer(other, range);
         }
 
         private static String lines(String startKey, String endKey) {
@@ -165,8 +150,6 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         }
     }
 
-    static final String COMMENT_MODE = "Comment";
-    static final String ASK_MODE = "Ask the agent";
     static final String SEVERITY = "Severity:";
 
     private final Actions actions;
@@ -180,10 +163,7 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     private final JTextArea composerTitle = ReviewTypography.prose(ReviewTypography.Role.CARD_TITLE);
     private final JTextArea composerNote = ReviewTypography.prose(ReviewTypography.Role.META);
     final JBTextArea composerText = new JBTextArea(5, 20);
-    private final JButton composerSubmit = new JButton();
-    /** The composer's two ways to use a selection: a comment, or a question to the review's agent. */
-    final JRadioButton commentMode = new JRadioButton(COMMENT_MODE);
-    final JRadioButton askMode = new JRadioButton(ASK_MODE);
+    private final JButton composerSubmit = new JButton("Add Comment");
     /** A comment's severity, one chip each; Question until the reviewer picks another. */
     final Map<Severity, JRadioButton> severities = new EnumMap<>(Severity.class);
     private final JPanel severityRow = new JPanel(
@@ -251,15 +231,6 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     private void buildComposer() {
         ReviewTypography.applyFont(composerText, ReviewTypography.Role.BODY);
         composerText.setMargin(JBUI.insets(4, 6));
-        ButtonGroup modes = new ButtonGroup();
-        modes.add(commentMode);
-        modes.add(askMode);
-        commentMode.addActionListener(e -> switchMode(Composer.Mode.COMMENT));
-        askMode.addActionListener(e -> switchMode(Composer.Mode.ASK));
-        askMode.setToolTipText("Ask the review's agent about these lines; its answer arrives as a thread on them.");
-        JPanel modeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
-        modeRow.add(commentMode);
-        modeRow.add(askMode);
         ButtonGroup chips = new ButtonGroup();
         severityRow.add(ReviewTypography.label(SEVERITY, ReviewTypography.Role.META));
         for (Severity severity : Severity.values()) {
@@ -268,10 +239,6 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
             severities.put(severity, chip);
             severityRow.add(chip);
         }
-        JPanel choices = new JPanel(new VerticalLayout(ReviewTypography.XS));
-        choices.setOpaque(false);
-        choices.add(modeRow);
-        choices.add(severityRow);
         JButton cancel = new JButton("Cancel");
         cancel.addActionListener(e -> closeComposer());
         composerSubmit.addActionListener(e -> submitComposer());
@@ -282,7 +249,7 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         labels.setOpaque(false);
         labels.add(composerTitle);
         labels.add(composerNote);
-        labels.add(choices);
+        labels.add(severityRow);
         JBScrollPane text = new JBScrollPane(composerText);
         // An outlined field: the scroll pane's own border is invisible in the dark themes.
         text.setBorder(JBUI.Borders.compound(JBUI.Borders.empty(ReviewTypography.M, 0),
@@ -301,10 +268,8 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     void openComposer(Composer next) {
         requireEdt();
         composer = Objects.requireNonNull(next, "next");
-        commentMode.setSelected(next.mode() == Composer.Mode.COMMENT);
-        askMode.setSelected(next.mode() == Composer.Mode.ASK);
         severities.get(Severity.QUESTION).setSelected(true);
-        showMode(next);
+        composerTitle.setText(next.title());
         composerNote.setText(next.note().orElse(""));
         composerNote.setVisible(next.note().isPresent());
         composerSubmit.setEnabled(true);
@@ -314,22 +279,6 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         revalidate();
         composerText.requestFocusInWindow();
         composerChange.run();
-    }
-
-    /** The open composer, switched to {@code mode}: the same lines, the text kept. EDT. */
-    private void switchMode(Composer.Mode mode) {
-        if (composer != null && composer.mode() != mode) {
-            composer = composer.as(mode);
-            showMode(composer);
-        }
-    }
-
-    /** The title, the submit button and, for a comment, the severity chips of {@code current}. */
-    private void showMode(Composer current) {
-        composerTitle.setText(current.title());
-        composerSubmit.setText(current.submitText());
-        severityRow.setVisible(current.mode() == Composer.Mode.COMMENT);
-        revalidate();
     }
 
     /** The severity chip selected; Question when none is. */

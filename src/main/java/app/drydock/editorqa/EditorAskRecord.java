@@ -104,6 +104,15 @@ public record EditorAskRecord(
     }
 
     /**
+     * Whether {@code id} is a canonical exchange ID as {@link #newId()} mints
+     * it; false for null. The non-throwing form of {@link #parseId}, for
+     * lenient decoding of cosmetic state that merely refers to exchanges.
+     */
+    public static boolean isId(String id) {
+        return id != null && CANONICAL_ID.matcher(id).matches();
+    }
+
+    /**
      * The canonical parser: accepts only {@code editor-} followed by a
      * lowercase canonical UUID and returns the argument unchanged, so a
      * caller can compare IDs as plain strings. Spellings {@link UUID}
@@ -116,7 +125,7 @@ public record EditorAskRecord(
      */
     public static String parseId(String id) {
         Objects.requireNonNull(id, "id");
-        if (!CANONICAL_ID.matcher(id).matches()) {
+        if (!isId(id)) {
             throw new IllegalArgumentException("not a canonical editor-ask ID: " + id);
         }
         return id;

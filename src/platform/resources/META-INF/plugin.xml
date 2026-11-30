@@ -140,7 +140,6 @@
         <notificationGroup id="Drydock tasks" displayType="BALLOON"/>
         <!-- "Review posted on PR #n": the pull request lane's submit (W5e). -->
         <notificationGroup id="Drydock review" displayType="BALLOON"/>
-        <notificationGroup id="Drydock editor ask" displayType="BALLOON"/>
         <!-- "PR #n merged/closed - done with <session>?": the session Done
              offer (PullRequestDoneOffers). -->
         <notificationGroup id="Drydock pull requests" displayType="BALLOON"/>
@@ -234,28 +233,24 @@
                   topic="app.drydock.intellij.DrydockSessionsListener"/>
     </applicationListeners>
     <actions>
-        <!-- The review diff's selection actions (ReviewSelectionAction): the
-             composer in the workbench inbox, for the selected lines. -->
+        <!-- The review comment composer in the workbench inbox, for the selected lines. -->
         <action id="Drydock.Review.CommentOnSelection"
-                class="app.drydock.intellij.review.ReviewSelectionAction$Comment"
+                class="app.drydock.intellij.review.ReviewSelectionAction"
                 text="Comment on Selection"
                 description="Add a review comment on the selected lines of the diff">
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
         </action>
-        <action id="Drydock.Review.AskAboutSelection"
-                class="app.drydock.intellij.review.ReviewSelectionAction$Ask"
-                text="Ask Reviewer About Selection…"
-                description="Ask the review's agent about the selected lines; the answer arrives as a finding">
-            <add-to-group group-id="Diff.EditorPopupMenu" anchor="after"
-                          relative-to-action="Drydock.Review.CommentOnSelection"/>
-        </action>
-        <!-- Ask Agent: a question about the selected code in an ordinary
-             editor (not the diff popup, no review binding). -->
+        <!-- One Keymap action for the ordinary editor and tagged Drydock review diffs. -->
         <action id="Drydock.EditorAsk.Ask"
                 class="app.drydock.intellij.editorqa.EditorAskAction"
                 text="Ask Agent…"
                 description="Ask the agent about the selected code">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="Diff.EditorPopupMenu" anchor="after"
+                          relative-to-action="Drydock.Review.CommentOnSelection"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift Y"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt shift Y" replace-all="true"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt shift Y" replace-all="true"/>
         </action>
         <!-- Drydock is reached through its tool window, not a menu: New
              Session is outside it so the shortcut works anywhere, and the

@@ -57,8 +57,7 @@ public class ReviewWorkbenchInboxPlatformTest extends BasePlatformTestCase {
         @Override public void startReview(ReviewTabOpener.ReviewStart start) { calls.add("start " + start); }
         @Override public CompletableFuture<Optional<String>> submit(ReviewWorkbenchInbox.Composer c, String text,
                                                                     Severity severity) {
-            return record("submit " + c.mode() + " " + c.range().startKey() + " " + text
-                    + (c.mode() == ReviewWorkbenchInbox.Composer.Mode.COMMENT ? " " + severity : ""));
+            return record("submit COMMENT " + c.range().startKey() + " " + text + " " + severity);
         }
     };
 
@@ -194,7 +193,7 @@ public class ReviewWorkbenchInboxPlatformTest extends BasePlatformTestCase {
         ReviewWorkbenchInbox inbox = new ReviewWorkbenchInbox(actions, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
         try {
             ReviewWorkbenchInbox.Composer composer = new ReviewWorkbenchInbox.Composer(
-                    ReviewWorkbenchInbox.Composer.Mode.COMMENT, new DiffSelection.Range("A.java", "n10", "n12", false));
+                    new DiffSelection.Range("A.java", "n10", "n12", false));
             inbox.openComposer(composer);
             assertEquals(Optional.of(composer), inbox.composer());
 
@@ -210,13 +209,12 @@ public class ReviewWorkbenchInboxPlatformTest extends BasePlatformTestCase {
         }
     }
 
-    public void testTheComposerSwitchesToAQuestionAndACommentCarriesItsSeverity() {
+    public void testACommentCarriesItsSeverity() {
         next = CompletableFuture.completedFuture(Optional.empty());
         ReviewWorkbenchInbox inbox = new ReviewWorkbenchInbox(actions, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
         try {
             DiffSelection.Range range = new DiffSelection.Range("A.java", "n10", "n12", false);
-            inbox.openComposer(new ReviewWorkbenchInbox.Composer(ReviewWorkbenchInbox.Composer.Mode.COMMENT, range));
-            assertTrue(inbox.commentMode.isSelected());
+            inbox.openComposer(new ReviewWorkbenchInbox.Composer(range));
             assertTrue("Question until another is picked", inbox.severities.get(Severity.QUESTION).isSelected());
             inbox.severities.get(Severity.BLOCKING).doClick();
             inbox.composerText.setText("This leaks the stream.");
@@ -224,17 +222,6 @@ public class ReviewWorkbenchInboxPlatformTest extends BasePlatformTestCase {
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
             assertEquals(List.of("submit COMMENT n10 This leaks the stream. BLOCKING"), calls);
 
-            calls.clear();
-            inbox.openComposer(new ReviewWorkbenchInbox.Composer(ReviewWorkbenchInbox.Composer.Mode.COMMENT, range));
-            inbox.composerText.setText("Why is this cached?");
-            inbox.askMode.doClick();
-            assertEquals(Optional.of(new ReviewWorkbenchInbox.Composer(ReviewWorkbenchInbox.Composer.Mode.ASK, range)),
-                    inbox.composer());
-            assertFalse("a question has no severity", inbox.severities.get(Severity.NIT).getParent().isVisible());
-            assertEquals("the text is kept", "Why is this cached?", inbox.composerText.getText());
-            submitButton(inbox, "Ask Agent").doClick();
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-            assertEquals(List.of("submit ASK n10 Why is this cached?"), calls);
         } finally {
             Disposer.dispose(inbox);
         }
@@ -245,7 +232,7 @@ public class ReviewWorkbenchInboxPlatformTest extends BasePlatformTestCase {
         ReviewWorkbenchInbox inbox = new ReviewWorkbenchInbox(actions, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
         try {
             inbox.openComposer(new ReviewWorkbenchInbox.Composer(
-                    ReviewWorkbenchInbox.Composer.Mode.COMMENT, new DiffSelection.Range("A.java", "n10", "n10", false)));
+                    new DiffSelection.Range("A.java", "n10", "n10", false)));
             JBTextArea text = inbox.composerText;
             text.setText("Rename this.");
             submitButton(inbox, "Add Comment").doClick();

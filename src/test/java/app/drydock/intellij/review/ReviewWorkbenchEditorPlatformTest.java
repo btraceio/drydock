@@ -306,7 +306,6 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
 
             // A comment can start with no findings at all: the composer keeps the pane.
             inbox.openComposer(new ReviewWorkbenchInbox.Composer(
-                    ReviewWorkbenchInbox.Composer.Mode.COMMENT,
                     new DiffSelection.Range("A.java", "n10", "n12", false)));
             assertTrue("the composer needs its pane", !editor.inboxPane.isCollapsed());
             assertTrue(inbox.isVisible());

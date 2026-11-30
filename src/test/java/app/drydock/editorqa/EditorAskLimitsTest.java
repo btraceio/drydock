@@ -7,6 +7,7 @@ import app.drydock.editorqa.EditorAskLimits.RejectedInputException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -185,6 +186,16 @@ class EditorAskLimitsTest {
                 () -> EditorAskRecord.parseId("0f6a5cd2-1b3e-4c8d-9e2f-a1b2c3d4e5f6"));
         assertThrows(IllegalArgumentException.class, () -> EditorAskRecord.parseId("editor-nothex"));
         assertThrows(NullPointerException.class, () -> EditorAskRecord.parseId(null));
+    }
+
+    @Test
+    void isIdAgreesWithParseIdWithoutThrowing() {
+        assertTrue(EditorAskRecord.isId(EditorAskRecord.newId()));
+        assertTrue(EditorAskRecord.isId("editor-0f6a5cd2-1b3e-4c8d-9e2f-a1b2c3d4e5f6"));
+        assertFalse(EditorAskRecord.isId("editor-0F6A5CD2-1B3E-4C8D-9E2F-A1B2C3D4E5F6"));
+        assertFalse(EditorAskRecord.isId("editor-" + "x".repeat(36)), "the right length is not the right format");
+        assertFalse(EditorAskRecord.isId("editor-nothex"));
+        assertFalse(EditorAskRecord.isId(null));
     }
 
     @Test

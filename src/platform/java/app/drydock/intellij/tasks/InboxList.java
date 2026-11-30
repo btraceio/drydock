@@ -229,6 +229,9 @@ final class InboxList extends JBList<InboxList.Entry> {
                     case More more when event.getClickCount() == 1 -> toggleShowAll(more.group().kind());
                     case Row row -> {
                         Hit hit = hit(index, event.getPoint());
+                        if (qaRow(row.item()).isPresent()) {
+                            return; // Q&A is operated through the inline block; the row offers only Stop.
+                        }
                         if (event.getClickCount() == 1 && hit == Hit.PULL_REQUEST) {
                             actions.openPullRequest(row.item());
                         } else if (event.getClickCount() == 1 && hit == Hit.TAG) {
@@ -258,7 +261,11 @@ final class InboxList extends JBList<InboxList.Entry> {
                     case Header header -> toggleCollapsed(header.group().kind());
                     case GraphHeader header -> toggleGraph(header.graph());
                     case More more -> toggleShowAll(more.group().kind());
-                    case Row row -> actions.activate(row.item());
+                    case Row row -> {
+                        if (qaRow(row.item()).isEmpty()) {
+                            actions.activate(row.item());
+                        }
+                    }
                 }
                 event.consume();
             }
@@ -696,6 +703,10 @@ final class InboxList extends JBList<InboxList.Entry> {
                 .filter(part -> part.role() == SessionBabysit.Role.WATCHED && part.needsHuman()).isPresent();
     }
 
+    static Optional<TaskRow> qaRow(Item item) {
+        return session(item).filter(task -> task.session().editorQa());
+    }
+
     private static Optional<TaskRow> session(Item item) {
         return item instanceof SessionItem session ? Optional.of(session.row()) : Optional.empty();
     }
@@ -711,6 +722,9 @@ final class InboxList extends JBList<InboxList.Entry> {
         return switch (item) {
             case SessionItem session -> {
                 TaskRow task = session.row();
+                if (task.session().editorQa()) {
+                    yield Optional.empty();
+                }
                 if (task.session().targetPullRequest().isPresent()) {
                     var target = task.session().targetPullRequest().get();
                     var kind = task.branchPullRequest()

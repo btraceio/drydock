@@ -10,6 +10,7 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PrLink;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionActivity;
+import app.drydock.domain.ManagedAgentSession.SessionPurpose;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.git.GhCliService;
@@ -77,12 +78,20 @@ class InboxModelTest {
 
     private static TaskRow session(String name, boolean running, Optional<SessionActivity> activity,
                                    boolean flagged, Instant opened) {
+        return session(name, running, activity, flagged, opened, false);
+    }
+
+    private static TaskRow session(String name, boolean running, Optional<SessionActivity> activity,
+                                   boolean flagged, Instant opened, boolean qa) {
         ManagedAgentSession session = new ManagedAgentSession(ManagedSessionId.newId(), RepositoryId.newId(), name,
                 AgentBinding.unlaunched(AgentKind.CLAUDE), new SessionWorkspace(
                         Path.of("/tmp", "inbox-" + name.replace(' ', '-')).toAbsolutePath(), Optional.empty(),
                         false),
                 running ? SessionStatus.RUNNING : SessionStatus.INACTIVE, opened, opened, Optional.empty(),
                 PrLink.none(), false, Optional.empty(), false).withFlagged(flagged);
+        if (qa) {
+            session = session.withPurpose(SessionPurpose.EDITOR_QA);
+        }
         return new TaskRow(session, activity, running, Optional.empty(), TaskPlacement.of(running,
                 Optional.empty(), Optional.empty(), session.workingDirectory(), Optional.empty()),
                 session.readOnly(), false);
@@ -422,6 +431,43 @@ class InboxModelTest {
                 "a stopped session's leftover attention is not Needs you");
         assertEquals(List.of("Done now"), titles(inbox, GroupKind.DONE), "only done with a done_at today");
         assertEquals("Done today", inbox.groups().getLast().label());
+    }
+
+    @Test
+    void onlyLiveQaAppearsInItsOwnGroupEvenWhenFlaggedOrWaiting() {
+        alphaRows.add(session("Q&A waiting", true, Optional.of(SessionActivity.NEEDS_ATTENTION), true, NOW, true));
+        alphaRows.add(session("Q&A stopped", false, Optional.empty(), true, NOW, true));
+        alphaRows.add(running("Working", NOW));
+        alphaRows.add(session("Stopped", false, Optional.empty(), false, NOW));
+
+        var built = inbox(Query.NONE);
+        assertEquals(List.of(GroupKind.RUNNING, GroupKind.QA, GroupKind.IDLE), kinds(built));
+        assertEquals(List.of("Working"), titles(built, GroupKind.RUNNING));
+        assertEquals(List.of("Q&A waiting"), titles(built, GroupKind.QA));
+        assertEquals(List.of("Stopped"), titles(built, GroupKind.IDLE));
+        assertEquals(List.of(), kinds(inbox(new Query(Optional.empty(), "is:flagged"))));
+        assertEquals(List.of(GroupKind.QA), kinds(inbox(new Query(Optional.empty(), "is:qa"))));
+    }
+
+    /** A Q&A row keeps its own group but answers the session terms it satisfies, like a flagged session. */
+    @Test
+    void qaRowsAnswerIsRunningAndIsNeedsFromTheirOwnGroup() {
+        alphaRows.add(session("Q&A waiting", true, Optional.of(SessionActivity.NEEDS_ATTENTION), false, NOW, true));
+        alphaRows.add(session("Q&A busy", true, Optional.of(SessionActivity.BUSY), false, NOW.minusSeconds(60), true));
+        alphaRows.add(running("Working", NOW));
+        alphaRows.add(session("Waiting", true, Optional.of(SessionActivity.NEEDS_ATTENTION), false, NOW));
+
+        Inbox running = inbox(new Query(Optional.empty(), "is:running"));
+        assertEquals(List.of(GroupKind.RUNNING, GroupKind.QA), kinds(running));
+        assertEquals(List.of("Working"), titles(running, GroupKind.RUNNING));
+        assertEquals(List.of("Q&A waiting", "Q&A busy"), titles(running, GroupKind.QA),
+                "every listed Q&A row is running");
+
+        Inbox needs = inbox(new Query(Optional.empty(), "is:needs"));
+        assertEquals(List.of(GroupKind.NEEDS_YOU, GroupKind.QA), kinds(needs));
+        assertEquals(List.of("Waiting"), titles(needs, GroupKind.NEEDS_YOU));
+        assertEquals(List.of("Q&A waiting"), titles(needs, GroupKind.QA),
+                "only the Q&A row waiting for the user answers is:needs");
     }
 
     /** Flagged splits by the dot: running flagged sessions show in Running, stopped ones in Flagged. */

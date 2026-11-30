@@ -49,15 +49,13 @@ class ReviewSelectionTest {
     @Test
     void theComposerNamesTheRangeAndWhyItWasCut() {
         ReviewWorkbenchInbox.Composer comment = new ReviewWorkbenchInbox.Composer(
-                ReviewWorkbenchInbox.Composer.Mode.COMMENT, new DiffSelection.Range("A.java", "n10", "n12", false));
+                new DiffSelection.Range("A.java", "n10", "n12", false));
         assertEquals("Comment on A.java, lines 10–12", comment.title());
         assertEquals(Optional.empty(), comment.note());
-        assertEquals("Add Comment", comment.submitText());
 
-        ReviewWorkbenchInbox.Composer ask = new ReviewWorkbenchInbox.Composer(
-                ReviewWorkbenchInbox.Composer.Mode.ASK, new DiffSelection.Range("A.java", "o7", "o7", true));
-        assertEquals("Ask about A.java, line old 7", ask.title());
-        assertEquals("Ask Agent", ask.submitText());
-        assertEquals(true, ask.note().isPresent(), "clamped at its hunk");
+        ReviewWorkbenchInbox.Composer clamped = new ReviewWorkbenchInbox.Composer(
+                new DiffSelection.Range("A.java", "o7", "o7", true));
+        assertEquals("Comment on A.java, line old 7", clamped.title());
+        assertEquals(true, clamped.note().isPresent(), "clamped at its hunk");
     }
 }

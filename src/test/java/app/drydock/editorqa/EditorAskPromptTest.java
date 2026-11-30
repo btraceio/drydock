@@ -11,6 +11,7 @@ import app.drydock.state.json.JsonValue;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +54,23 @@ class EditorAskPromptTest {
         assertEquals(1, countOccurrences(prompt, ask.id()));
         assertTrue(prompt.contains("questionId\":\"" + ask.id()),
                 () -> "the minted ID must appear as the envelope's questionId");
+    }
+
+    @Test
+    void reviewSideSurvivesThePromptAndIsNotASourceEditorAnchor() {
+        for (EditorAskDiffOrigin side : EditorAskDiffOrigin.values()) {
+            EditorAskRecord ask = record("removed();\n", "What did this do?").withAnchor(side.toJson());
+            String prompt = EditorAskPrompt.compose(ask);
+            Envelope decoded = EditorAskPrompt.decode(prompt);
+            assertEquals(side, decoded.reviewSide());
+            assertEquals(ask.selectedText(), decoded.text());
+            assertEquals(ask.range(), decoded.range());
+            assertEquals(ask.relativeFile(), decoded.path());
+            assertTrue(prompt.contains("not the current file"));
+            assertFalse(prompt.contains("\n"));
+            assertEquals(1, countOccurrences(prompt, "editor_ask_answer"));
+            assertTrue(EditorAskAnchor.fromJson(ask.anchor()).isEmpty());
+        }
     }
 
     private static int countOccurrences(String haystack, String needle) {

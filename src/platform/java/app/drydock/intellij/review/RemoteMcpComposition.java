@@ -49,20 +49,18 @@ public final class RemoteMcpComposition implements AutoCloseable {
     private final AnnotationStore annotationStore;
     private final TourStore tourStore;
     private final PendingQuestions pendingQuestions;
-    private final SelectionAsks selectionAsks;
     private final ReviewScopeRegistry scopeRegistry;
     private final McpSessionRegistry registry = new McpSessionRegistry();
     private final McpToolRouter router;
     private final McpServer server;
 
     RemoteMcpComposition(AnnotationStore annotationStore, TourStore tourStore, PendingQuestions pendingQuestions,
-                         SelectionAsks selectionAsks, ReviewScopeRegistry scopeRegistry,
+                         ReviewScopeRegistry scopeRegistry,
                          WorkspaceMcpSessionContext context, RemoteMcpTransportPolicy policy,
                          RemoteAuthorizationPermit.Seams seams) {
         this.annotationStore = annotationStore;
         this.tourStore = tourStore;
         this.pendingQuestions = pendingQuestions;
-        this.selectionAsks = selectionAsks;
         this.scopeRegistry = scopeRegistry;
         this.router = new McpToolRouter(context, registry, McpToolRouter.REVIEW_TOOLS_AND_RENAME);
         this.server = new McpServer(registry, router, new McpActivityLog(), policy, seams);
@@ -96,10 +94,6 @@ public final class RemoteMcpComposition implements AutoCloseable {
 
     public PendingQuestions pendingQuestions() {
         return pendingQuestions;
-    }
-
-    public SelectionAsks selectionAsks() {
-        return selectionAsks;
     }
 
     public ReviewScopeRegistry scopeRegistry() {

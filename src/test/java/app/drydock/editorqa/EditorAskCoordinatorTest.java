@@ -467,12 +467,29 @@ class EditorAskCoordinatorTest {
         assertFalse(coordinator.commit(r.row(), 7, r.id(), "late"));
     }
 
+    /** Stopping a Q&A session ends its execution: the turn it held settles, so no composer waits forever. */
     @Test
-    void secondAskIsWrittenLiveOnlyAfterProvenReadiness() throws Exception {
+    void anInFlightTurnSettlesWhenItsExecutionEnds() throws Exception {
+        start(null);
+        Path root = checkout("repo");
+        Result r = submitAndGet(ask(root, "q1"));
+        LaunchRequest launch = firstLaunch();
+        coordinator.onEvent(root.toString(), new Event(launch.executionId(), launch.generation(), EventKind.SUBMITTED,
+                r.id(), 1));
+        assertFalse(statusOf(root, r.id()).isSettled(), "submitted and awaiting its answer");
+        coordinator.onExecutionEnded(root.toString(), launch.executionId(), launch.generation());
+        await(() -> statusOf(root, r.id()).isSettled());
+        assertEquals(Status.NO_ANSWER, statusOf(root, r.id()));
+    }
+
+    @Test
+    void aReviewAskContinuesAnEditorSessionsTurnOnlyAfterProvenReadiness() throws Exception {
         start(null);
         Path root = checkout("repo");
         Result r1 = submitAndGet(ask(root, "q1"));
-        Result r2 = submitAndGet(ask(root, "q2"));
+        Result r2 = submitAndGet(new Submission(root.toString(), candidate(root), "Removed.java",
+                new TextRange(0, 4, 0, 0, 0, 4), "gone", "q2", EditorAskDiffOrigin.BASE.toJson()));
+        assertEquals(r1.row(), r2.row(), "both sources use the checkout's one session");
         LaunchRequest launch = firstLaunch();
         String exec = launch.executionId();
         long gen = launch.generation();
@@ -484,7 +501,13 @@ class EditorAskCoordinatorTest {
         coordinator.onEvent(root.toString(), new Event(exec, gen, EventKind.END, r1.id(), 2));
         coordinator.onEvent(root.toString(), new Event(exec, gen, EventKind.READY, r1.id(), 3));
         await(() -> launcher.writes.size() == 1);
-        assertTrue(launcher.writes.getFirst().contains(r2.id()));
+        var sent = EditorAskPrompt.decode(launcher.writes.getFirst());
+        assertEquals(r2.id(), sent.questionId());
+        assertEquals(EditorAskDiffOrigin.BASE, sent.reviewSide());
+        assertEquals("gone", sent.text());
+        assertEquals(EditorAskDiffOrigin.BASE, store.records(root.toString()).stream()
+                .filter(record -> record.id().equals(r2.id())).findFirst()
+                .flatMap(record -> EditorAskDiffOrigin.fromJson(record.anchor())).orElseThrow());
         assertEquals(1, launcher.launches.size());
     }
 
