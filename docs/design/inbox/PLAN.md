@@ -47,7 +47,8 @@ Each step: `./gradlew test` (and `buildPlugin`) in `intellij-plugin/`, then a
    default action, and the existing context menu: the list publishes the same
    `SELECTED_NODE`/`SELECTED_NODES`/`SELECTED_PROJECT_ROOT` data so
    `TaskMenu`/`TaskActions`/`DelayedTaskActions` work unchanged. Age, agent and
-   location move to the tooltip.
+   location move to the tooltip, until step 11 brings them back as the row's
+   meta line.
 4. **Search + project chip** — `project:` suggestion popup (↑/↓/Enter/Esc),
    removable chip, Backspace-on-empty clears it, placeholder switch, empty
    state with Clear filters. "Focus on Project" becomes "apply `project:`".
@@ -84,6 +85,17 @@ Each step: `./gradlew test` (and `buildPlugin`) in `intellij-plugin/`, then a
 12. **Dead `DelayedTaskTreeModel`** (found in step 8) — no production caller
     since before this branch (only the deleted test-only ribbon and
     `DelayedTaskRowsTest` used it); delete it with its tests.
+13. **Session meta line with harness mark and model token** (2026-11-13) —
+    step 3's "age, agent and location move to the tooltip" is superseded:
+    a session row is two lines again, the small gray meta line under the
+    title showing `branch · where · <harness mark> Agent · <model token>`.
+    The harness mark is a neutral per-`AgentKind` glyph
+    (`icons/agent*.svg`, deliberately not vendor logos); the model token is
+    the compact `ModelNames` form of the model the transcript's tail last
+    named (`ConversationSource.lastModel`, a bounded tail read cached by
+    `SessionModelCache` — running sessions re-read per gather, stopped ones
+    reused), full id in the tooltip. A flagged running row's former
+    "flagged" text chip is the `icons/flagged.svg` pennant.
 
 ## Not covered / risks
 

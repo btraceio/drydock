@@ -102,6 +102,20 @@ class TaskTreeRendererTest {
     }
 
     @Test
+    void everyHarnessWearsItsOwnMark() {
+        Map<AgentKind, Icon> expected = Map.of(
+                AgentKind.CLAUDE, TaskTreeRenderer.CLAUDE_ICON,
+                AgentKind.CODEX, TaskTreeRenderer.CODEX_ICON,
+                AgentKind.PI, TaskTreeRenderer.PI_ICON,
+                AgentKind.TERMINAL, TaskTreeRenderer.TERMINAL_ICON);
+        assertEquals(Set.of(AgentKind.values()), expected.keySet(), "every harness has a pinned mark");
+        for (AgentKind kind : AgentKind.values()) {
+            assertSame(expected.get(kind), TaskTreeRenderer.agentIcon(kind), kind + " paints its own mark");
+        }
+        assertEquals(4, Set.copyOf(expected.values()).size(), "no two harnesses share a mark");
+    }
+
+    @Test
     void aSingleClickActsOnlyOnTheLinkText() {
         // A stray click while selecting the "isn't in Drydock · Add" row must
         // not register the project on the shared list.
@@ -122,13 +136,43 @@ class TaskTreeRendererTest {
     @Test
     void aRunningRowSaysWhereItIsShown() {
         assertEquals("fix/chunk_memory · here · Pi",
-                TaskTreeRenderer.secondary(row(true, new TaskPlacement.Here()), "Pi", Duration.ZERO));
+                TaskTreeRenderer.secondary(row(true, new TaskPlacement.Here()), "Pi", Optional.empty(),
+                        Duration.ZERO));
     }
 
     @Test
     void anIdleRowElsewhereKeepsItsMvpMeta() {
         assertEquals("⑂ fix/chunk_memory · Pi · 5m",
-                TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(false)), "Pi", Duration.ofMinutes(5)));
+                TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(false)), "Pi", Optional.empty(),
+                        Duration.ofMinutes(5)));
+    }
+
+    @Test
+    void aKnownModelRidesAfterTheAgentAsItsCompactToken() {
+        assertEquals("fix/chunk_memory · here · Pi · claude-sonnet-4-6",
+                TaskTreeRenderer.secondary(row(true, new TaskPlacement.Here()), "Pi",
+                        Optional.of("anthropic/claude-sonnet-4-6-20251022"), Duration.ZERO));
+        assertEquals("⑂ fix/chunk_memory · Pi · gpt-5.2 · 5m",
+                TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(false)), "Pi",
+                        Optional.of("aigw/gpt-5.2"), Duration.ofMinutes(5)));
+    }
+
+    @Test
+    void theMetaLineSplitsAroundTheHarnessMarkSoARowCanPaintAGlyphMidLine() {
+        TaskTreeRenderer.SecondaryParts parts = TaskTreeRenderer.secondaryParts(
+                row(true, new TaskPlacement.Here()), "Pi", Optional.of("anthropic/claude-sonnet-4-6-20251022"),
+                Duration.ZERO);
+        assertEquals("fix/chunk_memory · here · ", parts.before());
+        assertEquals("Pi · claude-sonnet-4-6", parts.agent());
+        assertEquals("", parts.after());
+        assertEquals("fix/chunk_memory · here · Pi · claude-sonnet-4-6", parts.joined(),
+                "the joined parts are the row's one meta line");
+
+        TaskTreeRenderer.SecondaryParts idle = TaskTreeRenderer.secondaryParts(
+                row(false, new TaskPlacement.Idle(false)), "Pi", Optional.empty(), Duration.ofMinutes(5));
+        assertEquals("⑂ fix/chunk_memory · ", idle.before());
+        assertEquals("Pi", idle.agent());
+        assertEquals(" · 5m", idle.after());
     }
 
     @Test
@@ -385,9 +429,11 @@ class TaskTreeRendererTest {
     @Test
     void theSecondaryTextNamesTheBranchWhereItRunsAndTheAgent() {
         assertEquals("fix/chunk_memory · this window · Pi",
-                TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(true)), "Pi", Duration.ZERO));
+                TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(true)), "Pi", Optional.empty(),
+                        Duration.ZERO));
         assertEquals("fix/chunk_memory · not shown · Pi",
-                TaskTreeRenderer.secondary(row(true, new TaskPlacement.NotShown()), "Pi", Duration.ZERO));
+                TaskTreeRenderer.secondary(row(true, new TaskPlacement.NotShown()), "Pi", Optional.empty(),
+                        Duration.ZERO));
     }
 
     @Test

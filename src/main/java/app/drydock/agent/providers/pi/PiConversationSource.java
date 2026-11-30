@@ -3,6 +3,7 @@ package app.drydock.agent.providers.pi;
 import app.drydock.agent.api.ConversationSource;
 import app.drydock.agent.api.ResumeCostEstimate;
 import app.drydock.agent.providers.ModelInputPricing;
+import app.drydock.agent.providers.TranscriptTail;
 import app.drydock.agent.providers.pi.internal.PiSessionStore;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /** Pi transcript catalog + missing-conversation probe over {@link PiSessionStore}. */
 final class PiConversationSource implements ConversationSource {
@@ -22,6 +24,11 @@ final class PiConversationSource implements ConversationSource {
     PiConversationSource(PiSessionStore store) {
         this.store = store;
     }
+
+    private static final int TAIL_BYTES = 64 * 1024;
+
+    /** The model scan's row prefilter; whitespace-tolerant so a reformatted transcript still answers. */
+    private static final Pattern MESSAGE_ROW = TranscriptTail.typeField("message");
 
     @Override
     public List<Conversation> listConversations(Path workingDirectory) {
@@ -38,6 +45,35 @@ final class PiConversationSource implements ConversationSource {
     @Override
     public Optional<ResumeCostEstimate> estimateResumeCost(Path workingDirectory, String agentSessionId) {
         return store.fileForId(workingDirectory, agentSessionId).flatMap(PiConversationSource::scanEstimate);
+    }
+
+    /**
+     * The model of the last assistant message in the transcript's tail. The
+     * last entry is the live truth: a resume or an in-session model switch
+     * lands in the transcript, so the answer follows the conversation.
+     */
+    @Override
+    public Optional<String> lastModel(Path workingDirectory, String agentSessionId) {
+        return store.fileForId(workingDirectory, agentSessionId).flatMap(PiConversationSource::scanLastModel);
+    }
+
+    private static Optional<String> scanLastModel(Path transcript) {
+        String model = null;
+        for (String line : TranscriptTail.lines(transcript, TAIL_BYTES)) {
+            if (!MESSAGE_ROW.matcher(line).find()) continue;
+            try {
+                if (!(JsonParser.parse(line) instanceof JsonValue.JsonObject root)) continue;
+                if ("message".equals(string(root, "type"))
+                        && root.get("message") instanceof JsonValue.JsonObject message
+                        && "assistant".equals(string(message, "role"))) {
+                    String foundModel = string(message, "model");
+                    if (foundModel != null) model = foundModel;
+                }
+            } catch (RuntimeException ignored) {
+                // Keep scanning after a malformed or partially-written JSONL row.
+            }
+        }
+        return Optional.ofNullable(model);
     }
 
     private static Optional<ResumeCostEstimate> scanEstimate(Path transcript) {

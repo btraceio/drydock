@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-2 -2 16 16">
+  <!-- A flagged session's follow-up mark: a pennant on a pole. Replaces the
+       row's former "flagged" text chip; the Flagged section header names the
+       group, the pennant marks the row. -->
+  <path d="M3.4 1.2V10.8" fill="none" stroke="#E3B341" stroke-width="1.3" stroke-linecap="round"/>
+  <path d="M3.4 2H10.2L8 4.9 10.2 7.8H3.4Z" fill="#E3B341"/>
+</svg>

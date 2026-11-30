@@ -1,5 +1,6 @@
 package app.drydock.intellij.tasks;
 
+import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionStatus;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.tasks.InboxModel.Graph;
@@ -29,6 +30,7 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.NamedColorUtil;
 import com.intellij.util.ui.UIUtil;
 
+import javax.swing.Box;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.Icon;
@@ -70,10 +72,13 @@ import java.util.function.Supplier;
  * rows, and a "+N more" / "Show less" toggle where the group truncates.
  * Clicking a header (or Enter on it) collapses or expands the group; the
  * collapsed and show-all sets live here, seeded from each group's default.
- * A row is {@code [icon] title … [#PR] [project] [window] [babysit]}: the PR number
- * opens the pull request, the project tag reports the project to the owner,
- * the window tag names a running session's other window, and a double-click
- * or Enter activates the row. EDT only.
+ * A row is {@code [icon] title … [#PR] [project] [window] [flag] [babysit]}
+ * over its meta line {@code branch · where · <harness mark> Agent · <model token>}:
+ * the PR number opens the pull request, the project tag reports the project
+ * to the owner, the window tag names a running session's other window, the
+ * flag pennant marks a flagged row the Running section shows, and the meta
+ * line carries the harness glyph and the model the transcript's tail last
+ * named. A double-click or Enter activates the row. EDT only.
  */
 final class InboxList extends JBList<InboxList.Entry> {
 
@@ -173,6 +178,14 @@ final class InboxList extends JBList<InboxList.Entry> {
      * that answers nothing badges no row.
      */
     private volatile Supplier<Map<String, Optional<String>>> jiraPriorities = Map::of;
+
+    /**
+     * Each session's last transcript model, fed by the panel from its gather
+     * inputs; a session row's model token reads it at paint time. Map::of
+     * until the panel says — a session whose transcript has not been read (or
+     * names no model, like a terminal) shows no token, never a guess.
+     */
+    private volatile Supplier<Map<ManagedSessionId, Optional<String>>> models = Map::of;
 
     InboxList(Actions actions) {
         this.actions = Objects.requireNonNull(actions, "actions");
@@ -291,6 +304,23 @@ final class InboxList extends JBList<InboxList.Entry> {
      */
     void jiraPriorities(Supplier<Map<String, Optional<String>>> jiraPriorities) {
         this.jiraPriorities = Objects.requireNonNull(jiraPriorities, "jiraPriorities");
+    }
+
+    /** Sets where a session row's model token comes from; the panel feeds its gather's transcript reads. */
+    void models(Supplier<Map<ManagedSessionId, Optional<String>>> models) {
+        this.models = Objects.requireNonNull(models, "models");
+    }
+
+    /**
+     * The meta line's and the hover tooltip's clock, so both read one age.
+     * Production paints with the real one; tests pin it so a row's age token
+     * is deterministic against a fixed fixture instant instead of the wall
+     * clock the test runs at.
+     */
+    private Supplier<Instant> clock = Instant::now;
+
+    void clock(Supplier<Instant> clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     /** The selected rows' items, in list order; headers and toggles select nothing. */
@@ -530,31 +560,40 @@ final class InboxList extends JBList<InboxList.Entry> {
         }
         String waits = row.node() == null || row.node().waitsOn().isEmpty() ? ""
                 : "\nWaits on: " + String.join(", ", row.node().waitsOn());
-        return htmlTooltip(tooltipText(row.item(), Instant.now()) + waits);
+        return htmlTooltip(tooltipText(row.item(), modelOf(row.item()), clock.get()) + waits);
+    }
+
+    /** The session's last transcript model, read from the paint-fed supplier; nothing for a task. */
+    private Optional<String> modelOf(Item item) {
+        return item instanceof SessionItem session
+                ? models.get().getOrDefault(session.row().session().id(), Optional.empty()) : Optional.empty();
     }
 
     /**
      * The row's tooltip: what the row no longer shows inline. A session: where
-     * it runs, its agent and age, read-only and missing-folder marks, its
-     * branch's pull request, the issues its tasks are mirrored into, and the
-     * started tasks it carries. A task: its id, state, age, staleness,
+     * it runs, its agent, model and age, read-only and missing-folder marks,
+     * its branch's pull request, the issues its tasks are mirrored into, and
+     * the started tasks it carries. A task: its id, state, age, staleness,
      * blockers and sessions, its plan's progress, its mirrors and its pull
      * request, then its full description (with session notes).
      */
     static String tooltip(Item item, Instant now) {
-        return htmlTooltip(tooltipText(item, now));
+        return htmlTooltip(tooltipText(item, Optional.empty(), now));
     }
 
-    /** {@link #tooltip} before it is escaped into HTML. */
-    private static String tooltipText(Item item, Instant now) {
+    /** {@link #tooltip} before it is escaped into HTML; {@code model} is the session's last transcript model. */
+    private static String tooltipText(Item item, Optional<String> model, Instant now) {
         StringBuilder text = new StringBuilder();
         switch (item) {
             case SessionItem session -> {
                 TaskRow task = session.row();
                 String agent = AgentLabels.displayName(DrydockPluginService.getInstance().registry(),
-                        task.session().agentKind());
-                text.append(TaskTreeRenderer.secondary(task, agent,
+                        task.session());
+                text.append(TaskTreeRenderer.secondary(task, agent, model,
                         Duration.between(task.session().lastOpenedAt(), now)));
+                // The full transcript id, not the row's compact token: the
+                // tooltip is where the row's shortened model is checked.
+                model.ifPresent(id -> text.append(" · model ").append(id));
                 if (task.readOnly()) {
                     text.append(" · read-only");
                 }
@@ -637,13 +676,13 @@ final class InboxList extends JBList<InboxList.Entry> {
     }
 
     /**
-     * A flagged session's chip when its group no longer says it: "flagged"
-     * on a row shown in Running. Empty otherwise -- the Flagged section's
-     * header already says it. Reads the carried row only.
+     * Whether a flagged session's row wears the follow-up mark: a flagged
+     * row the Running section shows. Nothing otherwise -- the Flagged
+     * section's header already says it. Reads the carried row only.
      */
-    static Optional<String> flaggedChip(Item item, GroupKind group) {
+    static boolean flagged(Item item, GroupKind group) {
         return group == GroupKind.RUNNING && item instanceof SessionItem session
-                && session.row().session().flagged() ? Optional.of("flagged") : Optional.empty();
+                && session.row().session().flagged();
     }
 
     /**
@@ -756,8 +795,17 @@ final class InboxList extends JBList<InboxList.Entry> {
         private final JBLabel pullRequest = new JBLabel();
         private final JBLabel tag = new JBLabel();
         private final JBLabel windowTag = new JBLabel();
-        /** The flagged session's chip, for a row the Running section shows. */
+        /** The flagged session's follow-up mark, for a row the Running section shows. */
         private final JBLabel flagTag = new JBLabel();
+        /**
+         * A session row's meta line, under its title: the branch/where text,
+         * the harness mark, then the agent with its model token — the same
+         * parts the row's tooltip joins into one line.
+         */
+        private final Box meta = Box.createHorizontalBox();
+        private final JBLabel metaBefore = new JBLabel();
+        private final JBLabel metaMark = new JBLabel();
+        private final JBLabel metaAgent = new JBLabel();
         /** The babysitting engagement chip, in the editor's monospace so it reads as machine state. */
         private final JBLabel babysitTag = new JBLabel();
         /** A graph task's dependency chip. */
@@ -786,6 +834,19 @@ final class InboxList extends JBList<InboxList.Entry> {
             tag.setFont(JBUI.Fonts.smallFont());
             windowTag.setFont(JBUI.Fonts.smallFont());
             flagTag.setFont(JBUI.Fonts.smallFont());
+            meta.setOpaque(false);
+            metaBefore.setFont(JBUI.Fonts.smallFont());
+            metaMark.setFont(JBUI.Fonts.smallFont());
+            // An icon-only mark: its text must stay null, or it renders as an
+            // empty text label beside the glyph.
+            metaMark.setText(null);
+            metaAgent.setFont(JBUI.Fonts.smallFont());
+            // The meta line sits under the title's text, so it indents past
+            // the row's leading status dot and the title's icon-text gap.
+            meta.setBorder(BorderFactory.createEmptyBorder(0, 16 + JBUI.scale(6), 0, 0));
+            meta.add(metaBefore);
+            meta.add(metaMark);
+            meta.add(metaAgent);
             // The small font's size is already scaled; only the family changes.
             babysitTag.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.smallFont().getSize()));
             panel.add(center, BorderLayout.CENTER);
@@ -901,15 +962,18 @@ final class InboxList extends JBList<InboxList.Entry> {
                                 JBUI.Borders.customLine(needs ? NEEDS_TAG_BORDER : TAG_BORDER, 1),
                                 JBUI.Borders.empty(0, 4)));
                     });
-                    Optional<String> flag = row.group() == null ? Optional.empty() : flaggedChip(item, row.group().kind());
-                    flagTag.setVisible(flag.isPresent());
-                    flag.ifPresent(text -> {
-                        flagTag.setText(text);
-                        flagTag.setForeground(selected ? foreground : NamedColorUtil.getInactiveTextColor());
-                        flagTag.setBorder(BorderFactory.createCompoundBorder(
-                                JBUI.Borders.customLine(needs ? NEEDS_TAG_BORDER : TAG_BORDER, 1),
-                                JBUI.Borders.empty(0, 4)));
-                    });
+                    boolean flag = row.group() != null && flagged(item, row.group().kind());
+                    flagTag.setVisible(flag);
+                    // The follow-up mark is an icon, not a text chip: the row's
+                    // words name the session, the pennant marks it. Tooltip and
+                    // icon are both cleared when absent — one shared renderer
+                    // paints every row, and a stale tooltip would leak onto
+                    // the next row hovered.
+                    flagTag.setText(null);
+                    flagTag.setIcon(flag ? TaskTreeRenderer.FLAGGED_ICON : null);
+                    flagTag.setToolTipText(flag ? "Flagged for follow-up" : null);
+                    flagTag.setBorder(null);
+                    flagTag.setForeground(selected ? foreground : NamedColorUtil.getInactiveTextColor());
                     Optional<String> babysit = babysitChip(item);
                     babysitTag.setVisible(babysit.isPresent());
                     babysit.ifPresent(text -> {
@@ -928,8 +992,36 @@ final class InboxList extends JBList<InboxList.Entry> {
                         graphChip.setForeground(selected ? foreground : row.node().waitsOn().isEmpty()
                                 ? JBUI.CurrentTheme.Link.Foreground.ENABLED : NamedColorUtil.getInactiveTextColor());
                     });
+                    // A session row carries the meta line under its title:
+                    // branch and where, the harness mark, the agent and the
+                    // model its transcript last named. A task row keeps its
+                    // single line — the meta is a session fact, and a task's
+                    // state words already ride its title and chips.
+                    Optional<SessionItem> sessionRow = item instanceof SessionItem session
+                            ? Optional.of(session) : Optional.empty();
+                    meta.setVisible(sessionRow.isPresent());
+                    sessionRow.ifPresent(session -> {
+                        TaskRow task = session.row();
+                        String agent = AgentLabels.displayName(DrydockPluginService.getInstance().registry(),
+                                task.session());
+                        Optional<String> model = models.get().getOrDefault(task.session().id(), Optional.empty());
+                        TaskTreeRenderer.SecondaryParts parts = TaskTreeRenderer.secondaryParts(task, agent, model,
+                                Duration.between(task.session().lastOpenedAt(), clock.get()));
+                        metaBefore.setVisible(!parts.before().isEmpty());
+                        metaBefore.setText(parts.before());
+                        metaMark.setIcon(task.session().status() == SessionStatus.UNSUPPORTED_AGENT
+                                ? null : TaskTreeRenderer.agentIcon(task.session().agentKind()));
+                        metaAgent.setText(parts.agent() + parts.after());
+                        Color metaColor = NamedColorUtil.getInactiveTextColor();
+                        metaBefore.setForeground(metaColor);
+                        metaAgent.setForeground(metaColor);
+                    });
+                    if (sessionRow.isPresent()) {
+                        height = JBUI.scale(44);
+                    }
+                    center.add(meta, BorderLayout.SOUTH);
                     trailing.setVisible(pr.isPresent() || project.isPresent() || window.isPresent()
-                            || flag.isPresent() || babysit.isPresent() || chip.isPresent());
+                            || flag || babysit.isPresent() || chip.isPresent());
                     panel.setBorder(JBUI.Borders.empty(0,
                             row.node() == null ? 30 + 14 * row.depth() : 48 + 14 * row.node().depth(),
                             0, 12));

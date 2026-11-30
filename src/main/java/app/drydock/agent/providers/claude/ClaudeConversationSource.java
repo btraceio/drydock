@@ -3,6 +3,7 @@ package app.drydock.agent.providers.claude;
 import app.drydock.agent.api.ConversationSource;
 import app.drydock.agent.api.ResumeCostEstimate;
 import app.drydock.agent.providers.ModelInputPricing;
+import app.drydock.agent.providers.TranscriptTail;
 import app.drydock.agent.providers.claude.internal.ConversationCatalog;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /** Bridges Claude's {@link ConversationCatalog} to the provider-agnostic {@link ConversationSource}. */
 final class ClaudeConversationSource implements ConversationSource {
@@ -22,6 +24,11 @@ final class ClaudeConversationSource implements ConversationSource {
     ClaudeConversationSource(ConversationCatalog catalog) {
         this.catalog = catalog;
     }
+
+    private static final int TAIL_BYTES = 64 * 1024;
+
+    /** The model scan's row prefilter; whitespace-tolerant so a reformatted transcript still answers. */
+    private static final Pattern ASSISTANT_ROW = TranscriptTail.typeField("assistant");
 
     @Override
     public List<Conversation> listConversations(Path workingDirectory) {
@@ -69,6 +76,34 @@ final class ClaudeConversationSource implements ConversationSource {
             return Optional.empty();
         }
         return ModelInputPricing.estimate(model, contextTokens);
+    }
+
+    /**
+     * The model of the last non-sidechain assistant entry in the transcript's
+     * tail. The last entry is the live truth: a resume or an in-session model
+     * switch lands in the transcript, so the answer follows the conversation.
+     */
+    @Override
+    public Optional<String> lastModel(Path workingDirectory, String agentSessionId) {
+        Path transcript = catalog.projectDirFor(workingDirectory).resolve(agentSessionId + ".jsonl");
+        if (!Files.isRegularFile(transcript)) return Optional.empty();
+
+        String model = null;
+        for (String line : TranscriptTail.lines(transcript, TAIL_BYTES)) {
+            if (!ASSISTANT_ROW.matcher(line).find()) continue;
+            try {
+                if (!(JsonParser.parse(line) instanceof JsonValue.JsonObject root)) continue;
+                if ("assistant".equals(string(root, "type"))
+                        && !(root.get("isSidechain") instanceof JsonValue.JsonBoolean sidechain && sidechain.value())
+                        && root.get("message") instanceof JsonValue.JsonObject message) {
+                    String foundModel = string(message, "model");
+                    if (foundModel != null) model = foundModel;
+                }
+            } catch (RuntimeException ignored) {
+                // A partial tail row is normal while Claude is still appending.
+            }
+        }
+        return Optional.ofNullable(model);
     }
 
     private static long sum(JsonValue.JsonObject object, String... keys) {

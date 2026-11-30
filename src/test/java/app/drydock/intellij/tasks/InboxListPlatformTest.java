@@ -127,6 +127,7 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
             }
         });
         list.setSize(600, 2_000);
+        list.clock(() -> NOW);
         for (int i = 0; i < 6; i++) {
             sessions.add(running("Run " + i, NOW.minusSeconds(60L * (6 - i))));
         }
@@ -208,6 +209,29 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         List<String> labels = new ArrayList<>();
         visibleLabels(rendered, labels);
         return labels;
+    }
+
+    /** Every visible JLabel icon in the rendered row, in walk order, text labels and icon-only marks alike. */
+    private List<Icon> renderedIcons(int index) {
+        Component rendered = list.getCellRenderer().getListCellRendererComponent(list, list.entries().get(index),
+                index, false, false);
+        List<Icon> icons = new ArrayList<>();
+        visibleIcons(rendered, icons);
+        return icons;
+    }
+
+    private static void visibleIcons(Component component, List<Icon> icons) {
+        if (!component.isVisible()) {
+            return;
+        }
+        if (component instanceof JLabel label && label.getIcon() != null) {
+            icons.add(label.getIcon());
+        }
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                visibleIcons(child, icons);
+            }
+        }
     }
 
     private static void visibleLabels(Component component, List<String> labels) {
@@ -321,11 +345,13 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
             List<String> labels = renderedLabels(indexOf("Windowed"));
             if (placement == here) {
                 assertEquals("shown here is not running in a different window",
-                        List.of("Windowed", "alpha"), labels);
+                        List.of("Windowed", "here · ", "Claude", "alpha"), labels);
             } else if (placement == own) {
-                assertEquals(List.of("Windowed", "alpha", "in its own window"), labels);
+                assertEquals(List.of("Windowed", "in its own window · ", "Claude", "alpha",
+                        "in its own window"), labels);
             } else {
-                assertEquals(List.of("Windowed", "alpha", "in gamma window"), labels);
+                assertEquals(List.of("Windowed", "in gamma window · ", "Claude", "alpha",
+                        "in gamma window"), labels);
             }
         }
         // A running session no window shows (NotShown) does not run in a window either.
@@ -333,7 +359,8 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 TaskPlacement.of(true, Optional.empty(), Optional.empty(), session.workingDirectory(),
                         Optional.of(ALPHA)), false, false);
         list.show(inboxOf(placed), false);
-        assertEquals(List.of("Windowed", "alpha"), renderedLabels(indexOf("Windowed")));
+        assertEquals(List.of("Windowed", "not shown · ", "Claude", "alpha"),
+                renderedLabels(indexOf("Windowed")));
     }
 
     private Inbox inboxOf(TaskRow session) {
@@ -590,9 +617,12 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 List.of("v Needs you", "  Watched", "    babysit PR #12", "v Running", "  Plain"),
                 describe(list.entries()));
         assertEquals("the engagement chip comes last, after the project tag",
-                List.of("babysit PR #12", "alpha", "escalated #12"), renderedLabels(indexOf("babysit PR #12")));
-        assertEquals(List.of("Watched", "alpha", "babysat · escalated"), renderedLabels(indexOf("Watched")));
-        assertEquals("a plain row has no chip", List.of("Plain", "alpha"), renderedLabels(indexOf("Plain")));
+                List.of("babysit PR #12", "not shown · ", "Claude", "alpha", "escalated #12"),
+                renderedLabels(indexOf("babysit PR #12")));
+        assertEquals(List.of("Watched", "not shown · ", "Claude", "alpha", "babysat · escalated"),
+                renderedLabels(indexOf("Watched")));
+        assertEquals("a plain row has no chip", List.of("Plain", "not shown · ", "Claude", "alpha"),
+                renderedLabels(indexOf("Plain")));
 
         Icon dot = SessionDots.dotIcon(SessionStatus.RUNNING, Optional.of(SessionActivity.BUSY));
         assertEquals("a babysitter: its dot, then the watch mark; the badge is the watched row's",
@@ -613,7 +643,7 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 .endsWith(" · Babysitter of PR #12 (escalated) · escalated: Needs a design call</html>"));
     }
 
-    public void testARunningFlaggedSessionWearsTheFlaggedChipItsStoppedSiblingDoesNot() throws Exception {
+    public void testARunningFlaggedSessionWearsTheFlagIconItsStoppedSiblingDoesNot() throws Exception {
         DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
         TaskRow flaggedRunning = withFlaggedSession(running("Flagged run", NOW), true);
         TaskRow flaggedStopped = withFlaggedSession(stopped("Flagged stopped", NOW.minusSeconds(60)), true);
@@ -626,12 +656,54 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
 
         assertEquals(List.of("v Flagged", "  Flagged stopped", "v Running", "  Flagged run", "  Plain"),
                 describe(list.entries()));
-        assertEquals("the flagged chip follows the project tag on the Running row",
-                List.of("Flagged run", "alpha", "flagged"), renderedLabels(indexOf("Flagged run")));
-        assertEquals("the Flagged section's header already says it", List.of("Flagged stopped", "alpha"),
+        assertEquals("the flag icon follows the project tag on the Running row",
+                List.of("Flagged run", "not shown · ", "Claude", "alpha"), renderedLabels(indexOf("Flagged run")));
+        assertTrue("a running flagged row wears the follow-up pennant",
+                renderedIcons(indexOf("Flagged run")).contains(TaskTreeRenderer.FLAGGED_ICON));
+        assertEquals("the Flagged section's header already says it",
+                List.of("Flagged stopped", "Claude · 1m", "alpha"),
                 renderedLabels(indexOf("Flagged stopped")));
-        assertEquals("a plain running row has no chip", List.of("Plain", "alpha"),
+        assertFalse("a stopped flagged row wears no pennant",
+                renderedIcons(indexOf("Flagged stopped")).contains(TaskTreeRenderer.FLAGGED_ICON));
+        assertEquals("a plain running row has no pennant", List.of("Plain", "not shown · ", "Claude", "alpha"),
                 renderedLabels(indexOf("Plain")));
+        assertFalse(renderedIcons(indexOf("Plain")).contains(TaskTreeRenderer.FLAGGED_ICON));
+    }
+
+    public void testASessionRowMetaLineNamesTheHarnessWithItsMarkAndModelToken() throws Exception {
+        DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
+        TaskRow session = running("Model run", NOW);
+        list.models(() -> Map.of(session.session().id(), Optional.of("anthropic/claude-sonnet-4-6-20251022")));
+        list.show(inboxOf(session), false);
+
+        assertEquals("the meta line names where it runs, the harness, and the transcript's last model",
+                List.of("Model run", "not shown · ", "Claude · claude-sonnet-4-6", "alpha"),
+                renderedLabels(indexOf("Model run")));
+        assertTrue("the harness mark rides the meta line between the where text and the agent name",
+                renderedIcons(indexOf("Model run")).contains(TaskTreeRenderer.CLAUDE_ICON));
+
+        // A session the transcript read never answered shows the harness alone:
+        // no token, never a guess.
+        TaskRow unknown = running("Unknown model", NOW);
+        list.show(inboxOf(unknown), false);
+        assertEquals(List.of("Unknown model", "not shown · ", "Claude", "alpha"),
+                renderedLabels(indexOf("Unknown model")));
+    }
+
+    public void testTheHoverTooltipReadsTheSameClockAsTheMetaLine() throws Exception {
+        DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
+        TaskRow aged = withFlaggedSession(stopped("Aged", NOW.minusSeconds(60)), true);
+        list.show(inboxOf(aged), false);
+        int index = indexOf("Aged");
+        assertEquals("the meta line ages the row against the pinned clock",
+                List.of("Aged", "Claude · 1m", "alpha"), renderedLabels(index));
+
+        Rectangle cell = list.getCellBounds(index, index);
+        String tooltip = list.getToolTipText(new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0,
+                cell.x + 2, cell.y + 2, 0, false));
+
+        assertTrue("the hover ages the row against the same pinned clock: " + tooltip,
+                tooltip.startsWith("<html>Claude · 1m"));
     }
 
     /** A running session's row with its flag set: the session carries it, the row is otherwise plain. */

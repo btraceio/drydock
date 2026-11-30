@@ -211,7 +211,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
 
         registry.stop(id);
 
-        waitFor(() -> !ended.isEmpty());
+        waitFor(() -> !ended.isEmpty() && registry.remoteClientEnds().requestedEnd(id).isEmpty());
         assertTrue("the delivered end consumed its mark",
                 registry.remoteClientEnds().requestedEnd(id).isEmpty());
     }

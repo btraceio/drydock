@@ -3,6 +3,7 @@ package app.drydock.agent.providers.codex;
 import app.drydock.agent.api.ConversationSource;
 import app.drydock.agent.api.ResumeCostEstimate;
 import app.drydock.agent.providers.ModelInputPricing;
+import app.drydock.agent.providers.TranscriptTail;
 import app.drydock.agent.providers.codex.internal.CodexRolloutStore;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
@@ -23,6 +24,8 @@ final class CodexConversationSource implements ConversationSource {
         this.store = store;
     }
 
+    private static final int TAIL_BYTES = 64 * 1024;
+
     @Override
     public List<Conversation> listConversations(Path workingDirectory) {
         return store.forWorkingDirectory(workingDirectory).stream()
@@ -38,6 +41,34 @@ final class CodexConversationSource implements ConversationSource {
     @Override
     public Optional<ResumeCostEstimate> estimateResumeCost(Path workingDirectory, String agentSessionId) {
         return store.fileForId(agentSessionId).flatMap(CodexConversationSource::scanEstimate);
+    }
+
+    /**
+     * The model of the last {@code turn_context} entry in the transcript's
+     * tail — Codex records the current model per turn, so the last entry is
+     * the live truth for a resume or an in-session model switch.
+     */
+    @Override
+    public Optional<String> lastModel(Path workingDirectory, String agentSessionId) {
+        return store.fileForId(agentSessionId).flatMap(CodexConversationSource::scanLastModel);
+    }
+
+    private static Optional<String> scanLastModel(Path transcript) {
+        String model = null;
+        for (String line : TranscriptTail.lines(transcript, TAIL_BYTES)) {
+            if (!line.contains("\"turn_context\"")) continue;
+            try {
+                if (!(JsonParser.parse(line) instanceof JsonValue.JsonObject root)) continue;
+                if ("turn_context".equals(string(root, "type"))
+                        && root.get("payload") instanceof JsonValue.JsonObject payload) {
+                    String found = string(payload, "model");
+                    if (found != null) model = found;
+                }
+            } catch (RuntimeException ignored) {
+                // One malformed append must not hide an otherwise usable model answer.
+            }
+        }
+        return Optional.ofNullable(model);
     }
 
     private static Optional<ResumeCostEstimate> scanEstimate(Path transcript) {
