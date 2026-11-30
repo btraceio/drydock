@@ -9,8 +9,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -84,12 +86,43 @@ class PiConversationSourceTest {
         Files.writeString(transcript, """
                 {"type":"message","message":{"role":"assistant","model":"claude-sonnet-5","usage":{"input":10,"cacheRead":490000,"cacheWrite":10000}}}
                 {"type":"compaction","summary":"short retained summary"}
-                """, java.nio.file.StandardOpenOption.APPEND);
+                """, StandardOpenOption.APPEND);
 
         ResumeCostEstimate estimate = new PiConversationSource(new PiSessionStore(tmp))
                 .estimateResumeCost(cwd, id).orElseThrow();
 
         assertTrue(estimate.contextTokens() < 3_000);
         assertTrue(estimate.maximumInputCostUsd() < 0.01);
+    }
+
+    @Test
+    void lastModelIsTheLastAssistantMessageModel(@TempDir Path tmp) throws IOException {
+        Path cwd = tmp.resolve("proj");
+        Files.createDirectories(cwd);
+        String id = "cccc3333-0000-0000-0000-000000000003";
+        Path transcript = writeSession(tmp, cwd, id, "2026-07-23T12:00:00.000Z");
+        Files.writeString(transcript, """
+                {"type":"message","message":{"role":"user","content":"hi"}}
+                {"type":"message","message":{"role":"assistant","model":"claude-sonnet-5","usage":{"input":10}}}
+                {"type":"message","message":{"role":"assistant","model":"aigw/gpt-5.2","usage":{"input":10}}}
+                """, StandardOpenOption.APPEND);
+
+        assertEquals(Optional.of("aigw/gpt-5.2"),
+                new PiConversationSource(new PiSessionStore(tmp)).lastModel(cwd, id));
+    }
+
+    @Test
+    void lastModelReadsMessageRowsWrittenWithSpacesAroundTheTypeColon(@TempDir Path tmp) throws IOException {
+        Path cwd = tmp.resolve("proj");
+        Files.createDirectories(cwd);
+        String id = "dddd4444-0000-0000-0000-000000000004";
+        Path transcript = writeSession(tmp, cwd, id, "2026-07-23T12:00:00.000Z");
+        Files.writeString(transcript, """
+                {"type":"message","message":{"role":"assistant","model":"claude-sonnet-5","usage":{"input":10}}}
+                {"type" : "message", "message" : {"role" : "assistant", "model" : "aigw/gpt-5.2", "usage" : {"input" : 10}}}
+                """, StandardOpenOption.APPEND);
+
+        assertEquals(Optional.of("aigw/gpt-5.2"),
+                new PiConversationSource(new PiSessionStore(tmp)).lastModel(cwd, id));
     }
 }

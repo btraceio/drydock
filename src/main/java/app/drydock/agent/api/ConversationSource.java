@@ -18,5 +18,20 @@ public interface ConversationSource {
         return Optional.empty();
     }
 
+    /**
+     * The model the conversation last ran on, read from the transcript's
+     * tail. The last model-bearing entry is the live truth: a resume or an
+     * in-session {@code /model} switch lands in the transcript, so the
+     * answer follows the conversation rather than any launch-time record
+     * that can go stale. A bounded tail read, not the whole-file scan the
+     * cost estimate does — this is refreshed for every visible session, so
+     * its cost must stay flat regardless of transcript size. Sessions whose
+     * model-bearing entries all sit older than the tail answer empty (the
+     * badge hides), never a guess.
+     */
+    default Optional<String> lastModel(Path workingDirectory, String agentSessionId) {
+        return Optional.empty();
+    }
+
     record Conversation(String sessionId, String title, int messageCount, Instant lastModified) { }
 }
