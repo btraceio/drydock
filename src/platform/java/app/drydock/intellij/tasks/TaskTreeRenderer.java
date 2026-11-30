@@ -398,6 +398,14 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
         return priority.map(kind -> rowIcon(base, priorityBadge(kind))).orElse(base);
     }
 
+    /** One badge per recorded provider, independent of tracker listings and task priority. */
+    static Icon withMirrorBadges(Icon base, List<String> mirrors) {
+        boolean github = TaskMirror.hasMirror(mirrors, TaskMirror.Kind.GITHUB);
+        boolean jira = TaskMirror.hasMirror(mirrors, TaskMirror.Kind.JIRA);
+        Icon icon = github ? rowIcon(base, AllIcons.Vcs.Vendors.Github) : base;
+        return jira ? rowIcon(icon, JIRA_ICON) : icon;
+    }
+
     /** Pure. A Jira issue row's icon: the ticket mark, badged with its priority when it names one. */
     static Icon jiraRowIcon(JiraIssue issue) {
         return withPriorityBadge(JIRA_ICON, issue.priority().flatMap(TaskTreeRenderer::priorityKind));

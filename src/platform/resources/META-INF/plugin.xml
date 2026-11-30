@@ -338,11 +338,11 @@
         <action id="Drydock.DelayedTask.MirrorToGitHub"
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$MirrorToGitHub"
                 text="Mirror to GitHub Issue…"
-                description="Create a GitHub issue from this task and link the two; the task stays"/>
+                description="Create GitHub issues from the selected tasks and their prerequisites"/>
         <action id="Drydock.DelayedTask.MirrorToJira"
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$MirrorToJira"
                 text="Mirror to Jira…"
-                description="Create a Jira ticket from this task and link the two; the task stays"/>
+                description="Create Jira tickets from the selected tasks and their prerequisites"/>
         <action id="Drydock.DelayedTask.OpenMirrors"
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$OpenMirrors"
                 text="Open Mirrored Issue"

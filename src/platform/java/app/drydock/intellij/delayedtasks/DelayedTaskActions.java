@@ -9,6 +9,7 @@ import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.RepositoryId;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.tasks.TaskMirroring;
+import app.drydock.tasks.TaskMirror;
 import app.drydock.intellij.tasks.TaskNavigator;
 import app.drydock.intellij.worktree.WorktreeErrors;
 import app.drydock.mcp.TaskToolContext;
@@ -87,6 +88,7 @@ public final class DelayedTaskActions {
 
     /** The selected delayed-task row, for the task-node actions (T20a). */
     public static final DataKey<DelayedTaskRow> SELECTED_TASK = DataKey.create("drydock.delayedTask.node");
+    public static final DataKey<List<DelayedTaskRow>> MIRROR_SELECTION = DataKey.create("drydock.mirrorTasks");
 
     /** One menu entry: its plugin.xml action id and the locally built fallback action. */
     public record Entry(String id, AnAction local) {
@@ -564,50 +566,86 @@ public final class DelayedTaskActions {
         @Override void dispatch(Project project, DelayedTaskRow row) { commit(project, row, TaskStatus.OPEN); }
     }
 
-    /** Shared base of the mirror actions: offered on every task node, whatever its presentation, while
-      * {@code offered} holds for the row. */
-    private abstract static class MirrorAction extends TaskNodeAction {
+    /**
+     * The create actions capture task rows only; already mirrored rows can be reused within the run.
+     * Every mirror-creating action extends this class, so a menu that offers the bulk creation filters
+     * on it rather than on the concrete trackers.
+     */
+    public abstract static class MirrorAction extends DumbAwareAction {
+        private final TaskMirror.Kind kind;
 
-        MirrorAction(Item item, String text, String description, Icon icon) {
-            super(item, text, description, icon);
+        MirrorAction(TaskMirror.Kind kind, String text, String description, Icon icon) {
+            super(text, description, icon);
+            this.kind = kind;
         }
 
-        abstract boolean offered(DelayedTaskRow row);
+        /** The tracker this action creates mirrors in. */
+        public TaskMirror.Kind kind() {
+            return kind;
+        }
+
+        /**
+         * A published {@link #MIRROR_SELECTION} is a bulk selection of at least two explicit
+         * task rows, and the menu carrying these actions is then the bulk menu, so it wins
+         * over a lead row. A single task -- even under a multi-row selection with fewer than
+         * two task rows -- has no published selection: the ordinary single-task menu carries
+         * these actions and they act on that task alone, like every other entry there.
+         */
+        private static List<DelayedTaskRow> selection(AnActionEvent e) {
+            List<DelayedTaskRow> rows = e.getData(MIRROR_SELECTION);
+            if (rows != null) return rows;
+            DelayedTaskRow row = e.getData(SELECTED_TASK);
+            return row == null ? List.of() : List.of(row);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
 
         @Override
         public void update(@NotNull AnActionEvent e) {
-            DelayedTaskRow row = e.getData(SELECTED_TASK);
-            boolean applies = row != null && offered(row);
+            boolean applies = TaskMirroring.offersMirror(selection(e), kind);
             e.getPresentation().setVisible(applies || !e.isFromContextMenu());
             e.getPresentation().setEnabled(applies);
         }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            List<DelayedTaskRow> rows = selection(e);
+            if (e.getProject() != null && TaskMirroring.offersMirror(rows, kind)) {
+                TaskMirroring.mirror(e.getProject(), rows, kind);
+            }
+        }
     }
 
-    /** Mirror to GitHub Issue: a GitHub copy of the task, linked both ways; the task stays. */
+    /** Mirror to GitHub Issue: GitHub copies linked back to each task; the tasks stay. */
     public static final class MirrorToGitHub extends MirrorAction {
         public static final String ID = "Drydock.DelayedTask.MirrorToGitHub";
-        public MirrorToGitHub() { super(Item.MIRROR_TO_GITHUB, "Mirror to GitHub Issue…",
-                "Create a GitHub issue from this task and link the two; the task stays",
+        public MirrorToGitHub() { super(TaskMirror.Kind.GITHUB, "Mirror to GitHub Issue…",
+                "Create GitHub issues from the selected tasks and their prerequisites",
                 AllIcons.Vcs.Vendors.Github); }
-        @Override boolean offered(DelayedTaskRow row) { return TaskMirroring.offersGitHub(row); }
-        @Override void dispatch(Project project, DelayedTaskRow row) { TaskMirroring.mirrorToGitHub(project, row); }
     }
 
-    /** Mirror to Jira: a Jira copy of the task, linked both ways; the task stays. */
+    /** Mirror to Jira: Jira copies linked back to each task; the tasks stay. */
     public static final class MirrorToJira extends MirrorAction {
         public static final String ID = "Drydock.DelayedTask.MirrorToJira";
-        public MirrorToJira() { super(Item.MIRROR_TO_JIRA, "Mirror to Jira…",
-                "Create a Jira ticket from this task and link the two; the task stays", AllIcons.Nodes.Tag); }
-        @Override boolean offered(DelayedTaskRow row) { return TaskMirroring.offersJira(row); }
-        @Override void dispatch(Project project, DelayedTaskRow row) { TaskMirroring.mirrorToJira(project, row); }
+        public MirrorToJira() { super(TaskMirror.Kind.JIRA, "Mirror to Jira…",
+                "Create Jira tickets from the selected tasks and their prerequisites", AllIcons.Nodes.Tag); }
     }
 
     /** Open Mirrors: the task's GitHub issues and Jira tickets in the browser. */
-    public static final class OpenMirrors extends MirrorAction {
+    public static final class OpenMirrors extends TaskNodeAction {
         public static final String ID = "Drydock.DelayedTask.OpenMirrors";
         public OpenMirrors() { super(Item.OPEN_MIRRORS, "Open Mirrored Issue",
                 "Open the GitHub issue or Jira ticket this task is mirrored into", AllIcons.Ide.External_link_arrow); }
-        @Override boolean offered(DelayedTaskRow row) { return !row.mirrors().isEmpty(); }
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            DelayedTaskRow row = e.getData(SELECTED_TASK);
+            boolean applies = row != null && !row.mirrors().isEmpty();
+            e.getPresentation().setVisible(applies || !e.isFromContextMenu());
+            e.getPresentation().setEnabled(applies);
+        }
         @Override void dispatch(Project project, DelayedTaskRow row) { TaskMirroring.openMirrors(row); }
     }
 

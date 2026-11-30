@@ -1,5 +1,6 @@
 package app.drydock.intellij.tasks;
 
+import app.drydock.domain.RepositoryId;
 import app.drydock.git.JiraIssueWriter;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskMirror;
@@ -34,6 +35,7 @@ import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,8 +44,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The single confirmation for "mirror this task and its prerequisites", for
- * either target. It shows the whole staged plan in a scrollable plain-text
+ * The single confirmation for mirroring selected tasks and their prerequisites
+ * to either target. It shows the whole staged plan in a scrollable plain-text
  * area (no HTML, so task text can never inject markup, and nothing is
  * truncated) and collects only choices: per shared project the Jira key/type
  * for projects that need creates, and optional "skip" boxes for prerequisite
@@ -71,8 +73,11 @@ final class TaskMirrorDialog extends DialogWrapper {
         this.proposal = proposal;
         this.staging = staging;
         boolean jira = proposal.kind() == TaskMirror.Kind.JIRA;
-        setTitle((jira ? "Mirror to Jira — " : "Mirror to GitHub — ") + proposal.plan().root().title());
-        setOKButtonText(jira ? "Create Tickets" : "Create Issues");
+        TaskMirrorPlan plan = proposal.plan();
+        String subject = plan.batch().map(batch -> batch.selected().size() + " selected tasks")
+                .orElseGet(() -> plan.root().title());
+        setTitle((jira ? "Mirror to Jira — " : "Mirror to GitHub — ") + subject);
+        setOKButtonText(staging.createProjects().isEmpty() ? "Close" : jira ? "Create Tickets" : "Create Issues");
         init();
         restage();
     }
@@ -87,7 +92,7 @@ final class TaskMirrorDialog extends DialogWrapper {
         if (plan.refusal().isPresent()) {
             return new Consent.Refuse(plan.refusal().get().message());
         }
-        if (plan.root() == null || plan.dispositionOf(plan.root().id()).isEmpty()) {
+        if (plan.batch().isEmpty() && (plan.root() == null || plan.dispositionOf(plan.root().id()).isEmpty())) {
             return new Consent.Refuse("Nothing is prepared for the selected task.");
         }
         TaskMirrorDialog dialog = new TaskMirrorDialog(ide, proposal, new Staging(proposal, initialChoices(proposal)));
@@ -124,7 +129,7 @@ final class TaskMirrorDialog extends DialogWrapper {
         c.anchor = GridBagConstraints.WEST;
         c.insets = JBUI.insets(2, 0, 2, 8);
         boolean jira = proposal.kind() == TaskMirror.Kind.JIRA;
-        String rootProject = rootProject();
+        Set<String> rootProjects = staging.rootProjects();
         for (String project : staging.createProjects()) {
             if (jira) {
                 JiraChoice initial = staging.choiceOf(project);
@@ -152,7 +157,7 @@ final class TaskMirrorDialog extends DialogWrapper {
                 c.gridx = 0;
                 controls.add(new JBLabel("Project " + project), c);
             }
-            if (!project.equals(rootProject)) {
+            if (!rootProjects.contains(project)) {
                 JBCheckBox skip = new JBCheckBox("Skip this prerequisite project");
                 skip.addActionListener(e -> changed());
                 skipBoxes.put(project, skip);
@@ -196,11 +201,6 @@ final class TaskMirrorDialog extends DialogWrapper {
             }
         }
         return null;
-    }
-
-    private String rootProject() {
-        Destination dest = proposal.destinations().get(proposal.plan().root().id());
-        return dest != null ? dest.project() : "";
     }
 
     /** Captures the controls into the staging model and refreshes the summary. */
@@ -248,6 +248,31 @@ final class TaskMirrorDialog extends DialogWrapper {
         JiraChoice choiceOf(String project) {
             JiraChoice choice = choices.get(project);
             return choice != null ? choice : new JiraChoice("", JiraMirrorDialog.DEFAULT_ISSUE_TYPE);
+        }
+
+        /**
+         * Projects holding a selected task, which never get a "skip" box. A selected task
+         * without a destination of its own (one reused, or skipped as unavailable) still
+         * names its project through its repository: any participant of that repository
+         * that has a destination carries the project key.
+         */
+        Set<String> rootProjects() {
+            TaskMirrorPlan plan = proposal.plan();
+            Set<TaskId> selected = plan.batch().map(batch -> batch.selected().keySet())
+                    .orElseGet(() -> plan.root() == null ? Set.of() : Set.of(plan.root().id()));
+            Map<RepositoryId, String> projectOfRepository = new HashMap<>();
+            for (TaskDocument doc : plan.order()) {
+                Destination dest = proposal.destinations().get(doc.id());
+                if (dest != null) projectOfRepository.putIfAbsent(doc.repository(), dest.project());
+            }
+            Set<String> projects = new LinkedHashSet<>();
+            for (TaskDocument doc : plan.order()) {
+                if (!selected.contains(doc.id())) continue;
+                Destination dest = proposal.destinations().get(doc.id());
+                String project = dest != null ? dest.project() : projectOfRepository.get(doc.repository());
+                if (project != null) projects.add(project);
+            }
+            return projects;
         }
 
         boolean isSkipped(String project) {
@@ -300,7 +325,14 @@ final class TaskMirrorDialog extends DialogWrapper {
             boolean jira = proposal.kind() == TaskMirror.Kind.JIRA;
             StringBuilder out = new StringBuilder();
             out.append("Target: ").append(jira ? "Jira" : "GitHub").append('\n');
-            out.append("Selected task: ").append(identity(plan.root())).append("\n\n");
+            TaskMirrorPlan.Batch batch = plan.batch().orElse(null);
+            if (batch == null) {
+                out.append("Selected task: ").append(identity(plan.root())).append("\n\n");
+            } else {
+                out.append("Selected tasks (").append(batch.selected().size()).append("):\n");
+                batch.selected().keySet().forEach(id -> out.append("  ").append(batch.label(id)).append('\n'));
+                out.append("\nRows below not in the selection are prerequisites.\n\n");
+            }
 
             Map<String, List<TaskDocument>> creates = new LinkedHashMap<>();
             List<TaskDocument> reuses = new ArrayList<>();
@@ -348,8 +380,14 @@ final class TaskMirrorDialog extends DialogWrapper {
                 out.append("  = ").append(identity(doc)).append(" -> ").append(reuse.address()).append('\n');
             }
 
-            out.append("\nSkipped (").append(skips.size() + plan.excluded().size()).append("):\n");
-            if (skips.isEmpty() && plan.excluded().isEmpty()) out.append("  nothing\n");
+            Map<TaskId, String> omittedSelections = plan.omittedSelections();
+            int skippedCount = skips.size() + plan.excluded().size() + omittedSelections.size();
+            out.append("\nSkipped (").append(skippedCount).append("):\n");
+            if (skippedCount == 0) out.append("  nothing\n");
+            if (batch != null) {
+                omittedSelections.forEach((id, reason) -> out.append("  - ").append(batch.label(id))
+                        .append(": ").append(reason).append('\n'));
+            }
             for (TaskDocument doc : skips) {
                 out.append("  - ").append(identity(doc)).append(": ")
                         .append(((Disposition.Skip) effective(doc)).reason()).append('\n');

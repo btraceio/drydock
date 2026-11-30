@@ -930,7 +930,9 @@ final class InboxList extends JBList<InboxList.Entry> {
                                     ? task.row().priority().flatMap(TaskTreeRenderer::priorityKind)
                                     : TaskTreeRenderer.jiraMirrorPriority(task.row().mirrors(), jiraPriorities.get())
                             : Optional.empty();
-                    rowTitle.setIcon(TaskTreeRenderer.withPriorityBadge(icon(item), rowPriority));
+                    Icon icon = TaskTreeRenderer.withPriorityBadge(icon(item), rowPriority);
+                    rowTitle.setIcon(item instanceof TaskItem task
+                            ? TaskTreeRenderer.withMirrorBadges(icon, task.row().mirrors()) : icon);
                     rowTitle.setText(item.title());
                     rowTitle.setForeground(foreground);
                     Optional<PullRequestLabel> pr = pullRequestLabel(item);

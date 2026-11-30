@@ -82,14 +82,19 @@ class TaskMirrorRunTest {
     }
 
     private Result run(String root) {
+        return run(root, Map.of(), Map.of());
+    }
+
+    private Result run(String root, Map<TaskId, String> selected, Map<TaskId, String> unavailable) {
         TaskSnapshot s = new TaskSnapshot(docs, List.of(repo), byId, Map.of(), List.of(), List.of());
         TaskGraph g = TaskGraph.of(s, r -> "main");
         Map<TaskId, Disposition> disp = new LinkedHashMap<>();
         for (TaskDocument d : docs) {
             disp.put(d.id(), overrides.getOrDefault(d.id(), Disposition.forMirrors(d.mirrors(), kind)));
         }
-        TaskMirrorPlan plan = TaskMirrorPlan.of(s, g, TaskId.of(root)).withDispositions(disp);
-        Proposal proposal = new Proposal(kind, plan, destinations, choices);
+        TaskMirrorPlan plan = root == null ? TaskMirrorPlan.batch(s, g, selected, unavailable)
+                : TaskMirrorPlan.of(s, g, TaskId.of(root));
+        Proposal proposal = new Proposal(kind, plan.withDispositions(disp), destinations, choices);
         Consent answer = consent != null ? consent
                 : new Consent.Accept(new Accepted(Map.of(), choices));
         Effects effects = new Effects(
@@ -126,6 +131,109 @@ class TaskMirrorRunTest {
     }
 
     private static String jiraUrl(String key) { return SITE + "/browse/" + key; }
+
+    @Test
+    void batchConfirmsOnceCreatesSharedPrerequisiteOnceAndReportsSkippedSelection() {
+        String existing = "https://github.com/o/r/issues/9";
+        add("left", "base", "reused");
+        add("right", "base");
+        add("skipped", "orphan");
+        add("orphan");
+        add("base");
+        addWith("reused", TaskStatus.OPEN, List.of(existing));
+        TaskId skipped = TaskId.of("skipped");
+        Result result = run(null, Map.of(TaskId.of("left"), "T left", TaskId.of("right"), "T right",
+                skipped, "T skipped", TaskId.of("reused"), "T reused"), Map.of(skipped, "no checkout"));
+
+        assertEquals(List.of("consent", "revalidate", "create base", "record base", "create right", "record right",
+                "create left", "record left"), log);
+        assertEquals(List.of(created(result, "base")), creates.get(1).dependencies().stream()
+                .map(TaskMirror.Dependency::address).toList());
+        assertEquals(List.of(created(result, "base"), existing), creates.get(2).dependencies().stream()
+                .map(TaskMirror.Dependency::address).toList());
+        assertEquals(List.of(existing), result.reused().stream().map(TaskMirrorRun.Reused::address).toList());
+        assertEquals(List.of(new TaskMirrorRun.Omission(TaskMirrorRun.OmissionKind.TASK,
+                "'T skipped' (skipped)", "no checkout")), result.omissions());
+    }
+
+    @Test
+    void jiraBatchUsesEachProjectChoiceAndLinksTheSharedPrerequisite() {
+        useJira();
+        add("left", "base");
+        add("right", "base");
+        add("base");
+        TaskId right = TaskId.of("right");
+        JiraChoice second = new JiraChoice("OTHER", "Bug");
+        destinations.put(right, new Destination("other", "another project on the same site", SITE));
+        choices.put("other", second);
+        Result result = run(null, Map.of(TaskId.of("left"), "T left", right, "T right"), Map.of());
+
+        assertTrue(result.clean());
+        assertEquals(List.of("create base", "create left", "create right"), logged("create"));
+        assertEquals(Optional.of(choices.get("proj")), creates.get(1).choice());
+        assertEquals(Optional.of(second), creates.get(2).choice());
+        assertEquals(List.of(choices), remembered);
+        assertEquals(List.of("left", "right"), linkRequests.stream().map(r -> r.dependent().id().text())
+                .sorted().toList());
+        assertTrue(linkRequests.stream().allMatch(r -> r.prerequisite().id().equals(TaskId.of("base"))));
+    }
+
+    @Test
+    void unavailableSelectionIsNotCreatedEvenWhenReachedFromAnotherRoot() {
+        add("ready", "unavailable");
+        add("unavailable");
+        TaskId unavailable = TaskId.of("unavailable");
+        Result result = run(null, Map.of(TaskId.of("ready"), "T ready", unavailable, "T unavailable"),
+                Map.of(unavailable, "no destination"));
+
+        assertEquals(List.of("create ready"), logged("create"));
+        assertTrue(creates.getFirst().dependencies().isEmpty());
+        assertEquals(1, result.omissions().stream().filter(o -> o.kind() == TaskMirrorRun.OmissionKind.TASK).count());
+        assertTrue(result.omissions().stream().anyMatch(o -> o.reason().contains("no destination")));
+    }
+
+    @Test
+    void jiraBatchNarrowedToReuseDoesNotWriteLinksOrRememberChoices() {
+        useJira();
+        add("root", "base");
+        addWith("base", TaskStatus.OPEN, List.of(jiraUrl("K-1")));
+        TaskId root = TaskId.of("root");
+        revalidation = new Revalidation.Narrow(Map.of(root, jiraUrl("K-2")));
+        Result result = run(null, Map.of(root, "T root", TaskId.of("base"), "T base"), Map.of());
+
+        assertEquals(List.of("consent", "revalidate"), log);
+        assertNoEffects();
+        assertEquals(2, result.reused().size());
+        assertEquals("Nothing to create; nothing was written.", result.message());
+    }
+
+    @Test
+    void batchWithNothingToCreateStillRevalidatesAndStopsOnAChangedPlan() {
+        addWith("left", TaskStatus.OPEN, List.of("https://github.com/o/r/issues/1"));
+        addWith("right", TaskStatus.OPEN, List.of("https://github.com/o/r/issues/2"));
+        Map<TaskId, String> selected = Map.of(TaskId.of("left"), "T left", TaskId.of("right"), "T right");
+        revalidation = new Revalidation.Stop("the recorded mirror of 'T left' (left) changed");
+        Result result = run(null, selected, Map.of());
+
+        assertEquals(Status.STOPPED, result.status());
+        assertTrue(result.message().contains("recorded mirror"));
+        assertTrue(result.reused().isEmpty(), "a stopped run reports no stale reused mirrors");
+        assertEquals(List.of("consent", "revalidate"), log);
+        assertNoEffects();
+    }
+
+    @Test
+    void batchWithNothingToCreateReportsReusedMirrorsAfterAnUnchangedRevalidation() {
+        useJira();
+        addWith("left", TaskStatus.OPEN, List.of(jiraUrl("K-1")), "right");
+        addWith("right", TaskStatus.OPEN, List.of(jiraUrl("K-2")));
+        Result result = run(null, Map.of(TaskId.of("left"), "T left", TaskId.of("right"), "T right"), Map.of());
+
+        assertEquals(List.of("consent", "revalidate"), log);
+        assertNoEffects();
+        assertEquals(2, result.reused().size());
+        assertEquals("Nothing to create; nothing was written.", result.message());
+    }
 
     // ---- ordering and GitHub bodies
 
