@@ -44,11 +44,16 @@ final class BacklogParallelismDialog extends DialogWrapper {
     }
 
     @Override protected @Nullable ValidationInfo doValidate() {
+        return rejection(parallelism).map(message -> new ValidationInfo(message, parallelism)).orElse(null);
+    }
+
+    /** Why the spinner's typed value cannot be committed; a range rejection is a message, never an escape. */
+    static Optional<String> rejection(JSpinner spinner) {
         try {
-            parallelism.commitEdit();
-            return null;
-        } catch (ParseException e) {
-            return new ValidationInfo("Enter a whole number from 1 to " + MAX_PARALLELISM + ".", parallelism);
+            spinner.commitEdit();
+            return Optional.empty();
+        } catch (ParseException | IllegalArgumentException e) {
+            return Optional.of("Enter a whole number from 1 to " + MAX_PARALLELISM + ".");
         }
     }
 }
