@@ -29,6 +29,7 @@ import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DataKey;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.application.ApplicationManager;
@@ -75,6 +76,32 @@ import java.util.stream.Collectors;
 final class TaskActions {
 
     enum DefaultActivation { SWITCH_TO_RUNNING, RESUME_HERE }
+
+    static final DataKey<TaskRow> INBOX_QA = DataKey.create("drydock.inbox.qaSession");
+    static final DataKey<Boolean> INBOX_QA_SELECTION = DataKey.create("drydock.inbox.qaSelection");
+
+    static final AnAction STOP_QA = new DumbAwareAction("Stop Q&A Session", "Stop this Q&A agent",
+            AllIcons.Actions.Suspend) {
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            TaskRow row = e.getData(INBOX_QA);
+            e.getPresentation().setVisible(row != null);
+            e.getPresentation().setEnabled(row != null && row.running() && notBusy(row));
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            TaskRow row = e.getData(INBOX_QA);
+            if (row != null && e.getProject() != null && row.running() && notBusy(row)) {
+                SessionCommandHandlers.deactivate(e.getProject(), row.session(), false, () -> { });
+            }
+        }
+    };
 
     private static final long REMOVE_TIMEOUT_SECONDS = 120;
     private static final long FLAG_TIMEOUT_SECONDS = 30;

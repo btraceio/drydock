@@ -43,7 +43,9 @@ import java.util.Set;
  * ({@link DelayedTaskRows#needsYou(TaskRow)}: a running session waiting
  * for the user, or a watched session its babysitter escalated), Flagged
  * (a flagged session that is not running -- a flagged one that runs goes
- * to Running, its row wearing a flagged chip), Running, else Idle. An assigned task in review
+ * to Running, its row wearing a flagged chip), Running, else Idle. A Q&A session
+ * is listed only while running, in its own Q&A group regardless of activity or flags.
+ * An assigned task in review
  * does not pin its session here -- the task shows as its own row under
  * In review, and the session's group follows its dot alone. A task goes
  * by its presentation: Blocked, In review, Ready to start
@@ -66,6 +68,7 @@ final class InboxModel {
         NEEDS_YOU("Needs you", "needs", false, false),
         FLAGGED("Flagged", "flagged", false, true),
         RUNNING("Running", "running", false, true),
+        QA("Q&A", "qa", false, false),
         BLOCKED("Blocked", "blocked", false, true),
         IN_REVIEW("In review", "review", false, true),
         READY("Ready to start", "ready", false, true),
@@ -395,7 +398,7 @@ final class InboxModel {
 
         Map<GroupKind, List<Item>> grouped = new EnumMap<>(GroupKind.class);
         for (Placed one : placed) {
-            if (!only.isEmpty() && !only.contains(one.kind()) && !matchesFlagTerm(only, one)) {
+            if (!only.isEmpty() && !only.contains(one.kind()) && !matchesSessionTerm(only, one)) {
                 continue;
             }
             if (query.project().isPresent() && !one.item().project().map(ProjectRef::root)
@@ -600,12 +603,23 @@ final class InboxModel {
 
     /**
      * Whether an item outside the group an {@code is:} term names still
-     * matches it: {@code is:flagged} admits a flagged session wherever it
-     * sits, since the flag follows the session and not the section.
+     * matches it, because the term names a session property and not a
+     * section. {@code is:flagged} admits a flagged session wherever it sits,
+     * since the flag follows the session. A Q&A row sits in its own group by
+     * purpose, whatever its activity: it still answers {@code is:running}
+     * (it is listed only while running) and {@code is:needs} while it waits
+     * for the user, but not {@code is:flagged}, which Q&A rows do not carry.
      */
-    private static boolean matchesFlagTerm(Set<GroupKind> only, Placed one) {
-        return only.contains(GroupKind.FLAGGED)
-                && one.item() instanceof SessionItem session && session.row().session().flagged();
+    private static boolean matchesSessionTerm(Set<GroupKind> only, Placed one) {
+        if (!(one.item() instanceof SessionItem session)) {
+            return false;
+        }
+        TaskRow row = session.row();
+        if (one.kind() == GroupKind.QA) {
+            return (only.contains(GroupKind.RUNNING) && row.running())
+                    || (only.contains(GroupKind.NEEDS_YOU) && sessionKind(row) == GroupKind.NEEDS_YOU);
+        }
+        return only.contains(GroupKind.FLAGGED) && row.session().flagged();
     }
 
     /**
@@ -659,7 +673,14 @@ final class InboxModel {
         List<SessionAt> ordered = new ArrayList<>(sessions.values());
         ordered.sort(Comparator.comparing((SessionAt at) -> at.row().session().lastOpenedAt()).reversed());
         for (SessionAt at : ordered) {
-            placed.add(placedSession(at, attached, matchReferences));
+            if (at.row().session().editorQa()) {
+                if (at.row().running()) {
+                    placed.add(new Placed(GroupKind.QA, new SessionItem(at.row(), at.project(), List.of()),
+                            List.of(), List.of()));
+                }
+            } else {
+                placed.add(placedSession(at, attached, matchReferences));
+            }
         }
         LocalDate today = LocalDate.ofInstant(in.now(), in.zone());
         for (DelayedTaskRow row : loose) {
