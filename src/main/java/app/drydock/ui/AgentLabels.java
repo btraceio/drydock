@@ -37,7 +37,7 @@ public final class AgentLabels {
      * -- see the state decoder), and rendering it would put the one name we
      * know to be wrong on the session that has no name at all.
      */
-    static String displayName(AgentRegistry registry, ManagedAgentSession session) {
+    public static String displayName(AgentRegistry registry, ManagedAgentSession session) {
         return session.status() == SessionStatus.UNSUPPORTED_AGENT
                 ? UNKNOWN_AGENT
                 : displayName(registry, session.agentKind());

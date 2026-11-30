@@ -445,6 +445,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         inputs.onLateData(() -> requestRebuild(false));
         // A task row's Jira priority badge reads the same gather's shown listings.
         inbox.jiraPriorities(inputs::jiraPriorities);
+        // A session row's model token reads the same gather's transcript answers.
+        inbox.models(inputs::models);
         // The first read runs git once per project; a blank "Nothing to show"
         // meanwhile looked like a broken window.
         tree.getEmptyText().setText("Loading Drydock projects…");

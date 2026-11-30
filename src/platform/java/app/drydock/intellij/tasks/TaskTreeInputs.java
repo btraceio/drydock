@@ -159,6 +159,15 @@ final class TaskTreeInputs implements AutoCloseable {
     /** What each GitHub and Jira listing shows now; a gather never waits for one. */
     private final ListingAnswers listingAnswers = new ListingAnswers(() -> lateData.run());
     private final ResumabilityCache resumability = new ResumabilityCache();
+
+    /**
+     * Each session's last transcript model by session id — the inbox row's
+     * model token. Written by the gather (BGT), read by the renderer (EDT)
+     * through {@link #models()}; the volatile write is the publication edge.
+     */
+    private volatile Map<ManagedSessionId, Optional<String>> sessionModels = Map.of();
+
+    private final SessionModelCache modelCache = new SessionModelCache();
     /** Task-change notifications (T17a); production observes the VFS, fakes inject. */
     private final TaskChanges taskChanges;
     /** The task snapshot the last gather read (T17a); empty before any publication. */
@@ -315,6 +324,8 @@ final class TaskTreeInputs implements AutoCloseable {
         activityCache.clear();
         branchCache.clear();
         resumability.clear();
+        modelCache.clear();
+        sessionModels = Map.of();
         publishedSessionPullRequests = Map.of();
     }
 
@@ -357,6 +368,15 @@ final class TaskTreeInputs implements AutoCloseable {
             }
         }
         return byKey;
+    }
+
+    /**
+     * Each session's last transcript model, the gather's published answer;
+     * pure memory, safe from the EDT. A session absent from the map names
+     * no model — its row hides the token, never a guess.
+     */
+    Map<ManagedSessionId, Optional<String>> models() {
+        return sessionModels;
     }
 
     /** Forgets every cached Jira listing, so the next gather re-queries each project. */
@@ -621,6 +641,12 @@ final class TaskTreeInputs implements AutoCloseable {
         // catalog) by ResumabilityCache so a gather does not re-ask for it.
         Map<ManagedSessionId, Boolean> resumable =
                 resumability.refresh(sessions, running, AgentConsoles::hasConversation);
+        // Each session's last transcript model — a bounded tail read per
+        // session (re-read only for running sessions, whose transcript is
+        // the one still changing), cached by SessionModelCache so a gather
+        // does not re-read a stopped session's unchanged transcript.
+        sessionModels = modelCache.refresh(sessions, running,
+                session -> SessionModels.probe(plugin.registry(), session));
         Map<ManagedSessionId, BranchPullRequest> sessionPullRequests =
                 targets.resolve(sessions, publishedSessionPullRequests);
         // The badge join itself runs off this pass: a per-session git probe

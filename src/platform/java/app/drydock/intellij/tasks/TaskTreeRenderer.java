@@ -1,5 +1,6 @@
 package app.drydock.intellij.tasks;
 
+import app.drydock.agent.api.AgentKind;
 import app.drydock.agent.api.AgentRegistry;
 import app.drydock.delayedtasks.DelayedTaskService;
 import app.drydock.delayedtasks.TaskStoreWatcher;
@@ -39,6 +40,7 @@ import app.drydock.tasks.TaskMirror;
 import app.drydock.tasks.TaskPriority;
 import app.drydock.tasks.TaskState;
 import app.drydock.ui.AgentLabels;
+import app.drydock.ui.ModelNames;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.util.IconLoader;
@@ -100,6 +102,28 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
      * {@code jiraIssue_dark.svg}.
      */
     static final Icon JIRA_ICON = IconLoader.getIcon("/icons/jiraIssue.svg", TaskTreeRenderer.class);
+
+    /**
+     * Drydock's neutral harness marks, one per {@link AgentKind}; dark
+     * variants: {@code agent*_dark.svg}. Deliberately generic glyphs, not
+     * vendor logos — a session row must name its harness, not advertise it.
+     */
+    static Icon agentIcon(AgentKind kind) {
+        return switch (kind) {
+            case CLAUDE -> CLAUDE_ICON;
+            case CODEX -> CODEX_ICON;
+            case PI -> PI_ICON;
+            case TERMINAL -> TERMINAL_ICON;
+        };
+    }
+
+    static final Icon CLAUDE_ICON = IconLoader.getIcon("/icons/agentClaude.svg", TaskTreeRenderer.class);
+    static final Icon CODEX_ICON = IconLoader.getIcon("/icons/agentCodex.svg", TaskTreeRenderer.class);
+    static final Icon PI_ICON = IconLoader.getIcon("/icons/agentPi.svg", TaskTreeRenderer.class);
+    static final Icon TERMINAL_ICON = IconLoader.getIcon("/icons/agentTerminal.svg", TaskTreeRenderer.class);
+
+    /** A flagged session row's follow-up mark; dark variant: {@code flagged_dark.svg}. */
+    static final Icon FLAGGED_ICON = IconLoader.getIcon("/icons/flagged.svg", TaskTreeRenderer.class);
 
     /**
      * Whether a click on a row with a link acts: only the primary button, a
@@ -858,21 +882,45 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
     }
 
     /**
+     * Pure. A session row's meta line, split for rendering: the harness mark
+     * sits between {@code before} and {@code agent}, so the inbox row paints
+     * a glyph mid-line while the tooltip joins the parts as one string.
+     * {@code model}, when the transcript's last entry names one, rides after
+     * the agent as its compact token.
+     */
+    record SecondaryParts(String before, String agent, String after) {
+
+        /** The parts as one line, the tooltip's and the row's one truth. */
+        String joined() {
+            return before + agent + after;
+        }
+    }
+
+    /**
      * Pure. A running task says where it is shown: {@code <branch> · <where> ·
      * <Agent>} (cross-project tabs, F1/F5). An idle one keeps the MVP's text:
      * {@code <branch> · this window · <Agent>} for this window's worktree,
-     * {@code ⑂ <branch> · <Agent> · <age>} otherwise.
+     * {@code ⑂ <branch> · <Agent> · <age>} otherwise. A known model is the
+     * agent's compact token: {@code <Agent> · <model>}.
      */
-    static String secondary(TaskRow task, String agent, Duration age) {
+    static SecondaryParts secondaryParts(TaskRow task, String agent, Optional<String> model, Duration age) {
+        String named = agent + ModelNames.token(model.orElse(null)).map(token -> " · " + token)
+                .orElse("");
         String meta = task.placement().meta();
         if (!meta.isEmpty()) {
-            return task.branch().map(branch -> branch + " · ").orElse("") + meta + " · " + agent;
+            return new SecondaryParts(task.branch().map(branch -> branch + " · ").orElse("") + meta + " · ", named, "");
         }
         if (task.isThisWindow()) {
-            return task.branch().map(branch -> branch + " · ").orElse("") + "this window · " + agent;
+            return new SecondaryParts(task.branch().map(branch -> branch + " · ").orElse("") + "this window · ",
+                    named, "");
         }
-        return task.branch().map(branch -> "⑂ " + branch + " · ").orElse("") + agent + " · "
-                + AgentStripText.relativeAge(age);
+        return new SecondaryParts(task.branch().map(branch -> "⑂ " + branch + " · ").orElse(""),
+                named, " · " + AgentStripText.relativeAge(age));
+    }
+
+    /** Pure. {@link #secondaryParts} as one string; the row meta line and its tooltip agree by construction. */
+    static String secondary(TaskRow task, String agent, Optional<String> model, Duration age) {
+        return secondaryParts(task, agent, model, age).joined();
     }
 
 }
