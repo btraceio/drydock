@@ -99,7 +99,7 @@ class TaskTreeRemoteRevealTest {
 
         // The panel is a reviewability budget (per-source cap discipline): every
         // feature that grows it bumps this baseline deliberately, never silently.
-        assertTrue(Files.readAllLines(panel).size() <= 2_957, "line baseline 2,957");
-        assertTrue(Files.size(panel) <= 146_144, "byte baseline 146,144");
+        assertTrue(Files.readAllLines(panel).size() <= 2_958, "line baseline 2,958");
+        assertTrue(Files.size(panel) <= 146_259, "byte baseline 146,259");
     }
 }
