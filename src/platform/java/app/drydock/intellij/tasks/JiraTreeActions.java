@@ -216,6 +216,7 @@ final class JiraTreeActions {
                             JiraGroups.load(registered.id())
                                     .without(row.group().id())
                                     .save(registered.id());
+                            BacklogService.jiraGroupDeleted(registered.id(), row.group().id());
                             afterChange.accept(row.mainRoot());
                         });
             }

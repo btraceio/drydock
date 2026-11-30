@@ -130,6 +130,8 @@ final class TaskMenu {
         CANCEL_TRIAGE,
         /** Continue a paused batch triage of the section; only when one is stored. */
         RESUME_TRIAGE,
+        PROCESS_BACKLOG,
+        CANCEL_BACKLOG,
         /** Per-project settings: Jira, GitHub, workspace box (while opted in) and agent identity, one dialog. */
         REPOSITORY_SETTINGS,
         /** Add a user-defined Jira group (name + JQL) to the Issues section. */
@@ -271,6 +273,7 @@ final class TaskMenu {
                     List.of(Item.IMPLEMENT, Item.TRIAGE),
                     List.of(Item.OPEN_IN_JIRA, Item.REPOSITORY_SETTINGS)));
             case JiraGroupRow ignored -> nonEmpty(List.of(
+                    List.of(Item.PROCESS_BACKLOG, Item.CANCEL_BACKLOG),
                     List.of(Item.EDIT_JIRA_GROUP, Item.DELETE_JIRA_GROUP),
                     List.of(Item.REFRESH)));
             case PrGroupRow ignored -> nonEmpty(List.of(
@@ -279,6 +282,7 @@ final class TaskMenu {
             case AllPullRequestsRow ignored -> List.of(
                     List.of(Item.REFRESH, Item.REPOSITORY_SETTINGS));
             case GitHubNode ignored -> List.of(
+                    List.of(Item.PROCESS_BACKLOG, Item.CANCEL_BACKLOG),
                     List.of(Item.TRIAGE_ALL, Item.CANCEL_TRIAGE, Item.RESUME_TRIAGE),
                     List.of(Item.REFRESH, Item.REPOSITORY_SETTINGS));
             // The Jira node is where its groups are added; its refresh loads

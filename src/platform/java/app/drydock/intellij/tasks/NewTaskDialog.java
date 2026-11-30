@@ -17,7 +17,6 @@ import app.drydock.intellij.tasks.WorkflowInvocationState.Accepted;
 import app.drydock.intellij.tasks.WorkflowInvocationState.Input;
 import app.drydock.intellij.tasks.WorkflowSourceLabel.Provenance;
 import app.drydock.intellij.workspace.WorkspaceSettings;
-import app.drydock.review.ReviewInstructions;
 import app.drydock.sdlc.SelectedWorkflow.SourceDescriptor;
 import app.drydock.sdlc.WorkflowResolution.WorkflowProblem;
 import app.drydock.sdlc.WorkflowTarget;
@@ -966,16 +965,8 @@ final class NewTaskDialog extends DialogWrapper {
      * rules that bind nobody are noise in the prompt.
      */
     private Optional<String> subagentModelRule(ModelTiers tiers) {
-        if (preset.tierRoles().isEmpty() || tiers.isEmpty()
-                || !inputs.supportsSubagents().test(selectedAgent())) {
-            return Optional.empty();
-        }
-        Optional<String> starting = modelField.selected();
-        String assignments = preset.tierRoles().get()
-                .replace("{STRONG}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.STRONG, starting)))
-                .replace("{MID}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.MID, starting)))
-                .replace("{LOW}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.LOW, starting)));
-        return Optional.of(ReviewInstructions.subagentModelRules(assignments));
+        return NewTaskPlan.subagentModelRule(preset, tiers, modelField.selected(),
+                inputs.supportsSubagents().test(selectedAgent()));
     }
 
     /** Points the three tier pickers at {@code kind}, seeded from the repository's last-used tiers. */

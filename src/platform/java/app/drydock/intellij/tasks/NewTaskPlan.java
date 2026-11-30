@@ -10,6 +10,7 @@ import app.drydock.git.BranchNameRules;
 import app.drydock.git.WorktreeNaming;
 import app.drydock.projects.SharedProject;
 import app.drydock.sdlc.SelectedWorkflow;
+import app.drydock.review.ReviewInstructions;
 import app.drydock.sdlc.WorkflowPromptComposer;
 
 import java.nio.file.Path;
@@ -363,6 +364,18 @@ public final class NewTaskPlan {
 
     static String titleGuidance() {
         return TITLE_GUIDANCE;
+    }
+
+    static Optional<String> subagentModelRule(NewTaskPreset preset, ModelTiers tiers, Optional<String> starting,
+                                               boolean supportsSubagents) {
+        if (preset.tierRoles().isEmpty() || tiers.isEmpty() || !supportsSubagents) {
+            return Optional.empty();
+        }
+        String assignments = preset.tierRoles().get()
+                .replace("{STRONG}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.STRONG, starting)))
+                .replace("{MID}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.MID, starting)))
+                .replace("{LOW}", ReviewInstructions.tierModel(tiers.resolved(ModelTiers.Tier.LOW, starting)));
+        return Optional.of(ReviewInstructions.subagentModelRules(assignments));
     }
 
     private static String defaultFraming(Choice choice) {

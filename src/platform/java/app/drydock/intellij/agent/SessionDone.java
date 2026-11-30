@@ -3,6 +3,7 @@ package app.drydock.intellij.agent;
 import app.drydock.delayedtasks.SessionTaskCompletion;
 import app.drydock.delayedtasks.TaskWorktreeUse;
 import app.drydock.domain.ManagedAgentSession;
+import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PrState;
 import app.drydock.git.GitStatusService;
 import app.drydock.git.WorktreeService;
@@ -12,6 +13,7 @@ import app.drydock.intellij.DrydockSessionsListener;
 import app.drydock.intellij.agent.SessionDonePlan.Choice;
 import app.drydock.intellij.agent.SessionDonePlan.Risks;
 import app.drydock.intellij.startup.DrydockStartupActivity;
+import app.drydock.intellij.tasks.BacklogService;
 import app.drydock.intellij.worktree.WorktreeErrors;
 import app.drydock.tasks.TaskId;
 
@@ -32,6 +34,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -234,8 +237,7 @@ public final class SessionDone {
                     return;
                 }
                 try {
-                    DrydockStartupActivity.sessions(from).deleteSession(session.id())
-                            .get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    forgetConfirmed(from, session.id()).get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     completion.releaseWorktreeRemovalReservation();
@@ -259,7 +261,17 @@ public final class SessionDone {
         });
     }
 
-    /** One line per failure of the completions commit (T30a). */
+    static CompletableFuture<Void> forgetConfirmed(Project from, ManagedSessionId session) {
+        return notifyOnRemoval(DrydockStartupActivity.sessions(from).deleteSession(session),
+                () -> BacklogService.sessionDone(session));
+    }
+
+    static CompletableFuture<Void> notifyOnRemoval(CompletableFuture<Void> removal, Runnable onSuccess) {
+        // Timing out the UI's wait does not cancel deletion. Notify on actual success,
+        // even if the dialog's background task has already stopped waiting.
+        return removal.thenRun(onSuccess);
+    }
+
     /** One line per failure of the completions commit (T30a); also the bulk cleanup's report. */
     static String reasons(SessionTaskCompletion.Result committed) {
         return committed.failures().stream()

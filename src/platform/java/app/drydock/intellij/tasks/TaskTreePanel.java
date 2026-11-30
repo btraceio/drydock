@@ -1044,6 +1044,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         menuActions.put(TaskMenu.Item.TRIAGE_ALL, triageAll);
         menuActions.put(TaskMenu.Item.CANCEL_TRIAGE, cancelTriage);
         menuActions.put(TaskMenu.Item.RESUME_TRIAGE, resumeTriage);
+        menuActions.putAll(BacklogActions.actions());
         menuActions.put(TaskMenu.Item.REPOSITORY_SETTINGS, repositorySettings);
         menuActions.put(TaskMenu.Item.OPEN_IN_JIRA, JiraTreeActions.openInJira());
         menuActions.put(TaskMenu.Item.OPEN_MIRRORED_TASK, openMirroredTask);

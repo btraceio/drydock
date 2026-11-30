@@ -256,8 +256,7 @@ public final class SessionDoneBulk {
             return java.util.Optional.empty();
         }
         try {
-            DrydockStartupActivity.sessions(from).deleteSession(session.id())
-                    .get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            SessionDone.forgetConfirmed(from, session.id()).get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (reserving) {
@@ -272,7 +271,7 @@ public final class SessionDoneBulk {
             failures.add(session.displayName() + ": could not forget the task -- " + WorktreeErrors.visibleMessage(e));
             return java.util.Optional.empty();
         }
-        return java.util.Optional.of(new Forgotten(session, target.worktree(), completion));
+        return Optional.of(new Forgotten(session, target.worktree(), completion));
     }
 
     /** Every captured task marked done (the bulk dialog's standing choice). */
