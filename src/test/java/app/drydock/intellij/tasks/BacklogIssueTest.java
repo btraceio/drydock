@@ -144,6 +144,27 @@ class BacklogIssueTest {
                 .test(issue));
     }
 
+    @Test
+    void theIssuesOwnRepositoryScopesTheOpenPullRequestQuery() {
+        var issues = BacklogIssue.github(List.of(github(7, NOW, "triaged"), github(9, NOW, "triaged")), REPO);
+        assertEquals(Optional.of("o/r"), BacklogIssue.githubRepository(issues));
+        var enterprise = BacklogIssue.github(List.of(new OpenIssue(3, "Issue 3",
+                Optional.of("https://GHE.example/team/tool/issues/3"), List.of("triaged"), List.of(),
+                Optional.of(NOW))), REPO);
+        assertEquals(Optional.of("ghe.example/team/tool"), BacklogIssue.githubRepository(enterprise));
+    }
+
+    @Test
+    void issuesWithoutOneSharedRepositoryNameNone() {
+        var mixed = BacklogIssue.github(List.of(github(7, NOW, "triaged"), new OpenIssue(8, "Issue 8",
+                Optional.of("https://github.com/fork/r/issues/8"), List.of("triaged"), List.of(), Optional.of(NOW))),
+                REPO);
+        assertEquals(Optional.empty(), BacklogIssue.githubRepository(mixed));
+        var withoutUrls = BacklogIssue.github(List.of(new OpenIssue(5, "Issue 5", Optional.empty(),
+                List.of("triaged"), List.of(), Optional.of(NOW))), REPO);
+        assertEquals(Optional.empty(), BacklogIssue.githubRepository(withoutUrls));
+    }
+
     private static OpenIssue github(int number, Instant updated, String label) {
         return new OpenIssue(number, "Issue " + number, Optional.of("https://github.com/o/r/issues/" + number),
                 List.of(label), List.of(), Optional.of(updated));

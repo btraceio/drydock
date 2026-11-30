@@ -10,6 +10,7 @@ import app.drydock.sdlc.WorkflowBundle;
 import app.drydock.tasks.BatchTriagePlan;
 import app.drydock.tasks.TaskMirror;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -101,6 +102,38 @@ record BacklogIssue(String identity, String reference, Optional<String> url, boo
         }
         return issue -> markers.contains(issue.identity()) || issue.url().filter(urls::contains).isPresent()
                 || issue.jira() && jiraKeys.contains(issue.reference().toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * The one GitHub repository ({@code OWNER/REPO}, or {@code HOST/OWNER/REPO}
+     * off github.com) the GitHub issues' pages live in; empty when no issue
+     * carries a parsable issue URL or the issues span several repositories.
+     */
+    static Optional<String> githubRepository(List<BacklogIssue> issues) {
+        Set<String> repositories = new HashSet<>();
+        for (BacklogIssue issue : issues) {
+            if (!issue.jira()) issue.url().flatMap(BacklogIssue::issueRepository).ifPresent(repositories::add);
+        }
+        return repositories.size() == 1 ? repositories.stream().findFirst() : Optional.empty();
+    }
+
+    private static Optional<String> issueRepository(String address) {
+        URI uri;
+        try {
+            uri = URI.create(address);
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        String host = uri.getHost();
+        String path = uri.getPath();
+        if (host == null || path == null) return Optional.empty();
+        String[] segments = path.replaceFirst("^/", "").split("/");
+        if (segments.length < 4 || segments[0].isEmpty() || segments[1].isEmpty() || !"issues".equals(segments[2])) {
+            return Optional.empty();
+        }
+        String repository = segments[0] + "/" + segments[1];
+        return Optional.of(host.equalsIgnoreCase("github.com") ? repository
+                : host.toLowerCase(Locale.ROOT) + "/" + repository);
     }
 
     /** Match the issue page, not the selected tab or comment within it. */

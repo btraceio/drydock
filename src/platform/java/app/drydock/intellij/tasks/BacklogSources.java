@@ -29,8 +29,16 @@ final class BacklogSources {
             List<BacklogIssue> issues = group == null ? githubIssues(repo, mainRoot, githubSettings, github)
                     : jiraIssues(repo, mainRoot, group);
             if (issues.isEmpty()) return new Snapshot(issues, ignored -> false, Optional.empty());
+            Optional<String> repository = githubSettings.repository();
+            if (group == null && repository.isEmpty()) {
+                // Unconfigured, gh would resolve the PR query from the checkout's default remote -- a
+                // fork in a forked checkout. Ask the repository the listed issues actually belong to.
+                repository = Optional.of(BacklogIssue.githubRepository(issues).orElseThrow(
+                        () -> new IllegalStateException("Could not tell which GitHub repository the issues belong"
+                                + " to; set the repository in this project's GitHub settings")));
+            }
             try {
-                var links = github.openPullRequestIssueLinks(mainRoot, githubSettings.repository())
+                var links = github.openPullRequestIssueLinks(mainRoot, repository)
                         .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 return new Snapshot(issues, BacklogIssue.linkedToPullRequest(links), Optional.empty());
             } catch (ExecutionException | TimeoutException e) {
