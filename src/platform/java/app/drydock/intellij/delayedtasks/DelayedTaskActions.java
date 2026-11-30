@@ -343,7 +343,7 @@ public final class DelayedTaskActions {
     }
 
     /** Go to blocker session (D11): resolved over the CACHED watched snapshot (T21a's
-     * pattern), then raised like Switch to Task. No snapshot, no blocker in a
+     * pattern), then raised like Show Session in This Window. No snapshot, no blocker in a
      * session, a vanished session: each a visible no-op refusal, never a crash. */
     static void gotoBlocker(Project from, DelayedTaskRow row) {
         DrydockPluginService plugin = DrydockPluginService.getInstance();
