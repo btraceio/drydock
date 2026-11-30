@@ -176,11 +176,16 @@ public final class ReviewDiffRequests {
      * {@code selectNotify -> updateRequest} applies nothing and the tab
      * stays blank until the second selection.</p>
      */
-    public record RequestContext(String path, Plan plan, Optional<Path> worktreeFile) {
+    public record RequestContext(String path, Plan plan, Optional<Path> worktreeFile, Optional<AskSource> askSource) {
         public RequestContext {
             Objects.requireNonNull(path, "path");
             Objects.requireNonNull(plan, "plan");
             Objects.requireNonNull(worktreeFile, "worktreeFile");
+            Objects.requireNonNull(askSource, "askSource");
+        }
+
+        public RequestContext(String path, Plan plan, Optional<Path> worktreeFile) {
+            this(path, plan, worktreeFile, Optional.empty());
         }
 
         /** A context whose right side is never the worktree file (typed contents only). */
@@ -188,6 +193,9 @@ public final class ReviewDiffRequests {
             this(path, plan, Optional.empty());
         }
     }
+
+    /** Frozen with the local diff content; remote and context-free requests must not route to a local checkout. */
+    public record AskSource(Path checkout, Path catalogRoot, String basePath, String headPath) { }
 
     private ReviewDiffRequests() {
     }

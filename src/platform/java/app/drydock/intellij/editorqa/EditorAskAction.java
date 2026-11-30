@@ -1,6 +1,5 @@
 package app.drydock.intellij.editorqa;
 
-import java.awt.Dimension;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
@@ -10,111 +9,74 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import javax.swing.JComponent;
-
 import com.intellij.codeInsight.hint.HintManager;
+import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.tools.util.DiffDataKeys;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorKind;
+import com.intellij.openapi.editor.RangeMarker;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.DialogWrapper;
-import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.Key;
-import com.intellij.ui.components.JBScrollPane;
-import com.intellij.ui.components.JBTextArea;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
+import app.drydock.editorqa.EditorAskAnchor;
+import app.drydock.editorqa.EditorAskDiffOrigin;
 import app.drydock.editorqa.EditorAskLimits;
+import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.TextRange;
+import app.drydock.intellij.review.ReviewAskSelection;
+import app.drydock.state.json.JsonValue;
 
-/**
- * "Ask Agent…" in the ordinary editor popup: ask a question about the
- * selected code. The flow, in order:
- *
- * <ol>
- *   <li>EDT: revalidate eligibility and freeze the selection
- *     ({@link EditorAskCapture}); a progress indicator appears at once.</li>
- *   <li>Background: resolve the owning checkout
- *     ({@link EditorAskCheckoutResolver}). Git can block; the EDT does not.</li>
- *   <li>EDT: only now, with eligibility settled, ask for the question. A
- *     cancelled, blank or over-limit question dispatches nothing.</li>
- *   <li>EDT: hand {@link Request} to the {@link Dispatcher}.</li>
- * </ol>
- *
- * <p>The selection is captured once and never recaptured: whatever the
- * caret, the tab or the disk did while Git and the dialog ran is not what
- * the question is about. Every path that does not dispatch releases the
- * snapshot's marker and clears the per-editor busy flag; a dispatched
- * request hands the marker to the dispatcher.</p>
- *
- * <p>The action is deliberately not registered for the diff popup and has
- * no review binding.</p>
- */
+/** Freezes a selection on the EDT, resolves its checkout in the background, then opens an inline draft. */
 public final class EditorAskAction extends AnAction implements DumbAware {
 
-    /** The progress title shown from the click until the question dialog or a refusal. */
     static final String PROGRESS_TITLE = "Ask Agent: checking the checkout…";
-
-    /** Per-editor busy flag: one ask is being prepared; a second click is refused, not queued. */
     private static final Key<Boolean> PREPARING = Key.create("drydock.editorAsk.preparing");
+    private static final AtomicReference<Dispatcher> DISPATCHER = new AtomicReference<>();
 
     /**
-     * What an accepted ask hands over. The dispatcher owns
-     * {@code capture.marker()} from this point.
+     * The view owns the marker; only immutable selection data crosses to the submission worker.
+     * {@code side} is the review revision asked about, null for an ordinary source file.
      */
-    record Request(Project project, EditorAskCapture.Snapshot capture,
-            EditorAskCheckoutResolver.Resolution checkout, String question) {
-        Request {
-            Objects.requireNonNull(project, "project");
-            Objects.requireNonNull(capture, "capture");
-            Objects.requireNonNull(checkout, "checkout");
-            Objects.requireNonNull(question, "question");
+    record Draft(Project project, Editor editor, EditorAskCheckoutResolver.Resolution checkout, TextRange range,
+                 String selectedText, RangeMarker marker, Supplier<JsonValue> anchor, EditorAskDiffOrigin side,
+                 EditorAskRecord initial) {
+        void release() {
+            marker.dispose();
         }
     }
 
-    /** The narrow seam to the coordinator (arrives with its own task): takes a fully resolved ask. */
+    /** Opens a draft on the EDT and takes ownership of its marker only on success. */
     public interface Dispatcher {
-        /** Called on the EDT; must not block. */
-        void dispatch(Request request);
+        boolean open(Draft draft);
     }
 
-    private static final AtomicReference<Dispatcher> DISPATCHER = new AtomicReference<>();
-
-    /** Installs the coordinator seam; until then the action is disabled with a reason. */
     public static void install(Dispatcher dispatcher) {
         DISPATCHER.set(Objects.requireNonNull(dispatcher, "dispatcher"));
     }
 
-    /** Removes the seam if {@code dispatcher} is still the installed one. */
     public static void uninstall(Dispatcher dispatcher) {
         DISPATCHER.compareAndSet(dispatcher, null);
     }
 
-    /** Runs the blocking resolution off the EDT with visible progress; calls back on the EDT exactly once. */
+    /** Runs blocking resolution off the EDT with visible progress; calls back on the EDT exactly once. */
     interface Launcher {
         void launch(Project project, String title, Supplier<EditorAskCheckoutResolver.Outcome> work,
-                Consumer<EditorAskCheckoutResolver.Outcome> onEdt);
+                    Consumer<EditorAskCheckoutResolver.Outcome> onEdt);
     }
 
-    /** Asks for the question on the EDT; empty when the user cancelled. */
-    interface Prompter {
-        Optional<String> ask(Project project, EditorAskCapture.Snapshot capture,
-                EditorAskCheckoutResolver.Resolution checkout);
-    }
-
-    /** Everything the flow touches, so tests can drive it without a real Git or dialog. */
     record Wiring(Supplier<Dispatcher> dispatcher, Function<Path, EditorAskCheckoutResolver.Outcome> resolver,
-            Launcher launcher,
-            Prompter prompter, BiConsumer<Editor, String> refusals) {
+                  Launcher launcher, BiConsumer<Editor, String> refusals) {
     }
 
     @Override
@@ -125,26 +87,34 @@ public final class EditorAskAction extends AnAction implements DumbAware {
     @Override
     public void update(@NotNull AnActionEvent e) {
         Editor editor = e.getData(CommonDataKeys.EDITOR);
-        if (e.getProject() == null || editor == null || editor.getEditorKind() != EditorKind.MAIN_EDITOR
-                || diffContext(e)) {
+        boolean diff = diffContext(e);
+        var request = e.getData(DiffDataKeys.DIFF_REQUEST);
+        if (e.getProject() == null || editor == null || (diff ? !ReviewAskSelection.isDrydockReview(request)
+                : editor.getEditorKind() != EditorKind.MAIN_EDITOR)) {
             e.getPresentation().setEnabledAndVisible(false);
             return;
         }
-        Optional<String> reason = disabledReason(editor, false, DISPATCHER.get() != null);
+        boolean installed = DISPATCHER.get() != null;
+        Optional<String> reason = diff ? ReviewAskSelection.refusal(request, editor).or(() -> unavailable(editor, installed))
+                : disabledReason(editor, installed);
         e.getPresentation().setVisible(true);
         e.getPresentation().setEnabled(reason.isEmpty());
         e.getPresentation().setDescription(reason.orElse("Ask the agent about the selected code"));
     }
 
-    /** Why the action cannot run now, from in-memory state only. */
-    static Optional<String> disabledReason(Editor editor, boolean diffContext, boolean dispatcherInstalled) {
-        if (!dispatcherInstalled) {
+    /** Source-editor eligibility; a diff selection is judged by {@link ReviewAskSelection#refusal} instead. */
+    static Optional<String> disabledReason(Editor editor, boolean dispatcherInstalled) {
+        return unavailable(editor, dispatcherInstalled).or(() -> EditorAskCapture.refusal(editor));
+    }
+
+    private static Optional<String> unavailable(Editor editor, boolean installed) {
+        if (!installed) {
             return Optional.of("Editor questions are not available yet");
         }
-        if (PREPARING.get(editor) != null) {
+        if (editor != null && PREPARING.get(editor) != null) {
             return Optional.of("A question is already being prepared");
         }
-        return EditorAskCapture.refusal(editor, diffContext);
+        return Optional.empty();
     }
 
     @Override
@@ -154,95 +124,151 @@ public final class EditorAskAction extends AnAction implements DumbAware {
         if (project == null || editor == null) {
             return;
         }
-        begin(project, editor, diffContext(e), productionWiring());
+        if (diffContext(e)) {
+            var request = e.getData(DiffDataKeys.DIFF_REQUEST);
+            if (ReviewAskSelection.isDrydockReview(request)) {
+                ReviewAskSelection.open(project, editor, e.getData(DiffDataKeys.DIFF_VIEWER), request);
+            }
+        } else {
+            begin(project, editor, productionWiring());
+        }
     }
 
     private static boolean diffContext(AnActionEvent e) {
-        return e.getData(DiffDataKeys.DIFF_REQUEST) != null || e.getData(DiffDataKeys.DIFF_VIEWER) != null;
+        Editor editor = e.getData(CommonDataKeys.EDITOR);
+        return e.getData(DiffDataKeys.DIFF_REQUEST) != null || e.getData(DiffDataKeys.DIFF_VIEWER) != null
+                || (editor != null && editor.getEditorKind() == EditorKind.DIFF);
     }
 
     static Wiring productionWiring() {
         return new Wiring(DISPATCHER::get, EditorAskCheckoutResolver.production()::resolve, new ProgressLauncher(),
-                new DialogPrompter(), (editor, reason) -> HintManager.getInstance().showErrorHint(editor, reason));
+                (editor, reason) -> HintManager.getInstance().showErrorHint(editor, reason));
     }
 
-    /** The invocation: revalidate, capture, resolve off the EDT, prompt, dispatch. EDT only. */
-    static void begin(Project project, Editor editor, boolean diffContext, Wiring wiring) {
-        Optional<String> refusal = disabledReason(editor, diffContext, wiring.dispatcher().get() != null);
+    /** Ordinary source files retain their existing eligibility, immutable snapshot and live anchor. */
+    static void begin(Project project, Editor editor, Wiring wiring) {
+        Optional<String> refusal = disabledReason(editor, wiring.dispatcher().get() != null);
         if (refusal.isPresent()) {
             wiring.refusals().accept(editor, refusal.get());
             return;
         }
-        EditorAskCapture.Snapshot capture;
         try {
-            capture = EditorAskCapture.capture(editor);
-        } catch (EditorAskLimits.RejectedInputException e) {
+            prepareSource(project, editor, wiring, EditorAskCapture.capture(editor), null);
+        } catch (IllegalArgumentException | EditorAskLimits.RejectedInputException e) {
             wiring.refusals().accept(editor, e.getMessage());
+        }
+    }
+
+    /** Reopens a verified historical source selection inline, without moving the caret or selecting text. */
+    static void beginFollowUp(Project project, Editor editor, int start, int end, EditorAskRecord exchange) {
+        beginFollowUp(project, editor, start, end, exchange, productionWiring());
+    }
+
+    static void beginFollowUp(Project project, Editor editor, int start, int end, EditorAskRecord exchange,
+                              Wiring wiring) {
+        Optional<String> refusal = unavailable(editor, wiring.dispatcher().get() != null);
+        if (refusal.isPresent()) {
+            wiring.refusals().accept(editor, refusal.get());
             return;
         }
+        try {
+            var capture = ReadAction.compute(() -> EditorAskCapture.capture(editor, start, end));
+            if (!exchange.selectedText().equals(capture.selectedText())) {
+                capture.release();
+                wiring.refusals().accept(editor, "The selected text changed; select it again");
+                return;
+            }
+            prepareSource(project, editor, wiring, capture, exchange);
+        } catch (IllegalArgumentException | EditorAskLimits.RejectedInputException e) {
+            wiring.refusals().accept(editor, e.getMessage());
+        }
+    }
+
+    private static void prepareSource(Project project, Editor editor, Wiring wiring,
+                                      EditorAskCapture.Snapshot capture, EditorAskRecord initial) {
+        prepare(project, editor, wiring, () -> wiring.resolver().apply(capture.file()), capture.marker(),
+                where -> new Draft(project, editor, where, capture.range(), capture.selectedText(), capture.marker(),
+                        () -> EditorAskAnchor.capture(where.checkout().toString(), where.relativePath(),
+                                capture.document(), capture.range().startOffset(), capture.range().endOffset())
+                                .toJson(), null, initial));
+    }
+
+    /** Entry for the tagged local review viewer, which can show a file that doesn't exist on disk. EDT. */
+    public static void beginReview(Project project, Editor editor, FrameDiffTool.DiffViewer viewer, Path checkout,
+                                   String basePath, String headPath, Document left, Document right) {
+        Wiring wiring = productionWiring();
+        Optional<String> refusal = unavailable(editor, wiring.dispatcher().get() != null);
+        if (refusal.isPresent()) {
+            wiring.refusals().accept(editor, refusal.get());
+            return;
+        }
+        try {
+            var capture = EditorAskDiffSelection.capture(viewer, editor, left, right);
+            String path = capture.side() == EditorAskDiffOrigin.BASE ? basePath : headPath;
+            prepare(project, editor, wiring, () -> EditorAskCheckoutResolver.production().resolveReview(checkout, path),
+                    capture.marker(), where -> new Draft(project, editor, where, capture.range(), capture.text(),
+                            capture.marker(), () -> capture.side().atRevision(capture.sourceContent()),
+                            capture.side(), null));
+        } catch (IllegalArgumentException | EditorAskLimits.RejectedInputException e) {
+            wiring.refusals().accept(editor, e.getMessage());
+        }
+    }
+
+    /** A prepared draft takes the marker; every other completion frees it and clears the per-editor gate. */
+    private static void prepare(Project project, Editor editor, Wiring wiring,
+                                Supplier<EditorAskCheckoutResolver.Outcome> work, RangeMarker marker,
+                                Function<EditorAskCheckoutResolver.Resolution, Draft> draft) {
         editor.putUserData(PREPARING, Boolean.TRUE);
         boolean launched = false;
         try {
-            wiring.launcher().launch(project, PROGRESS_TITLE,
-                    () -> wiring.resolver().apply(capture.file()),
-                    outcome -> finish(project, editor, capture, outcome, wiring));
+            wiring.launcher().launch(project, PROGRESS_TITLE, work,
+                    outcome -> finish(project, editor, wiring, marker, draft, outcome));
             launched = true;
         } finally {
             if (!launched) {
                 editor.putUserData(PREPARING, null);
-                capture.release();
+                marker.dispose();
             }
         }
     }
 
-    private static void finish(Project project, Editor editor, EditorAskCapture.Snapshot capture,
-            EditorAskCheckoutResolver.Outcome outcome, Wiring wiring) {
-        boolean dispatched = false;
+    private static void finish(Project project, Editor editor, Wiring wiring, RangeMarker marker,
+                               Function<EditorAskCheckoutResolver.Resolution, Draft> draft,
+                               EditorAskCheckoutResolver.Outcome outcome) {
+        boolean adopted = false;
         try {
             if (project.isDisposed() || editor.isDisposed()) {
+                return;
+            }
+            if (!marker.isValid()) {
+                wiring.refusals().accept(editor, "The selected lines are no longer shown");
                 return;
             }
             if (outcome instanceof EditorAskCheckoutResolver.Refused refused) {
                 wiring.refusals().accept(editor, refused.reason());
                 return;
             }
-            EditorAskCheckoutResolver.Resolution checkout =
-                    ((EditorAskCheckoutResolver.Resolved) outcome).resolution();
             Dispatcher dispatcher = wiring.dispatcher().get();
-            if (dispatcher == null) {
-                wiring.refusals().accept(editor, "Editor questions are not available yet");
-                return;
+            if (dispatcher != null) {
+                var where = ((EditorAskCheckoutResolver.Resolved) outcome).resolution();
+                adopted = dispatcher.open(draft.apply(where));
             }
-            Optional<String> question = wiring.prompter().ask(project, capture, checkout);
-            if (question.isEmpty() || question.get().isBlank()) {
-                return;
+            if (!adopted) {
+                wiring.refusals().accept(editor, "The inline question could not be opened");
             }
-            try {
-                EditorAskLimits.checkQuestion(question.get());
-            } catch (EditorAskLimits.RejectedInputException e) {
-                wiring.refusals().accept(editor, e.getMessage());
-                return;
-            }
-            dispatched = true;
-            dispatcher.dispatch(new Request(project, capture, checkout, question.get()));
         } finally {
             editor.putUserData(PREPARING, null);
-            if (!dispatched) {
-                capture.release();
+            if (!adopted) {
+                marker.dispose();
             }
         }
     }
 
-    /**
-     * Production launcher: a non-cancellable background task, so the click
-     * shows progress at once and the EDT never waits on Git. {@code
-     * onFinished} runs on the EDT after success, failure and cancellation
-     * alike, which is what makes the single callback unconditional.
-     */
+    /** Non-cancellable checkout validation; onFinished runs even on task failure. */
     private static final class ProgressLauncher implements Launcher {
         @Override
         public void launch(Project project, String title, Supplier<EditorAskCheckoutResolver.Outcome> work,
-                Consumer<EditorAskCheckoutResolver.Outcome> onEdt) {
+                           Consumer<EditorAskCheckoutResolver.Outcome> onEdt) {
             ProgressManager.getInstance().run(new Task.Backgroundable(project, title, false) {
                 private volatile EditorAskCheckoutResolver.Outcome outcome =
                         new EditorAskCheckoutResolver.Refused("The checkout check did not finish");
@@ -263,56 +289,6 @@ public final class EditorAskAction extends AnAction implements DumbAware {
                     onEdt.accept(outcome);
                 }
             });
-        }
-    }
-
-    /** Production prompter: a modal dialog with the question field, validated against the wire limits. */
-    private static final class DialogPrompter implements Prompter {
-        @Override
-        public Optional<String> ask(Project project, EditorAskCapture.Snapshot capture,
-                EditorAskCheckoutResolver.Resolution checkout) {
-            QuestionDialog dialog = new QuestionDialog(project, capture.range(), checkout.relativePath());
-            return dialog.showAndGet() ? Optional.of(dialog.question()) : Optional.empty();
-        }
-    }
-
-    private static final class QuestionDialog extends DialogWrapper {
-        private final JBTextArea field = new JBTextArea(6, 56);
-
-        QuestionDialog(Project project, TextRange range, String relativePath) {
-            super(project, true);
-            setTitle("Ask Agent about " + relativePath + ":" + (range.startLine() + 1)
-                    + (range.endLine() > range.startLine() ? "–" + (range.endLine() + 1) : ""));
-            field.setLineWrap(true);
-            field.setWrapStyleWord(true);
-            setOKButtonText("Ask");
-            init();
-        }
-
-        String question() {
-            return field.getText();
-        }
-
-        @Override
-        protected @Nullable JComponent createCenterPanel() {
-            JBScrollPane pane = new JBScrollPane(field);
-            pane.setPreferredSize(new Dimension(520, 140));
-            return pane;
-        }
-
-        @Override
-        public @Nullable JComponent getPreferredFocusedComponent() {
-            return field;
-        }
-
-        @Override
-        protected @Nullable ValidationInfo doValidate() {
-            try {
-                EditorAskLimits.checkQuestion(field.getText());
-                return null;
-            } catch (EditorAskLimits.RejectedInputException e) {
-                return new ValidationInfo(e.getMessage(), field);
-            }
         }
     }
 }

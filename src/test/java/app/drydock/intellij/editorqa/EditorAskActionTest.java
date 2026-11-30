@@ -1,14 +1,18 @@
 package app.drydock.intellij.editorqa;
 
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,6 +23,8 @@ import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import javax.swing.KeyStroke;
+
 import com.intellij.ide.scratch.ScratchRootType;
 import com.intellij.injected.editor.EditorWindow;
 import com.intellij.lang.Language;
@@ -26,6 +32,7 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.KeyboardShortcut;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
@@ -34,7 +41,10 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorKind;
+import com.intellij.openapi.editor.ex.DocumentEx;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.keymap.KeymapManager;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
@@ -43,6 +53,8 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
+import app.drydock.domain.ManagedSessionId;
+import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.TextRange;
 
 /**
@@ -73,11 +85,19 @@ public class EditorAskActionTest extends BasePlatformTestCase {
 
     // ---- registration and presentation ----
 
-    public void testActionIsInTheOrdinaryEditorPopupAndNotTheDiffPopup() {
-        ActionManager actions = ActionManager.getInstance();
-        assertNotNull(actions.getAction("Drydock.EditorAsk.Ask"));
-        assertTrue(groupHas("EditorPopupMenu", "Drydock.EditorAsk.Ask"));
-        assertFalse(groupHas("Diff.EditorPopupMenu", "Drydock.EditorAsk.Ask"));
+    public void testTheEditorAndDiffUseOneActionAndKeymapShortcut() {
+        String id = "Drydock.EditorAsk.Ask";
+        assertNotNull(ActionManager.getInstance().getAction(id));
+        assertTrue(groupHas("EditorPopupMenu", id));
+        assertTrue(groupHas("Diff.EditorPopupMenu", id));
+        var manager = KeymapManager.getInstance();
+        var defaultKeymap = manager.getKeymap(SystemInfo.isMac ? "Mac OS X 10.5+" : "$default");
+        assertNotNull(defaultKeymap);
+        var key = KeyStroke.getKeyStroke(KeyEvent.VK_Y, InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK
+                | (SystemInfo.isMac ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK));
+        assertTrue(Arrays.asList(defaultKeymap.getShortcuts(id)).contains(new KeyboardShortcut(key, null)));
+        assertEquals("don't let an Ask shortcut invoke a second bundled action", List.of(id),
+                Arrays.asList(defaultKeymap.getActionIds(key)));
     }
 
     public void testPresentationGivesAReasonWhenDisabled() throws Exception {
@@ -85,7 +105,7 @@ public class EditorAskActionTest extends BasePlatformTestCase {
         EditorAskAction action = new EditorAskAction();
 
         assertTrue(presentation(action, editor).description().contains("not available yet"));
-        EditorAskAction.Dispatcher dispatcher = request -> { };
+        EditorAskAction.Dispatcher dispatcher = draft -> false;
         EditorAskAction.install(dispatcher);
         try {
             Presentation none = presentation(action, editor);
@@ -112,14 +132,13 @@ public class EditorAskActionTest extends BasePlatformTestCase {
     public void testEligibilityRefusesEveryNonOrdinaryContext() throws Exception {
         Editor editor = localEditor("alpha\nbeta\n");
         editor.getSelectionModel().setSelection(0, 5);
-        assertTrue(EditorAskCapture.refusal(editor, false).isEmpty());
-        assertTrue("diff data context", EditorAskCapture.refusal(editor, true).isPresent());
+        assertTrue(EditorAskCapture.refusal(editor).isEmpty());
 
         for (EditorKind kind : List.of(EditorKind.DIFF, EditorKind.CONSOLE, EditorKind.PREVIEW)) {
             Editor other = EditorFactory.getInstance().createEditor(editor.getDocument(), getProject(), kind);
             editors.add(other);
             other.getSelectionModel().setSelection(0, 5);
-            assertTrue(kind.toString(), EditorAskCapture.refusal(other, false).isPresent());
+            assertTrue(kind.toString(), EditorAskCapture.refusal(other).isPresent());
         }
 
         Editor injected = (Editor) Proxy.newProxyInstance(getClass().getClassLoader(),
@@ -129,24 +148,24 @@ public class EditorAskActionTest extends BasePlatformTestCase {
                     case "getCaretModel" -> editor.getCaretModel();
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
-        assertTrue(EditorAskCapture.refusal(injected, false).orElseThrow().contains("injected"));
+        assertTrue(EditorAskCapture.refusal(injected).orElseThrow().contains("injected"));
 
         Editor lightTemp = EditorFactory.getInstance().createEditor(
                 myFixture.configureByText("T.txt", "temp file").getViewProvider().getDocument(),
                 getProject(), EditorKind.MAIN_EDITOR);
         editors.add(lightTemp);
         lightTemp.getSelectionModel().setSelection(0, 4);
-        assertTrue("non-local file", EditorAskCapture.refusal(lightTemp, false).isPresent());
+        assertTrue("non-local file", EditorAskCapture.refusal(lightTemp).isPresent());
 
         Editor virtual = EditorFactory.getInstance().createEditor(FileDocumentManager.getInstance().getDocument(
                 new LightVirtualFile("V.txt", "virtual text")), getProject(), EditorKind.MAIN_EDITOR);
         editors.add(virtual);
         virtual.getSelectionModel().setSelection(0, 4);
-        assertTrue("in-memory file", EditorAskCapture.refusal(virtual, false).isPresent());
+        assertTrue("in-memory file", EditorAskCapture.refusal(virtual).isPresent());
 
         Editor scratch = scratchEditor();
         scratch.getSelectionModel().setSelection(0, 3);
-        assertTrue(EditorAskCapture.refusal(scratch, false).orElseThrow().contains("scratch"));
+        assertTrue(EditorAskCapture.refusal(scratch).orElseThrow().contains("scratch"));
     }
 
     // ---- capture ----
@@ -191,46 +210,117 @@ public class EditorAskActionTest extends BasePlatformTestCase {
     public void testCaptureRejectsAnOverlongSelectionInsteadOfClipping() throws Exception {
         Editor editor = localEditor("x".repeat(20_000));
         editor.getSelectionModel().setSelection(0, 20_000);
-        assertTrue(EditorAskCapture.refusal(editor, false).orElseThrow().contains("longer"));
+        assertTrue(EditorAskCapture.refusal(editor).orElseThrow().contains("longer"));
+    }
+
+    public void testCaptureOfASavedRangeRefusesEmptyAndOutOfBoundsRanges() throws Exception {
+        Editor editor = localEditor("alpha\nbeta\n");
+        int length = editor.getDocument().getTextLength();
+        for (int[] range : new int[][] {{3, 3}, {4, 3}, {-1, 2}, {0, length + 1}}) {
+            assertEquals(range[0] + ".." + range[1], "The selected lines are no longer shown",
+                    refusal(() -> EditorAskCapture.capture(editor, range[0], range[1])));
+        }
+        var whole = EditorAskCapture.capture(editor, 0, length);
+        assertEquals("alpha\nbeta\n", whole.selectedText());
+        whole.release();
     }
 
     // ---- the flow ----
 
-    public void testAnAcceptedQuestionDispatchesTheFrozenSelectionNotTheCurrentOne() throws Exception {
+    public void testAFollowUpWhoseSavedTextChangedIsRefusedAndFreesItsMarker() throws Exception {
+        Editor editor = localEditor("alpha\nbeta\n");
+        Document document = editor.getDocument();
+        EditorAskRecord saved = savedExchange("alpha");
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> document.replaceString(0, 5, "ALPHA"));
+        int markers = rangeMarkers(document);
+        Fixture fx = new Fixture();
+
+        EditorAskAction.beginFollowUp(getProject(), editor, 0, 5, saved, fx.wiring(resolved("F.java")));
+
+        assertEquals(List.of("The selected text changed; select it again"), fx.reasons);
+        assertEquals("nothing was resolved or opened", 0, fx.launches.get());
+        assertTrue(fx.dispatched.isEmpty());
+        assertEquals("the capture's marker was released", markers, rangeMarkers(document));
+        assertTrue(fx.canBeginAgain(editor));
+    }
+
+    public void testAFollowUpOnTheUnchangedSavedTextOpensADraftSeededWithIt() throws Exception {
+        Editor editor = localEditor("alpha\nbeta\n");
+        EditorAskRecord saved = savedExchange("alpha");
+        Fixture fx = new Fixture();
+
+        EditorAskAction.beginFollowUp(getProject(), editor, 0, 5, saved, fx.wiring(resolved("F.java")));
+
+        assertTrue(fx.reasons.isEmpty());
+        assertEquals(1, fx.dispatched.size());
+        EditorAskAction.Draft draft = fx.dispatched.getFirst();
+        assertSame(saved, draft.initial());
+        assertEquals("alpha", draft.selectedText());
+        assertFalse("the user's selection is not replaced", editor.getSelectionModel().hasSelection());
+        draft.release();
+    }
+
+    public void testTheInlineDraftUsesTheFrozenSelectionNotTheCurrentOne() throws Exception {
         Editor editor = localEditor("alpha\nbeta\n");
         editor.getSelectionModel().setSelection(0, 5);
         Fixture fx = new Fixture();
-        fx.prompter = (project, capture, checkout) -> {
-            editor.getSelectionModel().setSelection(6, 10); // the user changed it while the dialog was open
-            editor.getCaretModel().moveToOffset(1);
-            return Optional.of("What does this do?");
+        fx.launcher = (project, title, work, onEdt) -> {
+            var outcome = work.get();
+            editor.getSelectionModel().setSelection(6, 10);
+            onEdt.accept(outcome);
         };
 
-        EditorAskAction.begin(getProject(), editor, false, fx.wiring(resolved("a/A.java")));
+        EditorAskAction.begin(getProject(), editor, fx.wiring(resolved("a/A.java")));
 
         assertEquals(1, fx.dispatched.size());
-        EditorAskAction.Request request = fx.dispatched.get(0);
-        assertEquals("alpha", request.capture().selectedText());
-        assertEquals("What does this do?", request.question());
-        assertEquals("a/A.java", request.checkout().relativePath());
-        assertTrue("the dispatcher owns the marker", request.capture().marker().isValid());
+        EditorAskAction.Draft draft = fx.dispatched.getFirst();
+        assertEquals("alpha", draft.selectedText());
+        assertEquals("a/A.java", draft.checkout().relativePath());
+        assertTrue("the composer owns the marker", draft.marker().isValid());
         assertTrue("busy flag cleared", fx.canBeginAgain(editor));
+        draft.release();
     }
 
-    public void testEveryNonDispatchingPathReleasesAndDispatchesNothing() throws Exception {
-        for (String answer : new String[] {null, "", "   \n", "q".repeat(3_000)}) {
-            Editor editor = localEditor("alpha\nbeta\n");
-            editor.getSelectionModel().setSelection(0, 5);
-            Fixture fx = new Fixture();
-            fx.prompter = (project, capture, checkout) -> {
-                fx.captured = capture;
-                return Optional.ofNullable(answer);
+    public void testInlineSubmitChecksTheEditorsDocumentUnderReadAccess() throws Exception {
+        Editor editor = localEditor("alpha\nbeta\n");
+        editor.getSelectionModel().setSelection(0, 5);
+        var capture = EditorAskCapture.capture(editor);
+        Document document = editor.getDocument();
+        // Swing callbacks need not own a lock. Test from an explicitly unlocked caller, and assert
+        // the model access itself (not just the returned value) is inside a read action.
+        Editor guarded = (Editor) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {Editor.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "isDisposed" -> false;
+                    case "getDocument" -> {
+                        ApplicationManager.getApplication().assertReadAccessAllowed();
+                        yield document;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var draft = new EditorAskAction.Draft(getProject(), guarded, resolved(resolved("A.java")), capture.range(),
+                capture.selectedText(), capture.marker(), () -> null, null, null);
+        try {
+            Callable<Boolean> check = () -> {
+                assertFalse(ApplicationManager.getApplication().isReadAccessAllowed());
+                return EditorAskService.selectionStillMatches(draft);
             };
-            EditorAskAction.begin(getProject(), editor, false, fx.wiring(resolved("A.java")));
-            assertTrue(String.valueOf(answer), fx.dispatched.isEmpty());
-            assertFalse("marker released", fx.captured.marker().isValid());
-            assertTrue(fx.canBeginAgain(editor));
+            assertTrue(background.submit(check).get(5, TimeUnit.SECONDS));
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> document.replaceString(1, 2, "X"));
+            assertFalse(background.submit(check).get(5, TimeUnit.SECONDS));
+        } finally {
+            capture.release();
         }
+    }
+
+    public void testARejectedInlineDraftReleasesItsMarker() throws Exception {
+        Editor editor = localEditor("alpha\nbeta\n");
+        editor.getSelectionModel().setSelection(0, 5);
+        Fixture fx = new Fixture();
+        fx.acceptDraft = false;
+        EditorAskAction.begin(getProject(), editor, fx.wiring(resolved("A.java")));
+        assertFalse("marker released", fx.dispatched.getFirst().marker().isValid());
+        assertEquals(List.of("The inline question could not be opened"), fx.reasons);
+        assertTrue(fx.canBeginAgain(editor));
     }
 
     public void testUnresolvableOwnersNeverReachTheQuestion() throws Exception {
@@ -238,9 +328,8 @@ public class EditorAskActionTest extends BasePlatformTestCase {
             Editor editor = localEditor("alpha\n");
             editor.getSelectionModel().setSelection(0, 5);
             Fixture fx = new Fixture();
-            EditorAskAction.begin(getProject(), editor, false,
+            EditorAskAction.begin(getProject(), editor,
                     fx.wiring(new EditorAskCheckoutResolver.Refused(reason)));
-            assertEquals(0, fx.prompts.get());
             assertTrue(fx.dispatched.isEmpty());
             assertEquals(List.of(reason), fx.reasons);
             assertTrue(fx.canBeginAgain(editor));
@@ -250,11 +339,14 @@ public class EditorAskActionTest extends BasePlatformTestCase {
     public void testIneligibleInvocationOpensNothingAndCapturesNothing() throws Exception {
         Editor editor = localEditor("alpha\n"); // no selection
         Fixture fx = new Fixture();
-        EditorAskAction.begin(getProject(), editor, false, fx.wiring(resolved("A.java")));
+        EditorAskAction.begin(getProject(), editor, fx.wiring(resolved("A.java")));
         editor.getSelectionModel().setSelection(0, 5);
-        EditorAskAction.begin(getProject(), editor, true, fx.wiring(resolved("A.java")));
+        Editor diff = EditorFactory.getInstance().createEditor(editor.getDocument(), getProject(), EditorKind.DIFF);
+        editors.add(diff);
+        diff.getSelectionModel().setSelection(0, 5);
+        EditorAskAction.begin(getProject(), diff, fx.wiring(resolved("A.java")));
         fx.dispatcherInstalled = false;
-        EditorAskAction.begin(getProject(), editor, false, fx.wiring(resolved("A.java")));
+        EditorAskAction.begin(getProject(), editor, fx.wiring(resolved("A.java")));
         assertEquals(0, fx.launches.get());
         assertEquals(3, fx.reasons.size());
         assertTrue(fx.dispatched.isEmpty());
@@ -292,10 +384,9 @@ public class EditorAskActionTest extends BasePlatformTestCase {
                 ApplicationManager.getApplication().invokeLater(() -> onEdt.accept(outcome));
             });
         };
-        fx.prompter = (project, capture, checkout) -> Optional.of("why?");
 
         long started = System.nanoTime();
-        EditorAskAction.begin(getProject(), editor, false, fx.wiring(blocking::resolve));
+        EditorAskAction.begin(getProject(), editor, fx.wiring(blocking::resolve));
         assertTrue("begin returned while git is blocked", TimeUnit.NANOSECONDS.toSeconds(
                 System.nanoTime() - started) < 5);
         assertTrue(gitEntered.await(10, TimeUnit.SECONDS));
@@ -306,12 +397,28 @@ public class EditorAskActionTest extends BasePlatformTestCase {
 
         releaseGit.countDown();
         pump(() -> !fx.dispatched.isEmpty());
-        assertEquals("why?", fx.dispatched.get(0).question());
+        assertEquals("alpha", fx.dispatched.getFirst().selectedText());
+        fx.dispatched.getFirst().release();
         assertTrue(fx.canBeginAgain(editor));
         assertNotNull(file);
     }
 
     // ---- the resolver, against real git ----
+
+    public void testADeletedReviewPathStillResolvesToItsOwnCheckout() throws Exception {
+        Path repo = repo("review-deletion");
+        Path file = repo.resolve("Removed.java");
+        Files.writeString(file, "class Removed {}\n");
+        commit(repo);
+        Files.delete(file);
+
+        var resolver = EditorAskCheckoutResolver.production();
+        var review = resolved(resolver.resolveReview(repo, "Removed.java"));
+        assertEquals(repo.toRealPath(), review.checkout());
+        assertEquals("Removed.java", review.relativePath());
+        assertTrue(resolver.resolve(file) instanceof EditorAskCheckoutResolver.Refused);
+        assertTrue(resolver.resolveReview(repo, "../Other.java") instanceof EditorAskCheckoutResolver.Refused);
+    }
 
     public void testASymlinkSpellingOfTheCheckoutIsTheSameCheckout() throws Exception {
         Path repo = repo("proj");
@@ -430,39 +537,60 @@ public class EditorAskActionTest extends BasePlatformTestCase {
                 String.valueOf(event.getPresentation().getDescription()));
     }
 
-    /** Collects what the flow did; defaults dispatch to a list and prompt "ok". */
+    /** Collects draft opens and refusals. */
     private final class Fixture {
-        final List<EditorAskAction.Request> dispatched = new ArrayList<>();
+        final List<EditorAskAction.Draft> dispatched = new ArrayList<>();
         final List<String> reasons = new ArrayList<>();
         final AtomicInteger launches = new AtomicInteger();
-        final AtomicInteger prompts = new AtomicInteger();
         boolean dispatcherInstalled = true;
+        boolean acceptDraft = true;
         volatile String progressTitle;
-        EditorAskCapture.Snapshot captured;
         EditorAskAction.Launcher launcher = (project, title, work, onEdt) -> {
             launches.incrementAndGet();
             progressTitle = title;
             onEdt.accept(work.get());
         };
-        EditorAskAction.Prompter prompter = (project, capture, checkout) -> Optional.of("ok");
-
         EditorAskAction.Wiring wiring(EditorAskCheckoutResolver.Outcome outcome) {
             return wiring(file -> outcome);
         }
 
         EditorAskAction.Wiring wiring(Function<Path, EditorAskCheckoutResolver.Outcome> resolver) {
-            Supplier<EditorAskAction.Dispatcher> dispatcher = () -> dispatcherInstalled ? dispatched::add : null;
-            return new EditorAskAction.Wiring(dispatcher, resolver, launcher,
-                    (project, capture, checkout) -> {
-                        prompts.incrementAndGet();
-                        return prompter.ask(project, capture, checkout);
-                    },
-                    (editor, reason) -> reasons.add(reason));
+            Supplier<EditorAskAction.Dispatcher> dispatcher = () -> dispatcherInstalled ? draft -> {
+                dispatched.add(draft);
+                return acceptDraft;
+            } : null;
+            return new EditorAskAction.Wiring(dispatcher, resolver, launcher, (editor, reason) -> reasons.add(reason));
         }
 
         boolean canBeginAgain(Editor editor) {
-            return EditorAskAction.disabledReason(editor, false, true).filter(r -> r.contains("already")).isEmpty();
+            return EditorAskAction.disabledReason(editor, true).filter(r -> r.contains("already")).isEmpty();
         }
+    }
+
+    private static EditorAskRecord savedExchange(String text) {
+        return new EditorAskRecord(EditorAskRecord.newId(), 1, ManagedSessionId.newId(), "F.java",
+                new TextRange(0, text.length(), 0, 0, 0, text.length()), text, "why?", Instant.EPOCH,
+                EditorAskRecord.Status.AWAITING, null, null, null, null).answered("because", Instant.EPOCH);
+    }
+
+    private static int rangeMarkers(Document document) {
+        int[] count = {0};
+        ((DocumentEx) document).processRangeMarkers(marker -> {
+            count[0]++;
+            return true;
+        });
+        return count[0];
+    }
+
+    /** The user-facing reason a capture was refused with. */
+    private static String refusal(Runnable capture) {
+        try {
+            capture.run();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        fail("the capture was not refused");
+        return null;
     }
 
     private static EditorAskCheckoutResolver.Outcome resolved(String relative) {

@@ -30,6 +30,7 @@ import app.drydock.mcp.ReviewInvocationBindings;
 import app.drydock.mcp.WorkspaceMcpSessionContext;
 import app.drydock.review.AnnotationStore;
 import app.drydock.review.PendingQuestions;
+import app.drydock.review.PendingQuestions.AnsweredAsk;
 import app.drydock.review.ReviewScopeRegistry;
 import app.drydock.review.SessionReviewScopes;
 import app.drydock.review.tour.TourStore;
@@ -47,6 +48,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -69,9 +71,16 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
 
     private static final Logger LOG = System.getLogger(ReviewBackend.class.getName());
 
+    /**
+     * No view mints review asks any more, so nothing consumes an answer; one
+     * that still arrives (a reintroduced minter, a stale agent) is reported
+     * instead of vanishing. Logs the question id only, never the answer text.
+     */
+    static final Consumer<AnsweredAsk> UNCONSUMED_ANSWER = answered -> LOG.log(Level.WARNING,
+            "review ask answer delivered with no consumer: " + answered.ask().questionId());
+
     private final AnnotationStore annotationStore;
     private final PendingQuestions pendingQuestions;
-    private final SelectionAsks selectionAsks;
     private final TourStore tourStore;
     private final DiffService diffService;
     private final GitStatusService gitStatusService;
@@ -119,10 +128,7 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
         diffService = new DiffService();
         gitStatusService = new GitStatusService();
         worktreeService = new WorktreeService();
-        // The workbench's "Ask Reviewer About Selection…" mints asks; an
-        // answer to one becomes a finding at the asked range (SelectionAsks).
-        selectionAsks = new SelectionAsks(annotationStore);
-        pendingQuestions = new PendingQuestions(selectionAsks::answered);
+        pendingQuestions = new PendingQuestions(UNCONSUMED_ANSWER);
         mcpRegistry = new McpSessionRegistry();
         configWriter = new McpConfigWriter(baseDir);
         // Both deliveries get a file so a credential is never a command-line
@@ -250,10 +256,7 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
         diffService = new DiffService();
         gitStatusService = new GitStatusService();
         worktreeService = new WorktreeService();
-        // The workbench's "Ask Reviewer About Selection…" mints asks; an
-        // answer to one becomes a finding at the asked range (SelectionAsks).
-        selectionAsks = new SelectionAsks(annotationStore);
-        pendingQuestions = new PendingQuestions(selectionAsks::answered);
+        pendingQuestions = new PendingQuestions(UNCONSUMED_ANSWER);
         mcpRegistry = new McpSessionRegistry();
         configWriter = new McpConfigWriter(baseDir);
         // Both deliveries get a file so a credential is never a command-line
@@ -319,7 +322,7 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
                 (session, draft) -> notServed("session_handoff"),
                 (session, draft) -> notServed("session_handoff"),
                 pendingQuestions);
-        return new RemoteMcpComposition(annotationStore, tourStore, pendingQuestions, selectionAsks,
+        return new RemoteMcpComposition(annotationStore, tourStore, pendingQuestions,
                 scopeRegistry, context, policy, seams);
     }
 
@@ -470,11 +473,6 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
     /** The questions agents are asked to answer through {@code review_ask_answer}. */
     public PendingQuestions pendingQuestions() {
         return pendingQuestions;
-    }
-
-    /** The selection questions awaiting an answer, and where an answer goes. */
-    SelectionAsks selectionAsks() {
-        return selectionAsks;
     }
 
     public SessionReviewScopeResolver scopeResolver() {

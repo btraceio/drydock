@@ -489,8 +489,14 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         // Registered after the processor, so it is disposed first: the decorations leave
         // while the editors they sit in still exist.
         Consumer<FrameDiffTool.DiffViewer> decorate = actions.decorator(hunk.file(), hunk.index(), lifetime);
-        processor.addListener((DiffRequestProcessorListener) () -> decorate.accept(processor.getActiveViewer()),
-                lifetime);
+        processor.addListener(new DiffRequestProcessorListener() {
+            @Override public void onViewerChanged() {
+                var viewer = processor.getActiveViewer();
+                decorate.accept(viewer);
+                // Attaching is idempotent per viewer: a viewer that already has its history keeps it.
+                ReviewAskSelection.attachHistory(project, viewer, request);
+            }
+        }, lifetime);
         processor.updateRequest();
         holder.removeAll();
         holder.add(processor.getComponent(), BorderLayout.CENTER);

@@ -25,8 +25,6 @@ import app.drydock.intellij.tasks.WorktreeReview;
 import app.drydock.review.ChangeGraph;
 import app.drydock.review.DiffSelection;
 import app.drydock.review.FixTarget;
-import app.drydock.review.PendingQuestions;
-import app.drydock.review.ReviewInstructions;
 import app.drydock.review.AnnotationStore;
 import app.drydock.review.ReviewAnnotation;
 import app.drydock.review.ReviewDataSource;
@@ -197,9 +195,6 @@ final class ReviewTabProvider {
     /** The human verdicts' writer: the finish screen's Approve. Volatile: the flow reads it on the EDT. */
     private volatile ReviewVerdictCommands commands;
     private ReviewTabScopes scopes;
-    /** The backend's pending questions and the selection questions it mints (Ask About Selection). */
-    private volatile PendingQuestions pendingQuestions;
-    private volatile SelectionAsks selectionAsks;
     /** The backend's annotation store; volatile: the store listeners read it from their own threads. */
     private volatile AnnotationStore store;
     /** The finding cards' write side, shared by every hunk diff's inlay layer. */
@@ -400,8 +395,6 @@ final class ReviewTabProvider {
         scopes = null;
         refresher = null;
         store = null;
-        pendingQuestions = null;
-        selectionAsks = null;
         triage = null;
         scope = null;
         snapshot = null;
@@ -500,8 +493,6 @@ final class ReviewTabProvider {
         AnnotationStore annotations = backend.annotationStore();
         store = annotations;
         tours = backend.tourStore();
-        pendingQuestions = backend.pendingQuestions();
-        selectionAsks = backend.selectionAsks();
         worktrees = new WorktreeService();
         git = new GitStatusService();
         contents = new ReviewContents(new GitExecutableLocator(), git);
@@ -1942,8 +1933,11 @@ final class ReviewTabProvider {
                     List<LineFragment> fragments = ReviewFragments.fragmentsFor(onlyHunk(file, hunkIndex), left, right);
                     Optional<Path> worktreeFile = worktreeFileOf(current, rootFor(current), file);
                     ReviewDiffContents.warm(worktreeFile);
+                    var askSource = new ReviewDiffRequests.AskSource(current.diffRoot(), current.repoRoot(),
+                            file.oldPath().orElse(file.path()), file.path());
                     return Optional.of(new ReviewDiffRequests.RequestContext(path, ReviewDiffRequests.plan(left,
-                            right, fragments, ReviewDiffRequests.scrollTarget(scrollKey)), worktreeFile));
+                            right, fragments, ReviewDiffRequests.scrollTarget(scrollKey)), worktreeFile,
+                            Optional.of(askSource)));
                 }, plugin.executor());
             } catch (RejectedExecutionException e) {
                 return CompletableFuture.failedFuture(e);
@@ -2009,7 +2003,7 @@ final class ReviewTabProvider {
             ReviewSymbolNavigation symbolNavigation = new ReviewSymbolNavigation();
             ReviewGutterComments gutter = new ReviewGutterComments(
                     target -> resolve(target).isPresent(),
-                    target -> compose(project, Optional.of(target), ReviewWorkbenchInbox.Composer.Mode.COMMENT));
+                    target -> compose(project, Optional.of(target)));
             AtomicBoolean ended = new AtomicBoolean();
             // Refreshes can finish out of order on the executor: only the latest one started applies.
             AtomicLong latest = new AtomicLong();
@@ -2090,15 +2084,14 @@ final class ReviewTabProvider {
      * the selection is resolved within one hunk of the shown file's diff; a
      * selection with no range says why instead. EDT.
      */
-    static void compose(Project project, Optional<ReviewSelection.Target> target,
-                        ReviewWorkbenchInbox.Composer.Mode mode) {
+    static void compose(Project project, Optional<ReviewSelection.Target> target) {
         ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
         if (provider == null || provider.disposed.get()) {
             return;
         }
         Optional<DiffSelection.Range> range = target.flatMap(provider::resolve);
         for (ReviewWorkbenchInbox inbox : List.copyOf(provider.inboxes)) {
-            range.ifPresentOrElse(r -> inbox.openComposer(new ReviewWorkbenchInbox.Composer(mode, r)),
+            range.ifPresentOrElse(r -> inbox.openComposer(new ReviewWorkbenchInbox.Composer(r)),
                     () -> inbox.notice(NO_RANGE));
         }
     }
@@ -2145,49 +2138,6 @@ final class ReviewTabProvider {
 
     /** What the inbox says once a comment is stored. */
     static final String COMMENT_ADDED = "Comment added to the Outbox.";
-
-    /** The inbox's text for a selection question's delivery (pure). */
-    static String askMessage(PromptOutcome outcome) {
-        return switch (outcome) {
-            case DELIVERED -> "Asked the agent. Its answer will arrive as a finding to triage.";
-            case REFUSED -> "The agent's session did not take the question: nothing was asked.";
-            case FAILED -> "Sending the question failed: nothing was asked.";
-        };
-    }
-
-    /** What the inbox says when no session can be asked. */
-    static final String ASK_NO_SESSION = "No agent session is bound to this review: nothing was asked.";
-
-    /**
-     * Asks the scope's bound session about a selection: a pending question
-     * is minted, its range remembered ({@link SelectionAsks}), and
-     * {@link ReviewInstructions#forSelectionAsk} submitted. A question that
-     * did not reach the agent is forgotten again. The submission is a
-     * blocking PTY write, so it runs on the plugin's executor.
-     */
-    private CompletableFuture<Optional<String>> askAboutSelection(DiffSelection.Range range, String question) {
-        ReviewScope current = scope;
-        PendingQuestions questions = pendingQuestions;
-        SelectionAsks asks = selectionAsks;
-        if (current == null || questions == null || asks == null) {
-            return CompletableFuture.completedFuture(Optional.of(STILL_LOADING));
-        }
-        Optional<ManagedSessionId> session = current.sessionId();
-        if (session.isEmpty()) {
-            return CompletableFuture.completedFuture(Optional.of(ASK_NO_SESSION));
-        }
-        return CompletableFuture.supplyAsync(() -> {
-            PendingQuestions.PendingAsk ask = questions.mint(current.id(),
-                    range.file() + ":" + range.startKey() + ".." + range.endKey(), session.get());
-            asks.remember(ask.questionId(), new SelectionAsks.Asked(current.id(), range, question, ask.askedAt()));
-            PromptOutcome outcome = promptSubmitter.apply(session.get(), ReviewInstructions.forSelectionAsk(
-                    ask.questionId(), current.id(), range.file(), range.startKey(), range.endKey(), question));
-            if (outcome != PromptOutcome.DELIVERED) {
-                asks.forget(ask.questionId());
-            }
-            return Optional.of(askMessage(outcome));
-        }, plugin.executor());
-    }
 
     /** The inbox's actions on the live review: the triage write side, the flows, the inbox choice. */
     private final class InboxActions implements ReviewWorkbenchInbox.Actions {
@@ -2268,10 +2218,7 @@ final class ReviewTabProvider {
         @Override
         public CompletableFuture<Optional<String>> submit(ReviewWorkbenchInbox.Composer composer, String text,
                                                           Severity severity) {
-            return switch (composer.mode()) {
-                case COMMENT -> addComment(composer.range(), text, severity);
-                case ASK -> askAboutSelection(composer.range(), text);
-            };
+            return addComment(composer.range(), text, severity);
         }
 
         private CompletableFuture<Optional<String>> loading() {

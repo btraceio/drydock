@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -14,7 +15,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
 
+import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.openapi.actionSystem.impl.ActionButton;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.command.undo.UndoManager;
@@ -22,12 +26,17 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorKind;
+import com.intellij.openapi.editor.colors.EditorColors;
+import com.intellij.openapi.editor.markup.RangeHighlighter;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.TestActionEvent;
+import com.intellij.util.ui.UIUtil;
+import com.intellij.ui.components.JBTextArea;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
 import app.drydock.domain.ManagedSessionId;
@@ -55,6 +64,7 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
     private final EditorAskUiModel model = new EditorAskUiModel(Runnable::run, 0);
     private Optional<Location> located = Optional.of(new Location(ROOT, FILE));
     private EditorAskInlayPresenter presenter;
+    private EditorAskCollapseState collapse;
 
     @Override
     protected void tearDown() throws Exception {
@@ -68,6 +78,9 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
                 }
             }
             model.close();
+            if (collapse != null) {
+                collapse.set(List.of(ID.get()), false);
+            }
         } finally {
             for (Path p : cleanup) {
                 Files.deleteIfExists(p);
@@ -77,6 +90,7 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
     }
 
     private void startPresenter() {
+        collapse = new EditorAskCollapseState(PropertiesComponent.getInstance(getProject()));
         presenter = new EditorAskInlayPresenter(getProject(), getTestRootDisposable(),
                 EditorAskEditorObserver.platformSources(), model, new EditorAskInlayPresenter.Source() {
                     @Override public Optional<Location> locate(Path file) { return located; }
@@ -89,7 +103,7 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
                     @Override public void openSession(Project project, EditorAskRecord record) {
                         opened.add(record.id());
                     }
-                }, Runnable::run, r -> ApplicationManager.getApplication().invokeLater(r), ZoneOffset.UTC);
+                }, Runnable::run, r -> ApplicationManager.getApplication().invokeLater(r), ZoneOffset.UTC, collapse);
     }
 
     private Editor editor(String text) throws IOException {
@@ -145,7 +159,7 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
         return record(doc, s, e, Status.ANSWERED, answer, true);
     }
 
-    public void testReopenShowsPreviewTimestampToggleAndOpenSessionWithoutTouchingTheDocument() throws Exception {
+    public void testReopenUsesTheThreadLayoutAndHistoryWithoutTouchingTheDocument() throws Exception {
         Editor editor = editor(TEXT);
         Document doc = editor.getDocument();
         long stamp = doc.getModificationStamp();
@@ -157,18 +171,102 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
         EditorAskInlayCard card = presenter.cardOf(editor, rec.id());
         assertNotNull(card);
         assertEquals(1, presenter.cardLineOf(editor, rec.id()));
-        assertEquals("a1\na2\na3\n…", card.bodyText());
-        assertTrue(card.timeText(), card.timeText().length() > 0);
-        assertEquals("why?", card.questionText());
-        card.toggle();
         assertEquals("a1\na2\na3\na4\na5", card.bodyText());
-        card.toggle();
-        assertFalse(card.expanded());
+        assertTrue(card.openSessionButton().getToolTipText().contains("Open Q&A history"));
+        assertEquals("why?", card.questionText());
+        assertNotNull(UIUtil.uiTraverser(card).filter(EditorAskThreadPanel.class).first());
         ((JButton) card.openSessionButton()).doClick();
         assertEquals(List.of(rec.id()), opened);
         assertEquals(stamp, doc.getModificationStamp());
         assertFalse(UndoManager.getInstance(getProject()).isUndoAvailable(null));
         assertFalse(FileDocumentManager.getInstance().isDocumentUnsaved(doc));
+    }
+
+    public void testCollapseFreesTheBlockAndReopenRestoresOnlyTheClickableGutterMarker() throws Exception {
+        Editor editor = editor(TEXT);
+        Document doc = editor.getDocument();
+        var record = answeredRecord(doc, START, END, "answer");
+        model.recorded(ROOT, record);
+        startPresenter();
+        waitFor(() -> presenter.cardOf(editor, record.id()) != null);
+        editor.getSelectionModel().setSelection(0, 2);
+        var highlight = highlightedSelection(editor).orElseThrow();
+        assertEquals(START, highlight.getStartOffset());
+        assertEquals(END, highlight.getEndOffset());
+        assertEquals("opening doesn't replace the editor's real selection", 2,
+                editor.getSelectionModel().getSelectionEnd());
+        var collapseButton = UIUtil.uiTraverser(presenter.cardOf(editor, record.id())).filter(ActionButton.class)
+                .filter(b -> EditorAskThreadPanel.COLLAPSE.equals(b.getAccessibleContext().getAccessibleName())).first();
+        assertNotNull(collapseButton);
+        collapseButton.click();
+        assertTrue(editor.getInlayModel().getBlockElementsInRange(0, doc.getTextLength()).isEmpty());
+        assertTrue("a collapsed thread leaves only its gutter marker", highlightedSelection(editor).isEmpty());
+        assertTrue(collapse.isCollapsed(record.id()));
+        EditorFactory.getInstance().releaseEditor(editor);
+        presenter.close();
+
+        var reopened = editorOn(doc);
+        startPresenter();
+        waitFor(() -> presenter.cardOf(reopened, record.id()) != null);
+        assertTrue("the persisted state uses no block", reopened.getInlayModel()
+                .getBlockElementsInRange(0, doc.getTextLength()).isEmpty());
+        var marker = Arrays.stream(reopened.getMarkupModel().getAllHighlighters())
+                .map(h -> h.getGutterIconRenderer()).filter(r -> r != null && "Show Ask Agent thread".equals(r.getTooltipText()))
+                .findFirst().orElseThrow();
+        var show = marker.getClickAction();
+        assertNotNull(show);
+        show.actionPerformed(TestActionEvent.createTestEvent(show));
+        assertFalse(collapse.isCollapsed(record.id()));
+        assertFalse(reopened.getInlayModel().getBlockElementsInRange(0, doc.getTextLength()).isEmpty());
+        assertTrue(highlightedSelection(reopened).isPresent());
+    }
+
+    private static Optional<RangeHighlighter> highlightedSelection(Editor editor) {
+        return Arrays.stream(editor.getMarkupModel().getAllHighlighters())
+                .filter(h -> EditorColors.SEARCH_RESULT_ATTRIBUTES.equals(h.getTextAttributesKey())).findFirst();
+    }
+
+    public void testSavedTurnsAndComposerShareOneThreadForTheExactSelection() throws Exception {
+        Editor editor = editor(TEXT);
+        Document doc = editor.getDocument();
+        var first = answeredRecord(doc, START, END, "first answer");
+        var second = new EditorAskRecord(EditorAskRecord.newId(), 2, OWNER, FILE, first.range(), first.selectedText(),
+                "a follow-up?", Instant.EPOCH, Status.AWAITING, null, null, null, first.anchor())
+                .answered("second answer", Instant.EPOCH);
+        model.recorded(ROOT, first);
+        model.recorded(ROOT, second);
+        startPresenter();
+        waitFor(() -> presenter.cardOf(editor, first.id()) != null);
+        assertEquals(1, blockCount(editor));
+        var saved = presenter.cardOf(editor, first.id());
+        assertEquals(List.of("first answer", "second answer"), answers(saved));
+
+        var inline = new EditorAskInlinePresenter(getTestRootDisposable(), model, presenter, collapse,
+                (draft, question) -> { throw new AssertionError("opening a thread must not ask"); });
+        assertTrue(inline.open(draft(editor, START, END)));
+        assertEquals("same selection still owns just one block", 1, blockCount(editor));
+        assertEquals(List.of("first answer", "second answer"), answers(editor.getComponent()));
+
+        int differentStart = doc.getLineStartOffset(2);
+        assertTrue(inline.open(draft(editor, differentStart, doc.getLineEndOffset(2))));
+        assertEquals("a different selection gets its own thread", 2, blockCount(editor));
+    }
+
+    private EditorAskAction.Draft draft(Editor editor, int start, int end) {
+        var capture = EditorAskCapture.capture(editor, start, end);
+        var where = new EditorAskCheckoutResolver.Resolution(Path.of(ROOT), Path.of(ROOT), false, FILE);
+        return new EditorAskAction.Draft(getProject(), editor, where, capture.range(), capture.selectedText(),
+                capture.marker(), () -> null, null, null);
+    }
+
+    private static int blockCount(Editor editor) {
+        return editor.getInlayModel().getBlockElementsInRange(0, editor.getDocument().getTextLength()).size();
+    }
+
+    private static List<String> answers(JComponent component) {
+        return UIUtil.uiTraverser(component).filter(JBTextArea.class).toList().stream()
+                .filter(a -> "Agent message".equals(a.getAccessibleContext().getAccessibleName()))
+                .map(JBTextArea::getText).toList();
     }
 
     public void testSelectionEndingAtColumnZeroOfNextLineStaysOnItsLastSelectedLine() throws Exception {
@@ -305,19 +403,49 @@ public class EditorAskInlayPresenterTest extends BasePlatformTestCase {
         presenter.close(); // idempotent
     }
 
-    public void testLiveCaptureMarkerIsAdoptedAndFollowsTheSelection() throws Exception {
+    public void testARecordWithoutASavedAnchorGetsNoCardAndKeepsItsHistory() throws Exception {
         Editor editor = editor(TEXT);
-        startPresenter();
-        waitFor(() -> presenter.attachedEditors() == 1);
-        editor.getSelectionModel().setSelection(START, END);
-        EditorAskCapture.Snapshot snap = EditorAskCapture.capture(editor);
-        String id = EditorAskRecord.newId();
-        ID.set(id);
-        assertTrue(presenter.adopt(editor, snap, new Location(ROOT, FILE), id));
         EditorAskRecord rec = record(editor.getDocument(), START, END, Status.AWAITING, null, false);
         model.recorded(ROOT, rec);
-        waitFor(() -> presenter.cardOf(editor, id) != null);
-        assertEquals(1, presenter.cardLineOf(editor, id));
-        ID.remove();
+        startPresenter();
+        waitFor(() -> presenter.attachedEditors() == 1);
+        settle();
+        assertNull("only a verified saved anchor places a card", presenter.cardOf(editor, rec.id()));
+        assertEquals(0, blockCount(editor));
+        assertEquals(1, model.rows(ROOT).size());
+    }
+
+    public void testAnAnchorNamingAnotherFileIsReportedOnceAndShowsNoCard() throws Exception {
+        Editor editor = editor(TEXT);
+        Document doc = editor.getDocument();
+        var mismatched = EditorAskAnchor.capture(ROOT, "Other.java", doc.getImmutableCharSequence(), START, END);
+        var rec = new EditorAskRecord(EditorAskRecord.newId(), 1, OWNER, FILE,
+                answeredRecord(doc, START, END, "a").range(), "one selected", "why?", Instant.EPOCH,
+                Status.AWAITING, null, null, null, mismatched.toJson());
+        model.recorded(ROOT, rec);
+        startPresenter();
+        waitFor(() -> presenter.attachedEditors() == 1);
+        settle();
+        assertNull(presenter.cardOf(editor, rec.id()));
+        assertFalse("the presenter already reported the unplaceable exchange",
+                EditorAskThreads.reportUnplaceable(rec, "again"));
+        assertEquals(1, model.rows(ROOT).size());
+    }
+
+    public void testACardWithoutTurnsReadsEmptyAndIgnoresAnEmptyUpdate() throws Exception {
+        Editor editor = editor(TEXT);
+        var empty = new EditorAskInlayCard("Ask Agent · F.java:2", List.of(), ZoneOffset.UTC, () -> { }, () -> { },
+                () -> { });
+        assertEquals("", empty.questionText());
+        assertEquals("", empty.bodyText());
+        empty.dispose();
+
+        var rec = answeredRecord(editor.getDocument(), START, END, "kept");
+        var card = new EditorAskInlayCard("Ask Agent · F.java:2", List.of(rec), ZoneOffset.UTC, () -> { }, () -> { },
+                () -> { });
+        card.update(List.of());
+        assertEquals("an empty update keeps the shown turns", "kept", card.bodyText());
+        assertEquals("why?", card.questionText());
+        card.dispose();
     }
 }

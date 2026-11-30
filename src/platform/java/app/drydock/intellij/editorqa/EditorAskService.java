@@ -7,9 +7,9 @@ import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedAgentSession.SessionPurpose;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionMode;
-import app.drydock.editorqa.EditorAskAnchor;
 import app.drydock.editorqa.EditorAskClock;
 import app.drydock.editorqa.EditorAskCoordinator;
+import app.drydock.editorqa.EditorAskDiffOrigin;
 import app.drydock.editorqa.EditorAskHarnessPolicy;
 import app.drydock.editorqa.EditorAskHarnessPolicy.Disabled;
 import app.drydock.editorqa.EditorAskHarnessPolicy.Fresh;
@@ -37,18 +37,18 @@ import app.drydock.intellij.agent.AgentExecutionRegistry;
 import app.drydock.intellij.agent.AgentConsoles;
 import app.drydock.intellij.editorqa.EditorAskInlayPresenter.Location;
 import app.drydock.intellij.review.ReviewBackend;
+import app.drydock.intellij.review.ReviewDiffRequests.AskSource;
 import app.drydock.intellij.session.DrydockSessionService;
 import app.drydock.intellij.settings.DrydockConfigurable;
 import app.drydock.intellij.settings.EditorAskSettings;
 import app.drydock.intellij.startup.DrydockStartupActivity;
 import app.drydock.state.json.JsonValue;
-import com.intellij.notification.NotificationGroupManager;
-import com.intellij.notification.NotificationType;
+import com.intellij.diff.tools.util.base.DiffViewerBase;
+import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.editor.EditorFactory;
-import com.intellij.openapi.editor.EditorKind;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.startup.ProjectActivity;
@@ -61,6 +61,7 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -94,14 +95,13 @@ import java.util.function.Supplier;
 public final class EditorAskService implements AutoCloseable {
 
     private static final Logger LOG = System.getLogger(EditorAskService.class.getName());
-    private static final String NOTIFICATIONS = "Drydock editor ask";
     private static final long POLL_SECONDS = 1;
 
     /** Where a live execution's policy and row are, by the coordinator's execution id. */
     private record Route(EditorAskLaunchPolicy policy, ManagedSessionId row) {
     }
 
-    private record Attached(EditorAskLaunchPolicy policy, EditorAskInlayPresenter presenter,
+    private record Attached(EditorAskLaunchPolicy policy, EditorAskInlinePresenter inline,
                             DrydockSessionService sessions) {
     }
 
@@ -118,7 +118,7 @@ public final class EditorAskService implements AutoCloseable {
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
     private final List<Runnable> extraCloseSteps = new ArrayList<>();
     private final AtomicBoolean closed = new AtomicBoolean();
-    private final EditorAskAction.Dispatcher dispatcher = this::dispatch;
+    private final EditorAskAction.Dispatcher dispatcher = this::openDraft;
     /** Answered turns whose agent has not finished: the store never evicts them (T2 active protection). */
     private final Map<String, String> answeredButWorking = new ConcurrentHashMap<>(); // turn id -> checkout root
     private final AgentExecutionRegistry.MarkedExecutionListener markedExecutions = new MarkedExecutions();
@@ -126,6 +126,10 @@ public final class EditorAskService implements AutoCloseable {
     private final EditorAskLaunchPolicy.Events policyEvents = new PolicyEvents();
     private final AtomicBoolean listening = new AtomicBoolean();
     private volatile Project lastAsked;
+    private EditorAskCollapseState collapse; // created and read only on the EDT
+    /** Viewers with an attached review history; removed when the viewer is disposed. EDT only. */
+    private final Set<DiffViewerBase> reviewViewers = new HashSet<>();
+    private final EditorAskReviewSetup reviewSetup;
 
     /**
      * Builds the feature over the loaded catalog and the local backend and, when the
@@ -145,6 +149,7 @@ public final class EditorAskService implements AutoCloseable {
         this.io = Objects.requireNonNull(io, "io");
         this.history = new EditorAskHistoryStore(Objects.requireNonNull(baseDir, "baseDir"));
         this.rows = new EditorAskRowBinder(Objects.requireNonNull(catalog, "catalog"));
+        this.reviewSetup = new EditorAskReviewSetup(EditorAskCheckoutResolver.production(), history, model);
         Credentials credentials = (row, generation) -> backend != null && backend.isCurrentCredential(row, generation);
         this.coordinator = new EditorAskCoordinator(history, rows,
                 new Wiring(new RoutedLauncher(), settings != null ? settings : new SettingsView(), credentials,
@@ -218,10 +223,34 @@ public final class EditorAskService implements AutoCloseable {
         EditorAskLaunchPolicy policy = new EditorAskLaunchPolicy(sessions, registry, rows,
                 id -> backend == null ? OptionalLong.empty() : backend.credentialGeneration(id),
                 policyEvents, this::writeTo);
+        if (collapse == null) {
+            collapse = new EditorAskCollapseState(PropertiesComponent.getInstance());
+        }
         EditorAskInlayPresenter presenter = EditorAskInlayPresenter.platform(project, lifetime, model,
-                new PresenterSource(), io);
-        attached.put(project, new Attached(policy, presenter, sessions));
+                new PresenterSource(), io, collapse);
+        EditorAskInlinePresenter inline = new EditorAskInlinePresenter(lifetime, model, presenter, collapse,
+                this::submitDraft);
+        attached.put(project, new Attached(policy, inline, sessions));
         Disposer.register(lifetime, () -> attached.remove(project));
+    }
+
+    /**
+     * Review viewers own their saved cards/gutter markers; resolve the checkout and digest off the EDT.
+     * At most one history is attached to a viewer, however often its processor reports it. EDT.
+     */
+    public void attachReview(Project project, DiffViewerBase viewer, AskSource source, Document left, Document right) {
+        Attached host = attached.get(project);
+        if (closed.get() || host == null || viewer.isDisposed() || !reviewViewers.add(viewer)) {
+            return;
+        }
+        Disposer.register(viewer, () -> reviewViewers.remove(viewer));
+        new EditorAskReviewHistory(project, viewer, source, left, right, reviewSetup, model, host.inline(), collapse,
+                record -> openHistory(project, record), io);
+    }
+
+    private void openHistory(Project project, EditorAskRecord record) {
+        rows.current(record.owner()).ifPresent(row -> navigation.open(project, row.workingDirectory().toString(),
+                record.owner(), record.id(), () -> !project.isDisposed()));
     }
 
     /** The project activity that attaches the presentation once the plugin service is initialized. */
@@ -246,28 +275,48 @@ public final class EditorAskService implements AutoCloseable {
 
     // ---- capture hand-off ------------------------------------------------------------------
 
-    /** The editor action's seam: resolve the candidate row off the EDT, submit, then adopt the live marker. */
-    private void dispatch(EditorAskAction.Request request) {
-        Project project = request.project();
-        EditorAskCapture.Snapshot snapshot = request.capture();
+    /** Opening a draft is UI-only; no session is prepared until the user clicks Ask. */
+    private boolean openDraft(EditorAskAction.Draft draft) {
+        Attached host = attached.get(draft.project());
+        return !closed.get() && host != null && host.inline().open(draft);
+    }
+
+    /** EDT entry point for both editor and review blocks; resolve the candidate row and anchor off the EDT. */
+    private CompletableFuture<Result> submitDraft(EditorAskAction.Draft draft, String question) {
+        Project project = draft.project();
         Attached host = attached.get(project);
         if (closed.get() || host == null) {
-            snapshot.release();
-            notify(project, "Ask Agent is still starting. Try again in a moment.");
-            return;
+            return CompletableFuture.failedFuture(new IllegalStateException("Ask Agent is not available in this window"));
+        }
+        if (!selectionStillMatches(draft)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The selected text changed; select it again"));
         }
         lastAsked = project;
-        EditorAskCheckoutResolver.Resolution where = request.checkout();
+        var where = draft.checkout();
         String root = where.checkout().toString();
-        CompletableFuture.supplyAsync(() -> candidateKind(), io)
+        return CompletableFuture.supplyAsync(this::candidateKind, io)
                 .thenCompose(kind -> host.sessions().prepareSession(where.checkout(), where.catalogRoot(), kind,
                         "Drydock Q&A — " + where.checkout().getFileName(), SessionMode.READ_ONLY))
-                .thenCompose(row -> coordinator.submit(new Submission(root, row.withPurpose(SessionPurpose.EDITOR_QA),
-                        where.relativePath(), snapshot.range(), snapshot.selectedText(), request.question(),
-                        anchorOf(root, where.relativePath(), snapshot))))
-                .whenComplete((result, failure) -> ApplicationManager.getApplication().invokeLater(
-                        () -> finish(project, snapshot, root, where.relativePath(), result, failure),
-                        ModalityState.any()));
+                .thenComposeAsync(row -> coordinator.submit(new Submission(root,
+                        row.withPurpose(SessionPurpose.EDITOR_QA), where.relativePath(), draft.range(),
+                        draft.selectedText(), question, draft.anchor().get())), io);
+    }
+
+    /** Swing key/button handlers do not hold IntelliJ read access just because they run on the EDT. */
+    static boolean selectionStillMatches(EditorAskAction.Draft draft) {
+        return ReadAction.compute(() -> {
+            var editor = draft.editor();
+            var marker = draft.marker();
+            if (editor.isDisposed() || !marker.isValid()) {
+                return false;
+            }
+            // The editor already has the document; a file-backed marker would look it up through the VFS.
+            CharSequence text = editor.getDocument().getImmutableCharSequence();
+            int start = marker.getStartOffset();
+            int end = marker.getEndOffset();
+            return start >= 0 && end <= text.length() && end - start == draft.selectedText().length()
+                    && draft.selectedText().contentEquals(text.subSequence(start, end));
+        });
     }
 
     private AgentKind candidateKind() {
@@ -283,58 +332,13 @@ public final class EditorAskService implements AutoCloseable {
         throw new IllegalStateException(((Disabled) resolution).reason());
     }
 
-    private static JsonValue anchorOf(String root, String relativeFile, EditorAskCapture.Snapshot snapshot) {
-        try {
-            return EditorAskAnchor.capture(root, relativeFile, snapshot.document(), snapshot.range().startOffset(),
-                    snapshot.range().endOffset()).toJson();
-        } catch (RuntimeException e) {
-            return null;   // no restorable anchor: the exchange still lives in the history
-        }
-    }
-
-    /** EDT. The marker is adopted by the presenter on success, released on every other path. */
-    private void finish(Project project, EditorAskCapture.Snapshot snapshot, String root, String relativeFile,
-                        Result result, Throwable failure) {
-        Attached host = attached.get(project);
-        boolean adopted = false;
-        if (failure == null && result != null && result.accepted() && host != null && !project.isDisposed()) {
-            adopted = adopt(host, project, snapshot, new Location(root, relativeFile), result.id());
-        } else {
-            notify(project, failure != null ? reason(failure) : result == null ? "The question was not sent."
-                    : result.refusal());
-        }
-        if (!adopted) {
-            snapshot.release();
-        }
-    }
-
-    private boolean adopt(Attached host, Project project, EditorAskCapture.Snapshot snapshot, Location where,
-                          String id) {
-        for (Editor editor : EditorFactory.getInstance()
-                .getEditors(snapshot.marker().getDocument(), project)) {
-            if (editor.getEditorKind() == EditorKind.MAIN_EDITOR && host.presenter().adopt(editor, snapshot, where, id)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String reason(Throwable failure) {
+    static String reason(Throwable failure) {
         Throwable cause = failure;
         while (cause.getCause() != null && (cause instanceof CompletionException
                 || cause instanceof ExecutionException)) {
             cause = cause.getCause();
         }
         return cause.getMessage() == null ? "The question was not sent." : cause.getMessage();
-    }
-
-    private static void notify(Project project, String message) {
-        try {
-            NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATIONS)
-                    .createNotification("Ask Agent", message, NotificationType.WARNING).notify(project);
-        } catch (RuntimeException e) {
-            LOG.log(Level.WARNING, "could not show the editor ask notification", e);
-        }
     }
 
     // ---- launch routing ------------------------------------------------------------------------
@@ -522,7 +526,8 @@ public final class EditorAskService implements AutoCloseable {
         }
         return coordinator.submit(new Submission(root, current.get(),
                 record == null ? null : record.relativeFile(), record == null ? null : record.range(),
-                record == null ? null : record.selectedText(), question, null));
+                record == null ? null : record.selectedText(), question,
+                record != null && EditorAskDiffOrigin.fromJson(record.anchor()).isPresent() ? record.anchor() : null));
     }
 
     private final class NavigationSource implements EditorAskNavigation.Source {
@@ -592,8 +597,7 @@ public final class EditorAskService implements AutoCloseable {
 
         @Override
         public void openSession(Project project, EditorAskRecord record) {
-            rows.current(record.owner()).ifPresent(row -> navigation.open(project,
-                    row.workingDirectory().toString(), record.owner(), record.id(), () -> !project.isDisposed()));
+            openHistory(project, record);
         }
     }
 

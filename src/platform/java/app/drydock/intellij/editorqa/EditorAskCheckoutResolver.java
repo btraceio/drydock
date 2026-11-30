@@ -133,6 +133,31 @@ final class EditorAskCheckoutResolver {
         }
     }
 
+    /** Resolve a local review by its checkout, not by a historical file that may be renamed or deleted. */
+    Outcome resolveReview(Path checkout, String relativePath) {
+        try {
+            EditorAskLimits.checkRelativePath(relativePath);
+            Path relative = Path.of(relativePath);
+            if (relative.isAbsolute() || !relative.equals(relative.normalize()) || relative.startsWith("..")) {
+                return new Refused("The review file is not relative to its checkout");
+            }
+            Path real = checkout.toRealPath();
+            Optional<Path> top = git.topLevel(real);
+            if (top.isEmpty() || !real.equals(top.get().toRealPath())) {
+                return new Refused("The review checkout is no longer available");
+            }
+            Optional<Path> main = git.mainCheckout(real);
+            Path catalog = main.isPresent() ? main.get().toRealPath() : real;
+            EditorAskLimits.checkRoot(real.toString());
+            EditorAskLimits.checkRoot(catalog.toString());
+            return new Resolved(new Resolution(real, catalog, main.isEmpty(), relativePath));
+        } catch (IllegalArgumentException | EditorAskLimits.RejectedInputException e) {
+            return new Refused(e.getMessage());
+        } catch (IOException e) {
+            return new Refused("Could not determine the review checkout: " + e.getMessage());
+        }
+    }
+
     private static String relativize(Path root, Path file) {
         Path relative = root.relativize(file);
         StringBuilder joined = new StringBuilder();

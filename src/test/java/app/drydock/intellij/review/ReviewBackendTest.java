@@ -367,7 +367,6 @@ class ReviewBackendTest {
             assertSame(backend.annotationStore(), remote.annotationStore());
             assertSame(backend.tourStore(), remote.tourStore());
             assertSame(backend.pendingQuestions(), remote.pendingQuestions());
-            assertSame(backend.selectionAsks(), remote.selectionAsks());
             assertSame(backend.scopeRegistry(), remote.scopeRegistry());
         }
     }

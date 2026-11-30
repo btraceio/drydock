@@ -30,7 +30,9 @@ import app.drydock.editorqa.EditorAskRecord.TextRange;
  * of the diff / injected / console / scratch contexts. It reads only editor
  * and document state already in memory -- no disk, no Git, no index.</p>
  *
- * <p>{@link #capture} runs once, on the EDT, before any asynchronous step.
+ * <p>{@link #capture(Editor)} (the primary selection) and
+ * {@link #capture(Editor, int, int)} (a verified saved range) run once, on
+ * the EDT, before any asynchronous step.
  * It freezes what the question is about: the document's immutable text
  * snapshot (never a disk reread), the file identity, the half-open UTF-16
  * range {@code [start,end)} with line/column coordinates, and the exact
@@ -74,16 +76,15 @@ final class EditorAskCapture {
 
     /**
      * Why the editor cannot be asked about, or empty when it can. Cheap and
-     * in-memory: safe for every presentation update on the EDT.
-     *
-     * @param diffContext true when the action's data context carries a diff
-     *        request or viewer, whatever the editor's own kind says
+     * in-memory: safe for every presentation update on the EDT. A diff
+     * editor is refused here; a Drydock review diff routes its selection
+     * through the review path, never through this check.
      */
-    static Optional<String> refusal(Editor editor, boolean diffContext) {
+    static Optional<String> refusal(Editor editor) {
         if (editor == null) {
             return Optional.of("No editor");
         }
-        if (diffContext || editor.getEditorKind() == EditorKind.DIFF) {
+        if (editor.getEditorKind() == EditorKind.DIFF) {
             return Optional.of("Ask Agent is not available in a diff");
         }
         if (editor.getEditorKind() != EditorKind.MAIN_EDITOR) {
@@ -142,17 +143,35 @@ final class EditorAskCapture {
      *
      * @throws EditorAskLimits.RejectedInputException if the exact selection
      *         breaks a bound or character rule (never clipped)
-     * @throws IllegalStateException if the editor is not eligible
+     * @throws IllegalArgumentException if the document is not a real local
+     *         file, or the selection is empty or outside the document; the
+     *         message is the user-facing reason
      */
     static Snapshot capture(Editor editor) {
-        Document document = editor.getDocument();
-        VirtualFile file = FileDocumentManager.getInstance().getFile(document);
         Caret primary = editor.getCaretModel().getPrimaryCaret();
-        if (file == null || !primary.hasSelection()) {
-            throw new IllegalStateException("editor is not eligible for capture");
+        return capture(editor, primary.getSelectionStart(), primary.getSelectionEnd());
+    }
+
+    /**
+     * Captures the verified range {@code [start,end)} of a history card
+     * without changing the user's current selection.
+     *
+     * @throws EditorAskLimits.RejectedInputException if the range's text
+     *         breaks a bound or character rule (never clipped)
+     * @throws IllegalArgumentException if the document is not a real local
+     *         file, or the range is empty or outside the document; the
+     *         message is the user-facing reason
+     */
+    static Snapshot capture(Editor editor, int start, int end) {
+        Document document = editor.getDocument();
+        Optional<String> refusal = fileRefusal(document);
+        if (refusal.isPresent()) {
+            throw new IllegalArgumentException(refusal.get());
         }
-        int start = primary.getSelectionStart();
-        int end = primary.getSelectionEnd();
+        if (start < 0 || end <= start || end > document.getTextLength()) {
+            throw new IllegalArgumentException("The selected lines are no longer shown");
+        }
+        VirtualFile file = FileDocumentManager.getInstance().getFile(document);
         CharSequence text = document.getImmutableCharSequence();
         String selected = EditorAskLimits.checkSelection(text.subSequence(start, end).toString());
         int startLine = document.getLineNumber(start);
