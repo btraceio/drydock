@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -236,27 +237,99 @@ public final class SessionDone {
                             + reasons(committed));
                     return;
                 }
+                CompletableFuture<Void> forgetting;
                 try {
-                    forgetConfirmed(from, session.id()).get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    completion.releaseWorktreeRemovalReservation();
-                    return;
-                } catch (ExecutionException | TimeoutException e) {
+                    forgetting = forgetConfirmed(from, session.id());
+                } catch (RuntimeException e) {
                     completion.releaseWorktreeRemovalReservation();
                     report(from, "Could not forget this task: " + WorktreeErrors.visibleMessage(e));
                     return;
                 }
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    // Both choices close only the task's session view (its
-                    // console tab, wherever it is shown); IDE project windows
-                    // stay open -- a window hosts more than this task.
-                    closeConsoleTabs(session);
-                    if (choice == Choice.FORGET) {
-                        return;
+                // The deletion's own outcome decides what happens next, so the
+                // dialog's verdict can never contradict it: a wait that runs
+                // out says the removal is still in progress, and the worktree
+                // step (holding its reservation) follows the late success.
+                awaitRemoval(forgetting, QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS, new RemovalOutcome() {
+                    @Override
+                    public void removed(boolean late) {
+                        ApplicationManager.getApplication().invokeLater(() -> {
+                            // Both choices close only the task's session view (its
+                            // console tab, wherever it is shown); IDE project windows
+                            // stay open -- a window hosts more than this task.
+                            closeConsoleTabs(session);
+                            if (choice == Choice.FORGET) {
+                                return;
+                            }
+                            removeWorktree(session, deleteBranch, resolved, completion);
+                        }, ModalityState.nonModal());
                     }
-                    removeWorktree(session, deleteBranch, resolved, completion);
-                }, ModalityState.nonModal());
+
+                    @Override
+                    public void failed(Throwable cause, boolean late) {
+                        completion.releaseWorktreeRemovalReservation();
+                        report(from, "Could not forget this task: " + WorktreeErrors.visibleMessage(cause));
+                    }
+
+                    @Override
+                    public void stillRunning() {
+                        inform(from, "Forgetting this task is taking longer than expected; the removal is still "
+                                + "in progress and will finish in the background.");
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * What a bounded wait on a session removal learned. The wait never
+     * cancels the removal: exactly one of {@link #removed} or {@link #failed}
+     * reports its real outcome, {@code late} after {@link #stillRunning}.
+     */
+    interface RemovalOutcome {
+        void removed(boolean late);
+
+        void failed(Throwable cause, boolean late);
+
+        /** The wait ended (timed out or interrupted) before the removal did. */
+        void stillRunning();
+    }
+
+    /**
+     * Waits up to {@code timeout} for {@code removal}, then hands its outcome
+     * to {@code outcome}. A wait that ends first reports {@code stillRunning}
+     * and the real outcome follows when the removal settles, so success and
+     * failure reporting cannot diverge from what the removal actually did.
+     * An interrupt keeps the thread's flag set. Also the bulk cleanup's wait.
+     */
+    static void awaitRemoval(CompletableFuture<Void> removal, long timeout, TimeUnit unit, RemovalOutcome outcome) {
+        try {
+            removal.get(timeout, unit);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            settleLate(removal, outcome);
+            return;
+        } catch (TimeoutException e) {
+            settleLate(removal, outcome);
+            return;
+        } catch (ExecutionException e) {
+            outcome.failed(e.getCause() == null ? e : e.getCause(), false);
+            return;
+        } catch (RuntimeException e) {
+            // A cancelled removal settles here (CancellationException).
+            outcome.failed(e, false);
+            return;
+        }
+        outcome.removed(false);
+    }
+
+    private static void settleLate(CompletableFuture<Void> removal, RemovalOutcome outcome) {
+        outcome.stillRunning();
+        removal.whenComplete((ignored, error) -> {
+            if (error == null) {
+                outcome.removed(true);
+            } else {
+                outcome.failed(error instanceof CompletionException && error.getCause() != null
+                        ? error.getCause() : error, true);
             }
         });
     }
@@ -353,5 +426,10 @@ public final class SessionDone {
     private static void report(Project project, String message) {
         ApplicationManager.getApplication().invokeLater(
                 () -> Messages.showErrorDialog(project, message, "Drydock"), ModalityState.nonModal());
+    }
+
+    private static void inform(Project project, String message) {
+        ApplicationManager.getApplication().invokeLater(
+                () -> Messages.showInfoMessage(project, message, "Drydock"), ModalityState.nonModal());
     }
 }
