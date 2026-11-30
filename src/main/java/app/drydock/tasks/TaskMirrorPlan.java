@@ -17,8 +17,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Pure, immutable graph projection of one "mirror this task" request: the
- * selected root's resolved prerequisite closure (every status), its unique
+ * Pure, immutable graph projection of one mirror request: the union of the
+ * selected roots' resolved prerequisite closures (every status), its unique
  * direct edges and a deterministic prerequisite-first order. No I/O and no
  * service, settings, writer or UI calls; per-system dispositions are
  * prepared data supplied by the caller through {@link #withDispositions}.
@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  * {@code cycles}); dependents are never consulted. The closure is collected
  * with iterative worklists and keeps going through reused, ineligible and
  * cyclic prerequisites. A missing/collided root or a root with a cycle
- * diagnostic yields a whole-run {@link Refusal}; otherwise exactly the
+ * diagnostic refuses a single-task run or is skipped in a batch. Exactly the
  * reachable tasks with a cycle diagnostic are excluded, broken and
  * excluded-incident edges are dropped with reasons, and the rest is ordered
  * with Kahn's algorithm, ties broken by snapshot document ordinal.</p>
@@ -95,7 +95,20 @@ public final class TaskMirrorPlan {
         }
     }
 
+    /** Batch selection and reasons that prevent selected tasks from seeding the closure. */
+    public record Batch(Map<TaskId, String> selected, Map<TaskId, String> skipped) {
+        public Batch {
+            selected = Collections.unmodifiableMap(new LinkedHashMap<>(selected));
+            skipped = Collections.unmodifiableMap(new LinkedHashMap<>(skipped));
+        }
+
+        public String label(TaskId id) {
+            return "'" + selected.get(id) + "' (" + id.text() + ")";
+        }
+    }
+
     private final TaskDocument root;
+    private final Batch batch;
     private final Refusal refusal;
     private final List<TaskDocument> order;
     private final List<Edge> edges;
@@ -106,11 +119,12 @@ public final class TaskMirrorPlan {
     private final List<CycleWarning> cycleWarnings;
     private final Map<TaskId, Disposition> dispositions;
 
-    private TaskMirrorPlan(TaskDocument root, Refusal refusal, List<TaskDocument> order, List<Edge> edges,
+    private TaskMirrorPlan(TaskDocument root, Batch batch, Refusal refusal, List<TaskDocument> order, List<Edge> edges,
             Map<TaskId, List<TaskDocument>> prerequisites, List<Exclusion> excluded, List<DroppedEdge> dropped,
             List<TaskGraph.BrokenReference> brokenWarnings, List<CycleWarning> cycleWarnings,
             Map<TaskId, Disposition> dispositions) {
         this.root = root;
+        this.batch = batch;
         this.refusal = refusal;
         this.order = List.copyOf(order);
         this.edges = List.copyOf(edges);
@@ -125,7 +139,7 @@ public final class TaskMirrorPlan {
     }
 
     private static TaskMirrorPlan refused(TaskDocument root, Refusal refusal) {
-        return new TaskMirrorPlan(root, refusal, List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(),
+        return new TaskMirrorPlan(root, null, refusal, List.of(), List.of(), Map.of(), List.of(), List.of(), List.of(),
                 List.of(), Map.of());
     }
 
@@ -135,20 +149,49 @@ public final class TaskMirrorPlan {
         Objects.requireNonNull(graph, "graph");
         Objects.requireNonNull(rootId, "rootId");
         TaskDocument root = snapshot.byId().get(rootId);
+        Refusal problem = rootProblem(snapshot, graph, rootId, root);
+        return problem != null ? refused(root, problem) : project(snapshot, graph, List.of(root), root, null);
+    }
+
+    /**
+     * Projects one union of the selected closures. Rejected roots do not seed
+     * traversal: their prerequisites participate only if another root reaches them.
+     */
+    public static TaskMirrorPlan batch(TaskSnapshot snapshot, TaskGraph graph, Map<TaskId, String> selected,
+                                       Map<TaskId, String> unavailable) {
+        List<TaskDocument> roots = new ArrayList<>();
+        Map<TaskId, String> skipped = new LinkedHashMap<>();
+        selected.forEach((id, title) -> {
+            TaskDocument doc = snapshot.byId().get(id);
+            String reason = unavailable.get(id);
+            if (reason == null) {
+                Refusal problem = rootProblem(snapshot, graph, id, doc);
+                if (problem != null) reason = problem.message();
+            }
+            if (reason == null) roots.add(doc); else skipped.put(id, reason);
+        });
+        return project(snapshot, graph, roots, null, new Batch(selected, skipped));
+    }
+
+    private static Refusal rootProblem(TaskSnapshot snapshot, TaskGraph graph, TaskId rootId, TaskDocument root) {
         Optional<TaskGraph.TaskDiagnostics> rootDiagnostics = graph.diagnosticsOf(rootId);
         if (root == null || rootDiagnostics.isEmpty()) {
             boolean collided = snapshot.idCollisions().stream().anyMatch(c -> c.id().equals(rootId));
-            return refused(null, new Refusal(collided
+            return new Refusal(collided
                     ? "task id '" + rootId.text() + "' is claimed by more than one file"
-                    : "no task with id '" + rootId.text() + "'", List.of(), List.of()));
+                    : "no task with id '" + rootId.text() + "'", List.of(), List.of());
         }
         if (!rootDiagnostics.get().cycles().isEmpty()) {
             TaskGraph.CycleDiagnostic cycle = rootDiagnostics.get().cycles().get(0);
             List<String> titles = titles(snapshot, cycle.path());
-            return refused(root, new Refusal("'" + root.title() + "' is part of a prerequisite cycle: "
-                    + String.join(" -> ", titles) + " (" + cycle.text() + ")", cycle.path(), titles));
+            return new Refusal("'" + root.title() + "' is part of a prerequisite cycle: "
+                    + String.join(" -> ", titles) + " (" + cycle.text() + ")", cycle.path(), titles);
         }
+        return null;
+    }
 
+    private static TaskMirrorPlan project(TaskSnapshot snapshot, TaskGraph graph, List<TaskDocument> roots,
+                                          TaskDocument root, Batch batch) {
         Map<TaskId, Integer> ordinal = new HashMap<>();
         List<TaskDocument> documents = snapshot.documents();
         for (int i = 0; i < documents.size(); i++) {
@@ -158,8 +201,10 @@ public final class TaskMirrorPlan {
         // Closure: iterative worklist over resolved references only.
         Map<TaskId, TaskDocument> reachable = new LinkedHashMap<>();
         Deque<TaskDocument> work = new ArrayDeque<>();
-        reachable.put(rootId, root);
-        work.add(root);
+        for (TaskDocument selected : roots) {
+            reachable.put(selected.id(), selected);
+            work.add(selected);
+        }
         while (!work.isEmpty()) {
             TaskDocument node = work.poll();
             for (TaskGraph.ResolvedReference ref : diagnostics(graph, node).resolved()) {
@@ -237,7 +282,7 @@ public final class TaskMirrorPlan {
         direct.values().forEach(list -> list.sort(
                 (a, b) -> Integer.compare(position.get(a.id()), position.get(b.id()))));
 
-        return new TaskMirrorPlan(root, null, order, edges, direct, exclusions, dropped, broken, cycleWarnings,
+        return new TaskMirrorPlan(root, batch, null, order, edges, direct, exclusions, dropped, broken, cycleWarnings,
                 Map.of());
     }
 
@@ -253,17 +298,40 @@ public final class TaskMirrorPlan {
         }).collect(Collectors.toList());
     }
 
-    /** A copy carrying the caller-prepared dispositions (by task id) for the requested system. */
+    /**
+     * A copy carrying the prepared dispositions for this tracker. A rejected
+     * selection can still be reached from another root, but must not be created or reused.
+     */
     public TaskMirrorPlan withDispositions(Map<TaskId, Disposition> prepared) {
-        return new TaskMirrorPlan(root, refusal, order, edges, prerequisites, excluded, dropped, brokenWarnings,
-                cycleWarnings, prepared);
+        Map<TaskId, Disposition> effective = prepared;
+        if (batch != null && !batch.skipped().isEmpty()) {
+            effective = new LinkedHashMap<>(prepared);
+            for (TaskDocument task : order) {
+                String reason = batch.skipped().get(task.id());
+                if (reason != null) effective.put(task.id(), new Disposition.Skip(reason));
+            }
+        }
+        return new TaskMirrorPlan(root, batch, refusal, order, edges, prerequisites, excluded, dropped, brokenWarnings,
+                cycleWarnings, effective);
     }
 
     /** The whole-run refusal, or empty when the plan is usable. */
     public Optional<Refusal> refusal() { return Optional.ofNullable(refusal); }
 
-    /** The selected root document, or null for a missing/collided root. */
+    /** The single selected root document, or null for a batch or a missing/collided root. */
     public TaskDocument root() { return root; }
+
+    /** Batch metadata, or empty for a single-task run. */
+    public Optional<Batch> batch() { return Optional.ofNullable(batch); }
+
+    /** Selected tasks not already represented as ordered participants or cycle exclusions. */
+    public Map<TaskId, String> omittedSelections() {
+        if (batch == null) return Map.of();
+        Map<TaskId, String> omitted = new LinkedHashMap<>(batch.skipped());
+        order.forEach(doc -> omitted.remove(doc.id()));
+        excluded.forEach(x -> omitted.remove(x.task().id()));
+        return omitted;
+    }
 
     /** Participants, prerequisites first. */
     public List<TaskDocument> order() { return order; }

@@ -122,15 +122,19 @@ class TaskMirroringResolveTest {
     }
 
     @Test
-    void availabilityStillRequiresNoMirrorOfTheRequestedSystem() {
-        String github = "https://github.com/o/r/issues/1";
-        String jira = "https://acme.atlassian.net/browse/K-1";
-        assertTrue(TaskMirroring.offersGitHub(row(List.of())));
-        assertTrue(TaskMirroring.offersJira(row(List.of())));
-        assertFalse(TaskMirroring.offersGitHub(row(List.of(github))));
-        assertTrue(TaskMirroring.offersJira(row(List.of(github))));
-        assertTrue(TaskMirroring.offersGitHub(row(List.of(jira))));
-        assertFalse(TaskMirroring.offersJira(row(List.of(jira))));
+    void offerRequiresAtLeastOneSelectedTaskWithoutAMirrorToThatTracker() {
+        DelayedTaskRow github = row(List.of("https://github.com/o/r/issues/1"));
+        DelayedTaskRow jira = row(List.of("https://acme.atlassian.net/browse/K-1"));
+        DelayedTaskRow neither = row(List.of());
+        assertFalse(TaskMirroring.offersMirror(List.of(), TaskMirror.Kind.GITHUB));
+        assertTrue(TaskMirroring.offersMirror(List.of(neither), TaskMirror.Kind.GITHUB));
+        assertTrue(TaskMirroring.offersMirror(List.of(neither), TaskMirror.Kind.JIRA));
+        assertFalse(TaskMirroring.offersMirror(List.of(github), TaskMirror.Kind.GITHUB));
+        assertTrue(TaskMirroring.offersMirror(List.of(github), TaskMirror.Kind.JIRA));
+        assertTrue(TaskMirroring.offersMirror(List.of(jira), TaskMirror.Kind.GITHUB));
+        assertFalse(TaskMirroring.offersMirror(List.of(jira), TaskMirror.Kind.JIRA));
+        assertTrue(TaskMirroring.offersMirror(List.of(github, jira), TaskMirror.Kind.GITHUB));
+        assertTrue(TaskMirroring.offersMirror(List.of(github, jira), TaskMirror.Kind.JIRA));
     }
 
     @Test
@@ -167,12 +171,28 @@ class TaskMirroringResolveTest {
                 List.of(after), List.of(), mirrors, Optional.empty(), "", body);
     }
 
-    private TaskMirrorRun.Proposal proposal(List<TaskDocument> docs, Map<TaskId, Disposition> overrides,
-                                            Destination destination) {
+    private TaskSnapshot snapshot(List<TaskDocument> docs) {
         Map<TaskId, TaskDocument> byId = new LinkedHashMap<>();
         docs.forEach(d -> byId.put(d.id(), d));
-        TaskSnapshot snapshot = new TaskSnapshot(docs, List.of(repo), byId, Map.of(), List.of(), List.of());
-        TaskMirrorPlan plan = TaskMirrorPlan.of(snapshot, TaskGraph.of(snapshot, r -> "main"), TaskId.of("root"));
+        return new TaskSnapshot(docs, List.of(repo), byId, Map.of(), List.of(), List.of());
+    }
+
+    private TaskMirrorRun.Proposal proposal(List<TaskDocument> docs, Map<TaskId, Disposition> overrides,
+                                            Destination destination) {
+        TaskSnapshot snapshot = snapshot(docs);
+        return proposal(TaskMirrorPlan.of(snapshot, TaskGraph.of(snapshot, r -> "main"), TaskId.of("root")),
+                overrides, destination);
+    }
+
+    private TaskMirrorRun.Proposal batchProposal(List<TaskDocument> docs, Map<TaskId, String> selected,
+                                                 Map<TaskId, String> unavailable) {
+        TaskSnapshot snapshot = snapshot(docs);
+        return proposal(TaskMirrorPlan.batch(snapshot, TaskGraph.of(snapshot, r -> "main"), selected, unavailable),
+                Map.of(), DEST);
+    }
+
+    private static TaskMirrorRun.Proposal proposal(TaskMirrorPlan plan, Map<TaskId, Disposition> overrides,
+                                                   Destination destination) {
         Map<TaskId, Disposition> dispositions = new LinkedHashMap<>();
         Map<TaskId, Destination> destinations = new LinkedHashMap<>();
         for (TaskDocument d : plan.order()) {
@@ -231,6 +251,37 @@ class TaskMirroringResolveTest {
                 List.of(doc("base", "b", List.of(ISSUE)), doc("root", "r", List.of(), "base")), Map.of(), DEST);
         assertInstanceOf(TaskMirrorRun.Revalidation.Stop.class,
                 TaskMirroring.revalidation(acceptedOf(reused), reused, original));
+    }
+
+    private static Map<TaskId, String> titled(String... idTitlePairs) {
+        Map<TaskId, String> map = new LinkedHashMap<>();
+        for (int i = 0; i < idTitlePairs.length; i += 2) map.put(TaskId.of(idTitlePairs[i]), idTitlePairs[i + 1]);
+        return map;
+    }
+
+    @Test
+    void aBatchRevalidatesOnSelectionIdentityAndAvailabilityNotOnDisplayTitles() {
+        List<TaskDocument> docs = List.of(doc("base", "b", List.of()), doc("root", "r", List.of(), "base"),
+                doc("other", "o", List.of()), doc("gone", "g", List.of()));
+        TaskMirrorRun.Proposal original = batchProposal(docs,
+                titled("root", "T root", "other", "T other", "gone", "T gone"), titled("gone", "no checkout"));
+        TaskMirrorRun.Accepted accepted = acceptedOf(original);
+
+        TaskMirrorRun.Proposal retitled = batchProposal(docs,
+                titled("root", "Root (renamed)", "other", "Other (renamed)", "gone", "Gone (renamed)"),
+                titled("gone", "the checkout of 'Gone (renamed)' is missing"));
+        assertInstanceOf(TaskMirrorRun.Revalidation.Unchanged.class,
+                TaskMirroring.revalidation(accepted, original, retitled));
+
+        TaskMirrorRun.Proposal nowUnavailable = batchProposal(docs,
+                titled("root", "T root", "other", "T other", "gone", "T gone"),
+                titled("gone", "no checkout", "other", "no checkout"));
+        assertInstanceOf(TaskMirrorRun.Revalidation.Stop.class,
+                TaskMirroring.revalidation(accepted, original, nowUnavailable));
+        TaskMirrorRun.Proposal reselected = batchProposal(docs,
+                titled("root", "T root", "other", "T other", "base", "T base"), titled("gone", "no checkout"));
+        assertInstanceOf(TaskMirrorRun.Revalidation.Stop.class,
+                TaskMirroring.revalidation(accepted, original, reselected));
     }
 
     @Test

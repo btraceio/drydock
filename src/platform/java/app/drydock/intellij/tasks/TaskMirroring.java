@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * The tree's mirror flows: a task and its resolved prerequisite closure
+ * The Inbox mirror flows: selected tasks and their resolved prerequisites
  * copied into GitHub issues or Jira tickets, each confirmed address recorded
  * back on its own task, and the way from an issue row back to its task.
  *
@@ -101,14 +101,9 @@ public final class TaskMirroring {
     private TaskMirroring() {
     }
 
-    /** Pure: Mirror to GitHub Issue is offered until the task has a GitHub mirror. */
-    public static boolean offersGitHub(DelayedTaskRow row) {
-        return !TaskMirror.hasMirror(row.mirrors(), TaskMirror.Kind.GITHUB);
-    }
-
-    /** Pure: Mirror to Jira is offered until the task has a Jira mirror. */
-    public static boolean offersJira(DelayedTaskRow row) {
-        return !TaskMirror.hasMirror(row.mirrors(), TaskMirror.Kind.JIRA);
+    /** Pure: offer creation if at least one selected task lacks a mirror to this tracker. */
+    public static boolean offersMirror(List<DelayedTaskRow> rows, TaskMirror.Kind kind) {
+        return rows.stream().anyMatch(row -> !TaskMirror.hasMirror(row.mirrors(), kind));
     }
 
     /** Opens every recorded mirror of the task in the browser. */
@@ -168,27 +163,22 @@ public final class TaskMirroring {
                 () -> refuse(from, "No Drydock task mirrors " + url + "."));
     }
 
-    /** Mirror to GitHub Issue: the task and its prerequisites, one confirmation, one report. */
-    public static void mirrorToGitHub(Project from, DelayedTaskRow row) {
-        start(from, row, TaskMirror.Kind.GITHUB);
-    }
-
-    /** Mirror to Jira: the task and its prerequisites, one confirmation, one report. */
-    public static void mirrorToJira(Project from, DelayedTaskRow row) {
-        start(from, row, TaskMirror.Kind.JIRA);
-    }
-
     private static String systemName(TaskMirror.Kind kind) {
         return kind == TaskMirror.Kind.GITHUB ? "GitHub" : "Jira";
     }
 
-    /** EDT: starts the progress task at once; everything else, preparation included, runs in it. */
-    private static void start(Project from, DelayedTaskRow row, TaskMirror.Kind kind) {
+    /** EDT: captures the unique selected tasks and starts progress immediately; preparation runs off the EDT. */
+    public static void mirror(Project from, List<DelayedTaskRow> selection, TaskMirror.Kind kind) {
+        Map<TaskId, DelayedTaskRow> unique = new LinkedHashMap<>();
+        selection.forEach(row -> unique.putIfAbsent(row.id(), row));
+        List<DelayedTaskRow> rows = List.copyOf(unique.values());
+        if (rows.isEmpty()) return;
+        String subject = rows.size() == 1 ? "'" + rows.getFirst().title() + "'" : rows.size() + " selected tasks";
         ProgressManager.getInstance().run(new Task.Backgroundable(from,
-                "Mirroring '" + row.title() + "' to " + systemName(kind) + "…", true) {
+                "Mirroring " + subject + " to " + systemName(kind) + "…", true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                new Flow(from, row, kind, indicator).execute();
+                new Flow(from, rows, subject, kind, indicator).execute();
             }
         });
     }
@@ -258,6 +248,9 @@ public final class TaskMirroring {
         if (now.refusal().isPresent()) {
             return new TaskMirrorRun.Revalidation.Stop(now.refusal().get().message());
         }
+        if (!selectionIdentity(was).equals(selectionIdentity(now))) {
+            return new TaskMirrorRun.Revalidation.Stop("the selected tasks or their availability changed");
+        }
         if (!idsOf(was).equals(idsOf(now))) {
             return new TaskMirrorRun.Revalidation.Stop("the set or order of participating tasks changed");
         }
@@ -305,6 +298,15 @@ public final class TaskMirroring {
         }
         return found.isEmpty() ? new TaskMirrorRun.Revalidation.Unchanged()
                 : new TaskMirrorRun.Revalidation.Narrow(found);
+    }
+
+    /**
+     * Which tasks were selected and which of them were unavailable. Display titles and
+     * reason wording are left out: a participant's edit is caught task by task below.
+     */
+    private static Optional<List<Set<TaskId>>> selectionIdentity(TaskMirrorPlan plan) {
+        return plan.batch().map(batch -> List.of(Set.copyOf(batch.selected().keySet()),
+                Set.copyOf(batch.skipped().keySet())));
     }
 
     private static List<TaskId> idsOf(TaskMirrorPlan plan) {
@@ -368,7 +370,8 @@ public final class TaskMirroring {
     /** One mirror run: preparation, the callbacks {@link TaskMirrorRun} needs, and the report. */
     private static final class Flow {
         private final Project from;
-        private final DelayedTaskRow row;
+        private final List<DelayedTaskRow> rows;
+        private final String subject;
         private final TaskMirror.Kind kind;
         private final ProgressIndicator indicator;
         private final DelayedTaskService service = DrydockPluginService.getInstance().taskService();
@@ -377,9 +380,10 @@ public final class TaskMirroring {
         private final AtomicReference<Context> active = new AtomicReference<>(Context.EMPTY);
         private TaskMirrorRun.Proposal proposed;
 
-        Flow(Project from, DelayedTaskRow row, TaskMirror.Kind kind, ProgressIndicator indicator) {
+        Flow(Project from, List<DelayedTaskRow> rows, String subject, TaskMirror.Kind kind, ProgressIndicator indicator) {
             this.from = from;
-            this.row = row;
+            this.rows = rows;
+            this.subject = subject;
             this.kind = kind;
             this.indicator = indicator;
             this.github = kind == TaskMirror.Kind.GITHUB ? new GitHubIssueMirrorService() : null;
@@ -388,7 +392,7 @@ public final class TaskMirroring {
 
         /** Background: prepare, ask, run, report; every path ends here and clears the progress. */
         void execute() {
-            indicator.setText("Preparing the mirror plan for '" + row.title() + "'");
+            indicator.setText("Preparing the mirror plan for " + subject);
             try {
                 Prepared prepared = prepare();
                 if (prepared.refusal() != null) {
@@ -418,13 +422,13 @@ public final class TaskMirroring {
                 render(result);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                refuse(from, "Mirroring '" + row.title() + "' was interrupted. Check the tracker and the task's"
-                        + " 'mirrors' list before retrying.");
+                refuse(from, "Mirroring " + subject + " was interrupted. Check the tracker and the task mirrors"
+                        + " before retrying.");
             } catch (ProcessCanceledException e) {
                 throw e;
             } catch (ExecutionException | TimeoutException | RuntimeException e) {
-                LOG.log(Level.WARNING, "Could not mirror " + row.id().text() + " to " + systemName(kind), e);
-                refuse(from, "Drydock could not mirror '" + row.title() + "' to " + systemName(kind) + ": "
+                LOG.log(Level.WARNING, "Could not mirror " + subject + " to " + systemName(kind), e);
+                refuse(from, "Drydock could not mirror " + subject + " to " + systemName(kind) + ": "
                         + WorktreeErrors.visibleMessage(e));
             } finally {
                 close();
@@ -444,28 +448,56 @@ public final class TaskMirroring {
 
         private Prepared prepare() throws InterruptedException, ExecutionException, TimeoutException {
             TaskSnapshot snapshot = service.snapshot().get(WAIT_SECONDS, TimeUnit.SECONDS);
-            TaskDocument root = snapshot.find(row.id()).orElse(null);
-            if (root == null) {
-                boolean collided = snapshot.idCollisions().stream().anyMatch(c -> c.id().equals(row.id()));
-                return Prepared.refused(collided
-                        ? "The task id '" + row.id().text() + "' is claimed by more than one file."
-                        : "The task '" + row.title() + "' is no longer in the task store.");
+            Map<TaskId, String> selected = new LinkedHashMap<>();
+            Map<TaskId, String> unavailable = new LinkedHashMap<>();
+            for (DelayedTaskRow row : rows) {
+                TaskDocument doc = snapshot.find(row.id()).orElse(null);
+                selected.put(row.id(), doc == null ? row.title() : doc.title());
+                if (doc == null || !doc.repository().equals(row.repository())) {
+                    unavailable.put(row.id(), selectionProblem(snapshot, row, doc));
+                }
             }
-            if (!root.repository().equals(row.repository())) {
-                return Prepared.refused("The task '" + row.title() + "' now belongs to a different project than"
-                        + " the row shows; refresh the tree and retry.");
-            }
+            boolean batch = rows.size() > 1;
+            TaskId first = rows.getFirst().id();
+            if (!batch && unavailable.containsKey(first)) return Prepared.refused(unavailable.get(first));
             Function<RepositoryId, String> display = service.displaySlugs();
             Map<RepositoryId, String> slugs = new HashMap<>();
             for (RepositoryId repository : snapshot.repositories()) {
                 slugs.put(repository, display.apply(repository));
             }
             TaskGraph graph = TaskGraph.of(snapshot, slugs::get);
-            TaskMirrorPlan plan = TaskMirrorPlan.of(snapshot, graph, row.id());
+            if (batch) {
+                Resolution resolution = new Resolution();
+                TaskMirrorPlan plan = TaskMirrorPlan.batch(snapshot, graph, selected, unavailable);
+                int unavailableBeforeReadiness = unavailable.size();
+                for (TaskDocument doc : plan.order()) {
+                    if (selected.containsKey(doc.id()) && !unavailable.containsKey(doc.id())
+                            && resolution.disposition(doc) instanceof Disposition.Skip skip) {
+                        unavailable.put(doc.id(), skip.reason());
+                    }
+                }
+                // Keep only the closures of surviving roots. An unavailable root's
+                // prerequisites must not be created merely because it was selected.
+                if (unavailable.size() != unavailableBeforeReadiness) {
+                    plan = TaskMirrorPlan.batch(snapshot, graph, selected, unavailable);
+                }
+                return resolution.resolve(plan);
+            }
+            TaskMirrorPlan plan = TaskMirrorPlan.of(snapshot, graph, first);
             if (plan.refusal().isPresent()) {
                 return new Prepared(new TaskMirrorRun.Proposal(kind, plan, Map.of(), Map.of()), Context.EMPTY, null);
             }
             return new Resolution().resolve(plan);
+        }
+
+        private static String selectionProblem(TaskSnapshot snapshot, DelayedTaskRow row, TaskDocument doc) {
+            if (doc != null) {
+                return "The task '" + row.title() + "' now belongs to a different project than"
+                        + " the row shows; refresh the tree and retry.";
+            }
+            boolean collided = snapshot.idCollisions().stream().anyMatch(c -> c.id().equals(row.id()));
+            return collided ? "The task id '" + row.id().text() + "' is claimed by more than one file."
+                    : "The task '" + row.title() + "' is no longer in the task store.";
         }
 
         /** The per-preparation caches: one resolution, one readiness per project. */
@@ -479,40 +511,41 @@ public final class TaskMirroring {
             private final Map<String, JiraEndpoint> endpoints = new HashMap<>();
             private final Map<String, Readiness> readiness = new HashMap<>();
 
+            private Optional<SharedProject> projectOf(TaskDocument doc) {
+                return resolved.computeIfAbsent(doc.repository(), id -> resolveShared(shared, install, id));
+            }
+
+            Disposition disposition(TaskDocument doc) throws InterruptedException {
+                Disposition base = Disposition.forMirrors(doc.mirrors(), kind);
+                if (base instanceof Disposition.Reuse) return base;
+                Optional<SharedProject> project = projectOf(doc);
+                if (project.isEmpty()) {
+                    return new Disposition.Skip("its project is not registered in Drydock"
+                            + " (repository " + doc.repository().value() + ")");
+                }
+                Readiness ready = readiness(project.get());
+                return ready.destination() == null ? new Disposition.Skip(ready.problem()) : base;
+            }
+
             Prepared resolve(TaskMirrorPlan plan) throws InterruptedException {
                 boolean jiraKind = kind == TaskMirror.Kind.JIRA;
                 Map<TaskId, Disposition> dispositions = new LinkedHashMap<>();
                 Map<TaskId, TaskMirrorRun.Destination> destinations = new LinkedHashMap<>();
                 Map<String, TaskMirrorRun.JiraChoice> choices = new LinkedHashMap<>();
+                Map<TaskId, String> skipped = plan.batch().map(TaskMirrorPlan.Batch::skipped).orElse(Map.of());
                 for (TaskDocument doc : plan.order()) {
-                    Disposition base = Disposition.forMirrors(doc.mirrors(), kind);
-                    Optional<SharedProject> project = resolved.computeIfAbsent(doc.repository(),
-                            id -> resolveShared(shared, install, id));
-                    project.ifPresent(p -> projects.put(p.id().toString(), p));
-                    if (base instanceof Disposition.Reuse) {
-                        dispositions.put(doc.id(), base);
-                        if (jiraKind && project.isPresent()) {
-                            // A reused ticket still needs its own usable connection for the Blocks links.
-                            TaskMirrorRun.Destination destination = readiness(project.get()).destination();
-                            if (destination != null) {
-                                destinations.put(doc.id(), destination);
-                            }
-                        }
-                        continue;
-                    }
-                    if (project.isEmpty()) {
-                        dispositions.put(doc.id(), new Disposition.Skip("its project is not registered in Drydock"
-                                + " (repository " + doc.repository().value() + ")"));
-                        continue;
-                    }
+                    if (skipped.containsKey(doc.id())) continue;
+                    Disposition base = disposition(doc);
+                    dispositions.put(doc.id(), base);
+                    if (base instanceof Disposition.Skip) continue;
+                    Optional<SharedProject> project = projectOf(doc);
+                    if (project.isEmpty()) continue;
+                    projects.put(project.get().id().toString(), project.get());
+                    if (base instanceof Disposition.Reuse && !jiraKind) continue;
+                    // A reused Jira ticket still needs its own usable connection for the Blocks links.
                     Readiness ready = readiness(project.get());
-                    if (ready.destination() == null) {
-                        dispositions.put(doc.id(), new Disposition.Skip(ready.problem()));
-                        continue;
-                    }
-                    dispositions.put(doc.id(), new Disposition.Create());
-                    destinations.put(doc.id(), ready.destination());
-                    if (jiraKind) {
+                    if (ready.destination() != null) destinations.put(doc.id(), ready.destination());
+                    if (jiraKind && base instanceof Disposition.Create) {
                         String key = JiraMirrorDialog.lastProjectKey(project.get().id());
                         String type = JiraMirrorDialog.lastIssueType(project.get().id());
                         choices.putIfAbsent(ready.destination().project(), new TaskMirrorRun.JiraChoice(
@@ -520,8 +553,7 @@ public final class TaskMirroring {
                                 type == null || type.isBlank() ? JiraMirrorDialog.DEFAULT_ISSUE_TYPE : type));
                     }
                 }
-                Disposition rootDisposition = dispositions.get(plan.root().id());
-                if (rootDisposition instanceof Disposition.Reuse reuse) {
+                if (plan.root() != null && dispositions.get(plan.root().id()) instanceof Disposition.Reuse reuse) {
                     return Prepared.refused("'" + plan.root().title() + "' already has a " + systemName(kind)
                             + " mirror: " + reuse.address());
                 }
@@ -776,10 +808,10 @@ public final class TaskMirroring {
                 case REFUSED, STOPPED -> refuse(from, result.message());
                 case CANCELLED -> notifyReport(from, "Mirror cancelled", result.message(),
                         NotificationType.INFORMATION, List.of());
-                case COMPLETED -> notifyReport(from, result.clean()
-                                ? "Mirrored '" + row.title() + "' to " + systemName(kind)
-                                : "Mirroring '" + row.title() + "' to " + systemName(kind)
-                                        + " finished with problems",
+                case COMPLETED -> notifyReport(from, rows.size() > 1 && result.created().isEmpty()
+                                && result.failures().isEmpty() ? "No new " + systemName(kind) + " mirrors"
+                                : result.clean() ? "Mirrored " + subject + " to " + systemName(kind)
+                                : "Mirroring " + subject + " to " + systemName(kind) + " finished with problems",
                         report(result), severity(result),
                         result.created().stream().map(TaskMirrorRun.Created::address).toList());
             }

@@ -6,6 +6,7 @@ import app.drydock.delayedtasks.TaskStoreWatcher.WatchedSnapshot;
 import app.drydock.domain.*;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.intellij.delayedtasks.DelayedTaskActions;
 import app.drydock.projects.SharedProject;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskNode.TasksSection;
@@ -13,6 +14,7 @@ import app.drydock.tasks.TaskNode.TasksSection;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.CustomizedDataContext;
 import com.intellij.openapi.actionSystem.UiDataProvider;
+import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -42,13 +44,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -251,6 +256,56 @@ public class DelayedTaskTreePlatformTest extends BasePlatformTestCase {
         assertTrue("the inbox selection is the panel's selected node",
                 node instanceof TaskNode.TaskRow row && row.session().id().equals(sessionId));
         assertEquals(repoRoot.toRealPath(), TaskTreePanel.SELECTED_PROJECT_ROOT.getData(context));
+    }
+
+    public void testMixedInboxSelectionPublishesExplicitTaskRowsForMirroring() throws IOException {
+        Task first = newTask("First task for mirror selection");
+        Task second = newTask("Second task for mirror selection");
+        publish(first, "open", List.of());
+        publish(second, "open", List.of());
+        awaitTree(() -> inboxRow(inbox, first.title()) >= 0 && inboxRow(inbox, second.title()) >= 0,
+                "both task rows in the inbox");
+        inbox.setSelectedIndices(new int[] {inboxRow(inbox, SESSION), inboxRow(inbox, first.title()),
+                inboxRow(inbox, second.title())});
+        DataContext context = CustomizedDataContext.withSnapshot(DataContext.EMPTY_CONTEXT,
+                sink -> sink.uiDataSnapshot((UiDataProvider) panel));
+        var selected = DelayedTaskActions.MIRROR_SELECTION.getData(context);
+        assertNotNull(selected);
+        assertEquals(Set.of(first.title(), second.title()), Set.copyOf(selected.stream().map(row -> row.title()).toList()));
+
+        ActionManager manager = ActionManager.getInstance();
+        AnAction[] actions = Arrays.stream(DelayedTaskActions.menu())
+                .map(entry -> manager.getAction(entry.id())).toArray(AnAction[]::new);
+        Set<AnAction> registeredMirrors = manager.getActionIdList("Drydock.").stream().map(manager::getAction)
+                .filter(DelayedTaskActions.MirrorAction.class::isInstance).collect(Collectors.toSet());
+        assertEquals(Set.of(manager.getAction(DelayedTaskActions.MirrorToGitHub.ID),
+                manager.getAction(DelayedTaskActions.MirrorToJira.ID)), registeredMirrors);
+        var menu = new TaskTreePanel.TreeMenu(Map.of(), null, actions, null, null, path -> false,
+                List::of, () -> TaskTreePanel.TaskLayer.EMPTY, () -> null, null);
+        DataContext sessionLead = SimpleDataContext.builder().add(DelayedTaskActions.MIRROR_SELECTION, selected).build();
+        var event = AnActionEvent.createEvent(sessionLead, new Presentation(), ActionPlaces.POPUP,
+                ActionUiKind.POPUP, null);
+        List<AnAction> sessionMenu = List.of(menu.getChildren(event));
+        assertEquals("the session-led menu is every registered mirror action", registeredMirrors,
+                Set.copyOf(sessionMenu));
+        assertEquals(registeredMirrors.size(), sessionMenu.size());
+        for (AnAction mirror : sessionMenu) {
+            mirror.update(event);
+            assertTrue(event.getPresentation().isEnabled());
+        }
+
+        inbox.setSelectedIndices(new int[] {inboxRow(inbox, SESSION), inboxRow(inbox, first.title())});
+        DataContext single = CustomizedDataContext.withSnapshot(DataContext.EMPTY_CONTEXT,
+                sink -> sink.uiDataSnapshot((UiDataProvider) panel));
+        assertNull("one task row under a header is an ordinary single-task selection, not bulk",
+                DelayedTaskActions.MIRROR_SELECTION.getData(single));
+
+        DataContext taskLead = SimpleDataContext.builder().setParent(sessionLead)
+                .add(DelayedTaskActions.SELECTED_TASK, selected.getFirst()).build();
+        var taskEvent = AnActionEvent.createEvent(taskLead, new Presentation(), ActionPlaces.POPUP,
+                ActionUiKind.POPUP, null);
+        assertEquals("a published bulk selection is the bulk menu, whoever leads it", registeredMirrors,
+                Set.copyOf(List.of(menu.getChildren(taskEvent))));
     }
 
     public void testGroupWordsDoNotNarrowTheProjectsTree() {

@@ -31,10 +31,42 @@ class TaskMirrorPlanTest {
         byId.put(d.id(), d);
     }
 
+    private TaskSnapshot snapshot() {
+        return new TaskSnapshot(docs, List.of(repo, other), byId, Map.of(), List.of(), collisions);
+    }
+
+    private TaskGraph graph(TaskSnapshot s) {
+        return TaskGraph.of(s, r -> r.equals(repo) ? "main" : r.equals(other) ? "side" : null);
+    }
+
     private TaskMirrorPlan plan(String root) {
-        TaskSnapshot s = new TaskSnapshot(docs, List.of(repo, other), byId, Map.of(), List.of(), collisions);
-        TaskGraph g = TaskGraph.of(s, r -> r.equals(repo) ? "main" : r.equals(other) ? "side" : null);
-        return TaskMirrorPlan.of(s, g, TaskId.of(root));
+        TaskSnapshot s = snapshot();
+        return TaskMirrorPlan.of(s, graph(s), TaskId.of(root));
+    }
+
+    @Test
+    void batchKeepsSharedPrerequisitesButDropsThoseOnlyNeededBySkippedSelections() {
+        add("left", "base");
+        addIn(other, "right", TaskStatus.OPEN, "main:base");
+        addIn(other, "unavailable", TaskStatus.OPEN, "main:base", "main:orphan");
+        add("cyclic", "cyclic", "orphan");
+        add("base");
+        add("orphan");
+        TaskSnapshot s = snapshot();
+        TaskId unavailable = TaskId.of("unavailable");
+        TaskId cyclic = TaskId.of("cyclic");
+        TaskId missing = TaskId.of("missing");
+        TaskMirrorPlan plan = TaskMirrorPlan.batch(s, graph(s), Map.of(TaskId.of("left"), "T left",
+                TaskId.of("right"), "T right", unavailable, "T unavailable", cyclic, "T cyclic",
+                missing, "T missing"), Map.of(unavailable, "Jira not configured"));
+
+        assertTrue(plan.refusal().isEmpty());
+        assertEquals(List.of("base", "left", "right"), ids(plan.order()));
+        assertEquals(List.of("base"), ids(plan.prerequisitesOf(TaskId.of("right"))));
+        assertEquals(2, plan.edges().size());
+        assertEquals("Jira not configured", plan.omittedSelections().get(unavailable));
+        assertTrue(plan.omittedSelections().get(cyclic).contains("cycle"));
+        assertTrue(plan.omittedSelections().get(missing).contains("no task"));
     }
 
     private static List<String> ids(List<TaskDocument> l) { return l.stream().map(d -> d.id().text()).toList(); }

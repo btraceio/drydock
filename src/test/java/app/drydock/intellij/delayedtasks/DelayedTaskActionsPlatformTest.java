@@ -102,8 +102,8 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
     private void check(AnAction action, DelayedTaskActions.Item item, Object selection) {
         boolean applies = selection instanceof DelayedTaskRow row && switch (item) {
             // The mirror actions key on the row's mirrors, not its presentation.
-            case MIRROR_TO_GITHUB -> TaskMirroring.offersGitHub(row);
-            case MIRROR_TO_JIRA -> TaskMirroring.offersJira(row);
+            case MIRROR_TO_GITHUB -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.GITHUB);
+            case MIRROR_TO_JIRA -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.JIRA);
             case OPEN_MIRRORS -> !row.mirrors().isEmpty();
             default -> DelayedTaskActions.applicable(row.presentation()).contains(item);
         };
@@ -121,6 +121,27 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
         return AnActionEvent.createEvent(context(selection), shown,
                 popup ? ActionPlaces.POPUP : ActionPlaces.ACTION_SEARCH,
                 popup ? ActionUiKind.POPUP : ActionUiKind.NONE, null);
+    }
+
+    /** A lead task keeps the ordinary single-task menu, so the mirror actions there act on it alone. */
+    public void testPublishedBulkSelectionDecidesOverTheLeadTask() {
+        DelayedTaskRow mirrored = new DelayedTaskRow(new TaskState.TaskView(TaskId.of("lead-mirrored"),
+                Presentation.READY, List.of(), List.of()), "lead task", ANYWHERE,
+                Optional.empty(), false, List.of(), List.of("https://github.com/o/r/issues/1"));
+        DelayedTaskRow plain = row(TaskId.of("other-plain"), Presentation.READY, "other task", ANYWHERE);
+        AnAction github = ActionManager.getInstance().getAction(DelayedTaskActions.MirrorToGitHub.ID);
+        DataContext bulk = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, getProject())
+                .add(DelayedTaskActions.MIRROR_SELECTION, List.of(mirrored, plain)).build();
+        DataContext lead = SimpleDataContext.builder().setParent(bulk)
+                .add(DelayedTaskActions.SELECTED_TASK, mirrored).build();
+
+        var bulkShown = new com.intellij.openapi.actionSystem.Presentation();
+        github.update(AnActionEvent.createEvent(bulk, bulkShown, ActionPlaces.POPUP, ActionUiKind.POPUP, null));
+        assertTrue("without a lead task the bulk selection decides", bulkShown.isEnabled());
+        var leadShown = new com.intellij.openapi.actionSystem.Presentation();
+        github.update(AnActionEvent.createEvent(lead, leadShown, ActionPlaces.POPUP, ActionUiKind.POPUP, null));
+        assertTrue("a published bulk selection decides even with a lead task: the menu is the bulk menu",
+                leadShown.isEnabled());
     }
 
     // 2-4. Dispatch rides the updateStatus seam; the ask comes first; canceled ask writes nothing.

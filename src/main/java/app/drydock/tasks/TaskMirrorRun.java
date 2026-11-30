@@ -274,12 +274,14 @@ public final class TaskMirrorRun {
             return ended(Status.REFUSED, refusal.get().message());
         }
         TaskDocument root = plan.root();
-        Optional<Disposition> rootDisposition = plan.dispositionOf(root.id());
-        if (rootDisposition.isEmpty()) {
-            return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: no destination was prepared");
-        }
-        if (rootDisposition.get() instanceof Disposition.Skip skip) {
-            return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: " + skip.reason());
+        if (root != null) {
+            Optional<Disposition> rootDisposition = plan.dispositionOf(root.id());
+            if (rootDisposition.isEmpty()) {
+                return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: no destination was prepared");
+            }
+            if (rootDisposition.get() instanceof Disposition.Skip skip) {
+                return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: " + skip.reason());
+            }
         }
 
         effects.progress().phase("Confirming the mirror plan");
@@ -326,14 +328,14 @@ public final class TaskMirrorRun {
                 if (dest != null && accepted.choices().get(dest.project()) != null) continue;
                 String reason = "no Jira project key and issue type were chosen"
                         + (dest != null ? " for project " + dest.project() : "");
-                if (doc.id().equals(root.id())) {
+                if (root != null && doc.id().equals(root.id())) {
                     return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: " + reason
                             + "; nothing was written.");
                 }
                 effective.put(doc.id(), new Disposition.Skip(reason));
             }
         }
-        if (effective.get(root.id()) instanceof Disposition.Skip rootSkip) {
+        if (root != null && effective.get(root.id()) instanceof Disposition.Skip rootSkip) {
             return ended(Status.REFUSED, "'" + root.title() + "' cannot be mirrored: " + rootSkip.reason()
                     + "; nothing was written.");
         }
@@ -341,6 +343,8 @@ public final class TaskMirrorRun {
             return ended(Status.CANCELLED, "Cancelled; nothing was written.");
         }
 
+        // A batch with nothing to create still revalidates: its report cites the
+        // reused mirrors, which must match the fresh plan, not the confirmed one.
         effects.progress().phase("Revalidating before the first write");
         Revalidation revalidation;
         try {
@@ -415,6 +419,10 @@ public final class TaskMirrorRun {
                 + (dest != null ? dest.project() : "repository " + doc.repository().value()) + ")";
     }
 
+    private static boolean hasCreates(Map<TaskId, Disposition> effective) {
+        return effective.values().stream().anyMatch(Disposition.Create.class::isInstance);
+    }
+
     private Result carryOut(Proposal proposal, Map<String, JiraChoice> choices, Map<TaskId, Disposition> effective,
             List<Failure> failures) {
         TaskMirrorPlan plan = proposal.plan();
@@ -427,6 +435,8 @@ public final class TaskMirrorRun {
         List<EnsuredLink> links = new ArrayList<>();
         Set<TaskId> attempted = new HashSet<>();
 
+        plan.batch().ifPresent(batch -> plan.omittedSelections().forEach((id, reason) ->
+                omissions.add(new Omission(OmissionKind.TASK, batch.label(id), reason))));
         for (TaskMirrorPlan.Exclusion x : plan.excluded()) {
             omissions.add(new Omission(OmissionKind.TASK, label(proposal, x.task()),
                     "in a prerequisite cycle: " + String.join(" -> ", x.titles())));
@@ -512,11 +522,14 @@ public final class TaskMirrorRun {
             }
         }
 
-        if (jira) {
+        // Revalidation can narrow the last create to reuse. A batch with no
+        // creates must not turn into a Jira link-only write behind the user's back.
+        boolean nothingToCreate = plan.batch().isPresent() && !hasCreates(effective);
+        if (jira && !nothingToCreate) {
             ensureLinks(proposal, ledger, unavailable, omissions, failures, links);
         }
         String message = halted || stopped() ? "Cancelled part-way; completed work was kept and nothing was rolled back."
-                : "Done.";
+                : nothingToCreate ? "Nothing to create; nothing was written." : "Done.";
         return new Result(Status.COMPLETED, message, created, reused, omissions, failures, links);
     }
 

@@ -1391,6 +1391,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             // actions, and the Tasks node offers New Task over the T18a
             // form and the task store's fresh re-read -- everything else
             // keeps the session-layer menu it had.
+            AnAction[] mirrorMenu = TaskMirrorSelection.menu(e, delayedTaskActions);
+            if (mirrorMenu != null) return mirrorMenu;
             AnAction[] graphMenu = GraphActions.menu(e, startGraph, delayedTaskActions);
             if (graphMenu != null) {
                 return graphMenu;
@@ -1427,6 +1429,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // T20a: a task node is its own selection data -- the task-node
         // actions key on it; selected() answers only session-layer rows.
         inbox.selectedGraph().filter(graph -> !browsing).ifPresent(graph -> sink.set(GraphActions.SELECTED_GRAPH, graph));
+        TaskMirrorSelection.publish(sink, inboxSelection());
         Object value = selectedValue();
         if (value instanceof DelayedTaskRow task) {
             sink.set(DelayedTaskActions.SELECTED_TASK, task);
