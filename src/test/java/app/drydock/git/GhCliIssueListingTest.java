@@ -18,6 +18,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GhCliIssueListingTest {
@@ -97,6 +98,23 @@ class GhCliIssueListingTest {
         assertEquals(List.of("args=issue list --state open --search allocation --limit 100 --json "
                 + "number,title,url,labels,assignees,updatedAt --repo o/r"), Files.readAllLines(receipt));
         assertEquals(7, assertInstanceOf(IssueListing.Listed.class, listing).issues().getFirst().number());
+    }
+
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    @Test
+    void openPullRequestIssueLinksFetchesOnlyOpenPrsAndPreservesCrossRepositoryLinks(@TempDir Path dir)
+            throws Exception {
+        Path receipt = dir.resolve("receipt.txt");
+        Path gh = scriptedGh(dir, "printf '%s\\n' \"$*\" > '" + receipt + "'\n"
+                + "printf '%s' '[{\"title\":\"Fix\",\"headRefName\":\"proj-7\",\"body\":\"See ticket\","
+                + "\"closingIssuesReferences\":[{\"url\":\"https://github.com/o/other/issues/7\"}]}]'\n");
+
+        var links = GhCliService.openPullRequestIssueLinksWith(Optional.of(gh), dir, Optional.of("o/repo"));
+        assertEquals(List.of("pr list --state open --limit 100 --json "
+                + "title,headRefName,body,closingIssuesReferences --repo o/repo"), Files.readAllLines(receipt));
+        assertEquals(List.of(new GhCliService.PullRequestIssueLinks("Fix", "proj-7", "See ticket",
+                List.of("https://github.com/o/other/issues/7"))), links);
+        assertThrows(IllegalStateException.class, () -> GhCliService.parsePullRequestIssueLinks("{}"));
     }
 
     @EnabledOnOs({OS.MAC, OS.LINUX})

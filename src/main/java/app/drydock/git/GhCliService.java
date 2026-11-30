@@ -362,6 +362,68 @@ public final class GhCliService implements AutoCloseable {
         }
     }
 
+    /** Issue-link evidence from an open PR, including drafts. Kept off the sidebar's polling path. */
+    public record PullRequestIssueLinks(String title, String branch, String body, List<String> closingIssues) {
+        public PullRequestIssueLinks {
+            closingIssues = List.copyOf(closingIssues);
+        }
+    }
+
+    /** One bounded open-PR query; a failed query must not look like no linked issues. */
+    public CompletableFuture<List<PullRequestIssueLinks>> openPullRequestIssueLinks(
+            Path root, Optional<String> repository) {
+        return CompletableFuture.supplyAsync(() -> openPullRequestIssueLinksWith(locate(), root, repository), executor);
+    }
+
+    static List<PullRequestIssueLinks> openPullRequestIssueLinksWith(Optional<Path> located, Path root,
+                                                                    Optional<String> repository) {
+        Path gh = located.orElseThrow(() -> new IllegalStateException("gh is not installed"));
+        if (repository.filter(value -> !validRepository(value)).isPresent()) {
+            throw new IllegalArgumentException("The configured GitHub repository is not OWNER/REPO or HOST/OWNER/REPO");
+        }
+        List<String> command = new ArrayList<>(List.of(gh.toString(), "pr", "list", "--state", "open",
+                "--limit", String.valueOf(PR_LIST_LIMIT), "--json", "title,headRefName,body,closingIssuesReferences"));
+        repository.ifPresent(value -> {
+            command.add("--repo");
+            command.add(value);
+        });
+        ProcessResult result;
+        try {
+            result = runListing(root, command, PROCESS_TIMEOUT);
+        } catch (ProcessTimeoutException e) {
+            throw new IllegalStateException("Timed out listing open PR links", e);
+        }
+        if (result == null) {
+            throw new IllegalStateException("gh did not run to completion while listing open PR links");
+        }
+        if (result.exitCode() != 0) {
+            throw new IllegalStateException("Could not list open PR links: " + ProcessRunner.excerpt(result.stderr()));
+        }
+        return parsePullRequestIssueLinks(result.stdout());
+    }
+
+    static List<PullRequestIssueLinks> parsePullRequestIssueLinks(String json) {
+        try {
+            if (JsonParser.parse(json) instanceof JsonArray rows) {
+                List<PullRequestIssueLinks> links = new ArrayList<>();
+                for (JsonValue value : rows.elements()) {
+                    if (value instanceof JsonObject row) {
+                        links.add(new PullRequestIssueLinks(linkText(row, "title"), linkText(row, "headRefName"),
+                                linkText(row, "body"), names(row.get("closingIssuesReferences"), "url")));
+                    }
+                }
+                return List.copyOf(links);
+            }
+        } catch (JsonParseException e) {
+            throw new IllegalStateException("gh returned unparseable open PR links", e);
+        }
+        throw new IllegalStateException("gh did not return an array of open PR links");
+    }
+
+    private static String linkText(JsonObject row, String key) {
+        return row.get(key) instanceof JsonString text ? text.value() : "";
+    }
+
     /** Every open pull request in {@code root}, drafts included (see {@link PullRequestListing}). */
     public CompletableFuture<PullRequestListing> openPullRequests(Path root, Optional<String> repository) {
         return CompletableFuture.supplyAsync(() -> openPullRequestsBlocking(root, repository), executor);
