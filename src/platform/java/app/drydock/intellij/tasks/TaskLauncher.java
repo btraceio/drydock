@@ -1657,11 +1657,15 @@ n     * git scans (the placeholder root is not a local checkout, and every
         ProgressManager.getInstance().run(new Task.Backgroundable(from, "Starting " + choice.name() + "…", true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                Path directory = choice.workIn() == WorkIn.MAIN_CHECKOUT ? mainRoot : choice.folder();
-                Optional<Project> openWindow = windowOn(directory);
-                Steps steps = plan(choice, plugin.sharedProjects().byRoot(mainRoot), mainRoot, openWindow.isPresent(),
-                        openWindow.map(from::equals).orElse(false));
+                Optional<Project> openWindow;
+                Steps steps;
+                // The window lookup and the plan sit under the same guard as
+                // the steps: every exit from run() settles the launch future.
                 try (GitStatusService git = new GitStatusService()) {
+                    Path directory = choice.workIn() == WorkIn.MAIN_CHECKOUT ? mainRoot : choice.folder();
+                    openWindow = windowOn(directory);
+                    steps = plan(choice, plugin.sharedProjects().byRoot(mainRoot), mainRoot, openWindow.isPresent(),
+                            openWindow.map(from::equals).orElse(false));
                     if (steps.registerFirst()) {
                         indicator.setText("Adding " + inputs.repoName() + " to Drydock…");
                         plugin.sharedProjects().register(mainRoot, inputs.repoName())
