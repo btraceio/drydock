@@ -248,7 +248,7 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         }
     }
 
-    public void testExplicitUnprioritizedSuppressesTheJiraMirrorBadge() throws Exception {
+    public void testExplicitUnprioritizedSuppressesTheJiraPriorityButKeepsItsMirrorBadge() {
         String mirror = "https://acme.atlassian.net/browse/PROJ-7";
         String issueKey = TaskMirror.jiraKeyOf(mirror).orElseThrow();
         list.jiraPriorities(() -> Map.of(issueKey, Optional.of("High")));
@@ -267,15 +267,45 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
             list.show(new Inbox(List.of(new Group(GroupKind.READY, "Ready to start", List.of(item))), List.of(), 0),
                     false);
 
-            Icon icon = renderedIcon(indexOf(title), title);
-            if (storedPriority.isPresent()) {
-                assertSame("explicit Unprioritized suppresses the mirror's High badge",
-                        InboxList.icon(item), icon);
-            } else {
-                assertTrue("unset priority still uses the mirror's High badge", icon instanceof RowIcon);
-                assertTrue(((RowIcon) icon).getAllIcons().contains(TaskTreeRenderer.PRIORITY_HIGH_ICON));
-            }
+            List<Icon> icons = leafIcons(renderedIcon(indexOf(title), title));
+            assertEquals(storedPriority.isPresent()
+                    ? List.of(InboxList.icon(item), TaskTreeRenderer.JIRA_ICON)
+                    : List.of(InboxList.icon(item), TaskTreeRenderer.PRIORITY_HIGH_ICON, TaskTreeRenderer.JIRA_ICON),
+                    icons);
         }
+    }
+
+    public void testBothMirrorProvidersAreBadgedOnceInBothInboxViews() {
+        String title = "Mirrored to both";
+        TaskId id = TaskId.of("both-mirrors");
+        TaskDocument document = new TaskDocument(id, TASKS, title, TaskStatus.OPEN, DoneBy.HUMAN,
+                Optional.empty(), List.of(), List.of(), List.of("https://github.com/o/r/issues/1",
+                "https://github.com/o/r/issues/2", "https://acme.atlassian.net/browse/ACME-3"),
+                Optional.empty(), Optional.of(TaskPriority.LOW), "", "");
+        TaskSnapshot snapshot = new TaskSnapshot(List.of(document), List.of(TASKS), Map.of(id, document),
+                Map.of(), List.of(), List.of());
+        DelayedTaskRow row = DelayedTaskRows.rows(snapshot, Set.of(), repository -> "alpha", NOW).getFirst();
+        TaskItem item = new TaskItem(row.withPullRequest(new OpenPullRequest(943, "PR", "dd/both-mirrors", "main",
+                false, Optional.empty(), Optional.of("https://github.com/o/r/pull/943"))), Optional.empty());
+        var graph = new InboxModel.Graph("both-mirrors", List.of(new InboxModel.GraphNode(item, 0, List.of(), 0,
+                false)), List.of(item), 0, false);
+        list.show(new Inbox(List.of(new Group(GroupKind.READY, "Ready to start", List.of(item))),
+                List.of(), 0, List.of(graph)), false);
+
+        for (boolean graphView : List.of(true, false)) {
+            list.setGraphView(graphView);
+            int index = indexOf(title);
+            assertEquals(graphView, ((Row) list.entries().get(index)).node() != null);
+            assertEquals(List.of(InboxList.icon(item), TaskTreeRenderer.PRIORITY_LOW_ICON,
+                    AllIcons.Vcs.Vendors.Github, TaskTreeRenderer.JIRA_ICON),
+                    leafIcons(renderedIcon(index, title)));
+            assertTrue(renderedLabels(index).contains("#943"));
+        }
+    }
+
+    private static List<Icon> leafIcons(Icon icon) {
+        return icon instanceof RowIcon row ? row.getAllIcons().stream().flatMap(i -> leafIcons(i).stream()).toList()
+                : List.of(icon);
     }
 
     public void testTaskProjectTagAndTooltipSurvivePullRequestLinkingAndFiltering() throws Exception {
