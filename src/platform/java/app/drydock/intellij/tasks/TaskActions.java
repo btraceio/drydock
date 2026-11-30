@@ -211,10 +211,10 @@ final class TaskActions {
                 row -> true, row -> notBusy(row) && AssociatePullRequest.available(row.session().id()),
                 (project, row) -> AssociatePullRequest.show(project, row.session())));
         actions.put(TaskMenu.Item.DEACTIVATE, deactivate);
-        actions.put(TaskMenu.Item.SWITCH_TO_TASK, task("Switch to Task",
-                "Show the task's agent console in this window; an idle agent is never started",
+        actions.put(TaskMenu.Item.SWITCH_TO_TASK, task("Show Session in This Window",
+                "Bring the task's agent console to this window — the window showing it loses its tab; an idle agent is never started",
                 AllIcons.Actions.Forward, row -> true,
-                (project, row) -> TaskNavigator.switchTo(project, row.session())));
+                (project, row) -> TaskNavigator.showHere(project, row.session())));
         actions.put(TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW, task("Switch to Task in Its Own Window",
                 "Raise the task's own worktree window — opening it when closed — and show its agent there",
                 AllIcons.Actions.MoveTo2, row -> true,

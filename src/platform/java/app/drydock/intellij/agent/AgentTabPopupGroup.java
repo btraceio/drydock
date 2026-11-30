@@ -37,6 +37,7 @@ import java.util.Optional;
 public final class AgentTabPopupGroup extends ActionGroup implements DumbAware {
 
     private static final String OWN_PROJECT = "Drydock.AgentTab.OwnProject";
+    private static final String MAIN_PROJECT = "Drydock.AgentTab.MainProject";
     private static final String CHANGES = "Drydock.AgentTab.Changes";
     private static final String LIFECYCLE = "Drydock.AgentTab.Lifecycle";
     private static final String TRANSFER = "Drydock.AgentTab.Transfer";
@@ -51,7 +52,7 @@ public final class AgentTabPopupGroup extends ActionGroup implements DumbAware {
      * shows an empty section or a doubled separator.
      */
     private static final String[][] SECTIONS = {
-            {OWN_PROJECT, CHANGES, BABYSIT},
+            {OWN_PROJECT, MAIN_PROJECT, CHANGES, BABYSIT},
             {LIFECYCLE, TRANSFER},
             {RENAME},
             {DONE},
@@ -127,6 +128,8 @@ public final class AgentTabPopupGroup extends ActionGroup implements DumbAware {
         String name = tab.session().displayName();
         return switch (id) {
             case OWN_PROJECT -> AgentTabCommands.ownProject(hosted, state, name, true);
+            case MAIN_PROJECT -> AgentTabCommands.mainProject(
+                    AgentTabCommands.knownMainElsewhere(tab.project(), tab.sessionId()), state, name, true);
             case CHANGES -> AgentTabCommands.changes(
                     AgentTabCommands.knownCheckoutGone(tab.project(), tab.sessionId()),
                     hosted, state, name, true);

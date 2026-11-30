@@ -106,7 +106,8 @@ public class SessionHostAsyncPlatformTest extends HeavyPlatformTestCase {
                         throw failures.get(id);
                     }
                     return Optional.of(new SessionPaneFacts.Inputs(Optional.of(Path.of("/w/a")), Path.of("/w/a"),
-                            true, false, OptionalLong.of(1), true, Optional.empty(), Optional.empty(), "a", true, true));
+                            true, false, OptionalLong.of(1), true, Optional.empty(), Optional.empty(), "a", true,
+                            true, Optional.empty()));
                 }, listener));
         Disposer.register(getTestRootDisposable(), controller);
     }

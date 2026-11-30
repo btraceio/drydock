@@ -8,6 +8,7 @@ import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.review.ReviewTabOpener;
 import app.drydock.intellij.session.DrydockSessionService;
 import app.drydock.intellij.startup.DrydockStartupActivity;
+import app.drydock.intellij.tasks.TaskWindows;
 import app.drydock.intellij.ui.SessionDots;
 import app.drydock.ui.AgentLabels;
 
@@ -325,6 +326,24 @@ public final class SessionCommandHandlers {
     /** Opens the session's console in its own worktree's project window. EDT. */
     public static void openOwnProject(Project from, ManagedAgentSession session) {
         AgentConsoles.jumpToOwnWindow(from, session.id(), false);
+    }
+
+    /**
+     * Opens the session's repository's main checkout in its own IDE window —
+     * the tree's Open Main Project Window entry, for a tab whose window is
+     * not that checkout. Runs on the EDT: the repository lookup is a
+     * memory-only read of the state snapshot, and
+     * {@link TaskWindows#openCheckoutWindow} does the canonicalizing window
+     * scan on its executor.
+     */
+    public static void openMainProject(Project from, ManagedAgentSession session) {
+        DrydockPluginService.getInstance().stateStore().state().repositories().stream()
+                .filter(candidate -> candidate.id().equals(session.repositoryId()))
+                .findFirst()
+                .ifPresentOrElse(
+                        repository -> TaskWindows.openCheckoutWindow(from, repository.root(), repository.displayName()),
+                        () -> Messages.showInfoMessage(from,
+                                "This session's repository is not registered.", "Drydock"));
     }
 
     /**

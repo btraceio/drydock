@@ -32,6 +32,20 @@ class TaskNavigatorTest {
     }
 
     @Test
+    void anIdleActivationGoesToItsWorktreeWindowOnlyWhenItIsNotTheAskingWindow() {
+        // The asking window is on the worktree: the tab shows there itself.
+        assertEquals(Optional.empty(), TaskNavigator.idleWindowFor(List.of("worktree window"),
+                name -> Optional.of(BASE.get(name)), Path.of("/wt/btrace-jfr"), "worktree window"));
+        // Another window is on the worktree: that one is raised, never opened.
+        assertEquals(Optional.of("worktree window"), TaskNavigator.idleWindowFor(
+                List.of("main window", "worktree window"),
+                name -> Optional.of(BASE.get(name)), Path.of("/wt/btrace-jfr"), "main window"));
+        // No window is on the worktree: the asking window shows the tab.
+        assertEquals(Optional.empty(), TaskNavigator.idleWindowFor(List.of("main window"),
+                name -> Optional.of(BASE.get(name)), Path.of("/wt/btrace-jfr"), "main window"));
+    }
+
+    @Test
     void windowForEmptyWhenNoneOpen() {
         Optional<String> window = TaskNavigator.windowFor(List.of("main window"),
                 Optional.empty(), name -> Optional.of(BASE.get(name)), Path.of("/wt/elsewhere"));

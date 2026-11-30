@@ -25,8 +25,16 @@ class SessionPaneFactsTest {
     /** Local, stopped, resumable, healthy; tests override one thing at a time. */
     private static SessionPaneFacts.Inputs inputs(Path workingDirectory, boolean running, OptionalLong tokens,
             Optional<SessionPlace> runningPlace, Optional<String> catalogName, boolean dirExists, boolean gitEntry) {
+        return inputs(workingDirectory, running, tokens, runningPlace, catalogName, dirExists, gitEntry,
+                Optional.empty());
+    }
+
+    /** Same, with the session's repository's main checkout stated. */
+    private static SessionPaneFacts.Inputs inputs(Path workingDirectory, boolean running, OptionalLong tokens,
+            Optional<SessionPlace> runningPlace, Optional<String> catalogName, boolean dirExists, boolean gitEntry,
+            Optional<Path> mainRoot) {
         return new SessionPaneFacts.Inputs(Optional.of(HERE), workingDirectory, true, running, tokens, true,
-                runningPlace, catalogName, "b", dirExists, gitEntry);
+                runningPlace, catalogName, "b", dirExists, gitEntry, mainRoot);
     }
 
     private static SessionPaneFacts.Inputs local() {
@@ -92,8 +100,30 @@ class SessionPaneFactsTest {
                 OptionalLong.of(1200), Optional.empty(), Optional.empty(), true, true)).resumeTokens());
         assertEquals(Optional.empty(), SessionPaneFacts.known(local()).resumeTokens());
         assertEquals(Optional.empty(), SessionPaneFacts.known(new SessionPaneFacts.Inputs(Optional.of(HERE), HERE,
-                false, false, OptionalLong.of(9), true, Optional.empty(), Optional.empty(), "a", true, true))
+                false, false, OptionalLong.of(9), true, Optional.empty(), Optional.empty(), "a", true, true,
+                Optional.empty()))
                 .resumeTokens());
+    }
+
+    @Test
+    void theMainCheckoutWindowIsElsewhereOnlyWhereOneIsRegisteredAndThisWindowIsNotIt() {
+        // No registered main checkout: the question has no answer, and the
+        // popup hides over an empty one.
+        assertEquals(Optional.empty(), SessionPaneFacts.known(local()).mainCheckoutElsewhere());
+        // The window is the main checkout (its base is the session's
+        // repository's root): nothing to open.
+        assertEquals(Optional.of(false), SessionPaneFacts.known(new SessionPaneFacts.Inputs(Optional.of(HERE),
+                HERE, true, false, OptionalLong.empty(), true, Optional.empty(), Optional.empty(), "a",
+                true, true, Optional.of(HERE))).mainCheckoutElsewhere());
+        // A worktree window (its base is the session's worktree): the main
+        // checkout is another window.
+        assertEquals(Optional.of(true), SessionPaneFacts.known(new SessionPaneFacts.Inputs(Optional.of(ELSEWHERE),
+                ELSEWHERE, true, false, OptionalLong.empty(), true, Optional.empty(), Optional.empty(), "a",
+                true, true, Optional.of(HERE))).mainCheckoutElsewhere());
+        // A window with no base path is never the main checkout.
+        assertEquals(Optional.of(true), SessionPaneFacts.known(new SessionPaneFacts.Inputs(Optional.empty(),
+                ELSEWHERE, true, false, OptionalLong.empty(), true, Optional.empty(), Optional.empty(), "a",
+                true, true, Optional.of(HERE))).mainCheckoutElsewhere());
     }
 
     @Test

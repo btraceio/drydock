@@ -296,6 +296,31 @@ public final class AgentTabActions {
         }
     }
 
+    /** Open Main Project Window: the popup only, where this window is not the session's repository's main checkout. */
+    public static final class MainProject extends TabAction {
+
+        public MainProject() {
+            super(null);
+        }
+
+        MainProject(Perform perform) {
+            super(perform);
+        }
+
+        @Override
+        AgentTabCommands.Shown shown(AgentTabCommands.Target target, SessionCommands.State state,
+                                     boolean popup) {
+            return AgentTabCommands.mainProject(
+                    AgentTabCommands.knownMainElsewhere(target.project(), target.sessionId()),
+                    state, target.session().displayName(), popup);
+        }
+
+        @Override
+        void perform(AgentTabCommands.Target target, @Nullable SessionCommands.State presented) {
+            SessionCommandHandlers.openMainProject(target.project(), target.session());
+        }
+    }
+
     /** Changes: the tab popup only, with the strip's own semantics. */
     public static final class Changes extends TabAction {
 

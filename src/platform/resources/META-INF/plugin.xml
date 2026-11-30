@@ -372,6 +372,9 @@
         <action id="Drydock.AgentTab.OwnProject"
                 class="app.drydock.intellij.agent.AgentTabActions$OwnProject"
                 text="Project window"/>
+        <action id="Drydock.AgentTab.MainProject"
+                class="app.drydock.intellij.agent.AgentTabActions$MainProject"
+                text="Main project window"/>
         <action id="Drydock.AgentTab.Changes"
                 class="app.drydock.intellij.agent.AgentTabActions$Changes"
                 text="Changes"/>
