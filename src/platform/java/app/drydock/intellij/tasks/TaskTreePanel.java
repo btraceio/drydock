@@ -1044,6 +1044,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         menuActions.put(TaskMenu.Item.TRIAGE_ALL, triageAll);
         menuActions.put(TaskMenu.Item.CANCEL_TRIAGE, cancelTriage);
         menuActions.put(TaskMenu.Item.RESUME_TRIAGE, resumeTriage);
+        menuActions.putAll(BacklogActions.actions());
         menuActions.put(TaskMenu.Item.REPOSITORY_SETTINGS, repositorySettings);
         menuActions.put(TaskMenu.Item.OPEN_IN_JIRA, JiraTreeActions.openInJira());
         menuActions.put(TaskMenu.Item.OPEN_MIRRORED_TASK, openMirroredTask);
@@ -1243,7 +1244,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 TaskMenu.Item.SHOW_TASK, TaskMenu.Item.SHOW_PULL_REQUEST, TaskMenu.Item.SHOW_SESSION,
                 TaskMenu.Item.OPEN_IN_WORKBENCH, TaskMenu.Item.RESOLVE_CONFLICTS,
                 TaskMenu.Item.QUICK_REVIEW, TaskMenu.Item.REVIEW, TaskMenu.Item.REVIEW_IN_SPHINX,
-                TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE,
+                TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE, TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG,
                 TaskMenu.Item.REPOSITORY_SETTINGS,
                 TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP,
                 TaskMenu.Item.ADD_PR_GROUP, TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP,

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -255,24 +256,60 @@ public final class SessionDoneBulk {
                     + " -- " + SessionDone.reasons(committed));
             return java.util.Optional.empty();
         }
+        CompletableFuture<Void> forgetting;
         try {
-            DrydockStartupActivity.sessions(from).deleteSession(session.id())
-                    .get(QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (reserving) {
-                completion.releaseWorktreeRemovalReservation();
-            }
-            failures.add(session.displayName() + ": interrupted before it could be forgotten");
-            return java.util.Optional.empty();
-        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            forgetting = SessionDone.forgetConfirmed(from, session.id());
+        } catch (RuntimeException e) {
             if (reserving) {
                 completion.releaseWorktreeRemovalReservation();
             }
             failures.add(session.displayName() + ": could not forget the task -- " + WorktreeErrors.visibleMessage(e));
             return java.util.Optional.empty();
         }
-        return java.util.Optional.of(new Forgotten(session, target.worktree(), completion));
+        // The deletion is never cancelled by the bounded wait, so its real
+        // outcome is what gets reported: a wait that ends first keeps the
+        // worktree (the removal pass will not wait for it) and says the
+        // forget is still in progress; a late failure is reported on its own.
+        // Late callbacks may run on another thread: they never touch failures.
+        boolean[] removedInTime = {false};
+        SessionDone.awaitRemoval(forgetting, QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS,
+                new SessionDone.RemovalOutcome() {
+                    @Override
+                    public void removed(boolean late) {
+                        if (!late) {
+                            removedInTime[0] = true;
+                            return;
+                        }
+                        closeTabs(from, List.of(session));
+                        DrydockSessionsListener.publishChanged();
+                    }
+
+                    @Override
+                    public void failed(Throwable cause, boolean late) {
+                        String message = session.displayName() + ": could not forget the task -- "
+                                + WorktreeErrors.visibleMessage(cause);
+                        if (late) {
+                            // stillRunning already released the reservation.
+                            report(from, "A done session could not be cleaned up:\n" + message);
+                            return;
+                        }
+                        if (reserving) {
+                            completion.releaseWorktreeRemovalReservation();
+                        }
+                        failures.add(message);
+                    }
+
+                    @Override
+                    public void stillRunning() {
+                        if (reserving) {
+                            completion.releaseWorktreeRemovalReservation();
+                        }
+                        failures.add(session.displayName() + ": still being forgotten in the background (the removal"
+                                + " did not finish before the wait ended), so its worktree was kept");
+                    }
+                });
+        return removedInTime[0] ? Optional.of(new Forgotten(session, target.worktree(), completion))
+                : java.util.Optional.empty();
     }
 
     /** Every captured task marked done (the bulk dialog's standing choice). */

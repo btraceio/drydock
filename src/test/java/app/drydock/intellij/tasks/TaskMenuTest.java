@@ -15,10 +15,12 @@ import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.OpenIssue;
 import app.drydock.git.JiraIssue;
 import app.drydock.git.GhCliService.OpenPullRequest;
+import app.drydock.intellij.tasks.TaskNode.GitHubNode;
 import app.drydock.intellij.tasks.TaskNode.IdleWorktree;
 import app.drydock.intellij.tasks.TaskNode.IssueRow;
 import app.drydock.intellij.tasks.TaskNode.JiraGroupRow;
 import app.drydock.intellij.tasks.TaskNode.JiraIssueRow;
+import app.drydock.intellij.tasks.TaskNode.JiraNode;
 import app.drydock.intellij.tasks.TaskNode.ProjectRow;
 import app.drydock.intellij.tasks.TaskNode.PullRequestRow;
 import app.drydock.intellij.tasks.TaskNode.Section;
@@ -441,13 +443,15 @@ class TaskMenuTest {
     }
 
     @Test
-    void jiraGroupRowOffersEditDeleteThenRefreshAndNothingElse() {
+    void backlogActionsBelongToGitHubAndIndividualJiraGroups() {
         JiraGroupRow group = new JiraGroupRow(ROOT,
                 new JiraGroup("g-1", "Sprint", "project = DRY"), List.of(jiraIssue()));
-        assertEquals(List.of(
+        List<TaskMenu.Item> backlog = List.of(TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG);
+        assertEquals(List.of(backlog,
                 List.of(TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP),
-                List.of(TaskMenu.Item.REFRESH)),
-                sectionsOf(group));
+                List.of(TaskMenu.Item.REFRESH)), sectionsOf(group));
+        assertTrue(sectionsOf(new GitHubNode(ROOT, List.of(issue(Optional.empty())))).contains(backlog));
+        assertFalse(sectionsOf(new JiraNode(ROOT, List.of(group))).contains(backlog));
     }
 
     @Test

@@ -1269,6 +1269,10 @@ public final class TaskLauncher {
 
         /** The dialog wiring for {@code preset}; empty when the preset carries no workflow target. */
         Optional<NewTaskDialog.Workflow> workflow(NewTaskPreset preset) {
+            return workflow(preset, true);
+        }
+
+        Optional<NewTaskDialog.Workflow> workflow(NewTaskPreset preset, boolean dialogHosted) {
             if (preset.workflowTarget().isEmpty()) {
                 return Optional.empty();
             }
@@ -1290,7 +1294,8 @@ public final class TaskLauncher {
                         // Deliver on the Ui's own modality: the dialog is modal, and a nonModal
                         // hop would starve behind it (Start grey behind "Preparing workflow…").
                         var c = new WorkflowInvocationController(AppExecutorUtil.getAppExecutorService(),
-                                r -> ApplicationManager.getApplication().invokeLater(r, ui.modality()),
+                                dialogHosted ? r -> ApplicationManager.getApplication().invokeLater(r, ui.modality())
+                                        : Runnable::run,
                                 this::resolve, materializer, plugin.workflowResources(), ui,
                                 TIMEOUT_MILLIS, "", new WorkflowInvocationState.Input(target.name(), ""));
                         controller = c;
@@ -1331,13 +1336,27 @@ public final class TaskLauncher {
 
     private static Optional<NewTaskPlan.Inputs> prepare(Project from, Optional<Path> requestedRoot,
                                                         Optional<FixedWorktree> fixed, Optional<String> start) {
+        try {
+            return Optional.of(resolveInputs(from, requestedRoot, fixed, start));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            LOG.log(Level.WARNING, "Could not prepare the New task dialog", e);
+            report(from, "Drydock could not prepare a new task: " + WorktreeErrors.visibleMessage(e));
+        }
+        return Optional.empty();
+    }
+
+    /** Resolves the launch defaults off the EDT; the caller owns any user-facing failure. */
+    static NewTaskPlan.Inputs resolveInputs(Project from, Optional<Path> requestedRoot,
+                                            Optional<FixedWorktree> fixed, Optional<String> start)
+            throws InterruptedException, ExecutionException, TimeoutException {
         DrydockPluginService plugin = DrydockPluginService.getInstance();
         try (GitStatusService git = new GitStatusService(); WorktreeService worktrees = new WorktreeService()) {
             plugin.initialization().get(PREPARE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             Optional<Path> base = requestedRoot.or(() -> Optional.ofNullable(from.getBasePath()).map(Path::of));
             if (base.isEmpty()) {
-                report(from, "This window has no project folder, so a task cannot start here.");
-                return Optional.empty();
+                throw new IllegalStateException("This window has no project folder, so a task cannot start here.");
             }
             // A registered remote (SSH) project needs no git scan of its own:
             // the scans would run on this machine against a placeholder that
@@ -1346,13 +1365,12 @@ public final class TaskLauncher {
             // in the repository itself over ssh (the degraded remote contract).
             SharedProject registered = plugin.sharedProjects().byRoot(base.get()).orElse(null);
             if (registered != null && registered.isRemote()) {
-                return Optional.of(remoteInputs(from, plugin, registered, fixed));
+                return remoteInputs(from, plugin, registered, fixed);
             }
             Optional<Path> main = worktrees.mainCheckout(base.get())
                     .map(RepositoryCatalog::canonicalize);
             if (main.isEmpty()) {
-                report(from, base.get() + " is not a git repository, so Drydock cannot start a task in it.");
-                return Optional.empty();
+                throw new IllegalStateException(base.get() + " is not a git repository, so Drydock cannot start a task in it.");
             }
             Path mainRoot = main.get();
             SharedProject project = plugin.sharedProjects().byRoot(mainRoot)
@@ -1393,21 +1411,14 @@ public final class TaskLauncher {
             Path worktreeBase = DrydockConfigurable.effectiveBase(UserConfig.load().worktreesDirectory(),
                     Path.of(System.getProperty("user.home")));
             boolean writerActive = DrydockStartupActivity.sessions(from).hasActiveWriterIn(mainRoot);
-            return Optional.of(new NewTaskPlan.Inputs(project, project.displayName(), fixed, registry.agents(),
+            return new NewTaskPlan.Inputs(project, project.displayName(), fixed, registry.agents(),
                     preselected,
                     start.filter(startPoints::contains)
                             .orElseGet(() -> defaultStart(defaultBranch, startPoints, listing.remotes())),
                     startPoints,
                     listing.remotes(), taken, worktreeBase, branchAttribution, writerActive, lastUsedModel,
                     registry::modelSuggestions, lastUsedTiers, registry::supportsSubagents,
-                    registry::evalAvailable));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.empty();
-        } catch (ExecutionException | TimeoutException | RuntimeException e) {
-            LOG.log(Level.WARNING, "Could not prepare the New task dialog", e);
-            report(from, "Drydock could not prepare a new task: " + WorktreeErrors.visibleMessage(e));
-            return Optional.empty();
+                    registry::evalAvailable);
         }
     }
 
@@ -1603,7 +1614,22 @@ n     * git scans (the placeholder root is not a local checkout, and every
                                                         SessionDialogs.PreparedSessionCallback preparedSession,
                                                         List<TaskLaunchBinding> bindings,
                                                         WorkflowHandoff workflow) {
+        return start(from, inputs, choice, preparedSession, bindings, workflow, false);
+    }
+
+    /** Batch failures go to the caller's launch future, never into a per-issue modal dialog. */
+    static CompletableFuture<ManagedAgentSession> startBacklog(Project from, NewTaskPlan.Inputs inputs, Choice choice,
+            SessionDialogs.PreparedSessionCallback preparedSession, WorkflowHandoff workflow) {
+        return start(from, inputs, choice, preparedSession, List.of(), workflow, true);
+    }
+
+    private static CompletableFuture<ManagedAgentSession> start(Project from, NewTaskPlan.Inputs inputs, Choice choice,
+            SessionDialogs.PreparedSessionCallback preparedSession, List<TaskLaunchBinding> bindings,
+            WorkflowHandoff workflow, boolean backlog) {
         Objects.requireNonNull(bindings, "bindings");
+        if (backlog && (choice.onWorkspaceBox() || inputs.project().isRemote())) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Issue backlog requires a local checkout"));
+        }
         if (choice.onWorkspaceBox()) {
             // The remote arm (T20): the whole box chain, then the same
             // launch chain with a binding. The local half below runs
@@ -1631,11 +1657,15 @@ n     * git scans (the placeholder root is not a local checkout, and every
         ProgressManager.getInstance().run(new Task.Backgroundable(from, "Starting " + choice.name() + "…", true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                Path directory = choice.workIn() == WorkIn.MAIN_CHECKOUT ? mainRoot : choice.folder();
-                Optional<Project> openWindow = windowOn(directory);
-                Steps steps = plan(choice, plugin.sharedProjects().byRoot(mainRoot), mainRoot, openWindow.isPresent(),
-                        openWindow.map(from::equals).orElse(false));
+                Optional<Project> openWindow;
+                Steps steps;
+                // The window lookup and the plan sit under the same guard as
+                // the steps: every exit from run() settles the launch future.
                 try (GitStatusService git = new GitStatusService()) {
+                    Path directory = choice.workIn() == WorkIn.MAIN_CHECKOUT ? mainRoot : choice.folder();
+                    openWindow = windowOn(directory);
+                    steps = plan(choice, plugin.sharedProjects().byRoot(mainRoot), mainRoot, openWindow.isPresent(),
+                            openWindow.map(from::equals).orElse(false));
                     if (steps.registerFirst()) {
                         indicator.setText("Adding " + inputs.repoName() + " to Drydock…");
                         plugin.sharedProjects().register(mainRoot, inputs.repoName())
@@ -1650,7 +1680,7 @@ n     * git scans (the placeholder root is not a local checkout, and every
                     return;
                 } catch (ExecutionException | TimeoutException | RuntimeException e) {
                     LOG.log(Level.WARNING, "Could not start task " + choice.name(), e);
-                    report(from, "Could not start \"" + choice.name() + "\": " + WorktreeErrors.visibleMessage(e));
+                    if (!backlog) report(from, "Could not start \"" + choice.name() + "\": " + WorktreeErrors.visibleMessage(e));
                     tracked.failed(e);
                     return;
                 }
@@ -1673,7 +1703,9 @@ n     * git scans (the placeholder root is not a local checkout, and every
                         }
                         if (target == null || target.isDisposed()) {
                             LOG.log(Level.WARNING, "The window for {0} did not open", steps.workingDirectory());
-                            Messages.showErrorDialog(from, windowDidNotOpen(steps.workingDirectory()), "Drydock");
+                            if (!backlog) {
+                                Messages.showErrorDialog(from, windowDidNotOpen(steps.workingDirectory()), "Drydock");
+                            }
                             tracked.windowDidNotOpen(steps.workingDirectory());
                             return;
                         }
@@ -1683,12 +1715,15 @@ n     * git scans (the placeholder root is not a local checkout, and every
                         // adds no outcome of its own. The bindings compose
                         // the pre-spawn bind step (T31a); an empty list is
                         // the byte-identical no-binding chain.
-                        CompletableFuture<ManagedAgentSession> launched =
-                                SessionDialogs.launchNewSession(target, steps.workingDirectory(), mainRoot,
-                                        choice.agent(), choice.name(), choice.mode(),
-                                        NewTaskPlan.initialPrompt(choice), choice.model(), choice.tiers(), fresh,
-                                        preparedSession, bindings, Optional.empty(), choice.targetPullRequest(),
-                                        choice.eval());
+                        Optional<String> prompt = NewTaskPlan.initialPrompt(choice);
+                        CompletableFuture<ManagedAgentSession> launched = backlog
+                                ? SessionDialogs.launchSession(target, steps.workingDirectory(), mainRoot,
+                                        choice.agent(), choice.name(), choice.mode(), prompt, choice.model(),
+                                        choice.tiers(), fresh, preparedSession)
+                                : SessionDialogs.launchNewSession(target, steps.workingDirectory(), mainRoot,
+                                        choice.agent(), choice.name(), choice.mode(), prompt, choice.model(),
+                                        choice.tiers(), fresh, preparedSession, bindings, Optional.empty(),
+                                        choice.targetPullRequest(), choice.eval());
                         // T18: once the session is RUNNING, the accepted workflow's pending lease moves to the
                         // session owner (commitLaunch); a launch refusal/cancel is a known no-send, so the
                         // pending lease is released instead. A post-spawn outcome-unknown refinement is the
@@ -1706,7 +1741,7 @@ n     * git scans (the placeholder root is not a local checkout, and every
                         tracked.launched(launched);
                     } catch (RuntimeException e) {
                         LOG.log(Level.WARNING, "Could not open the task's window", e);
-                        report(from, "Could not start \"" + choice.name() + "\": " + WorktreeErrors.visibleMessage(e));
+                        if (!backlog) report(from, "Could not start \"" + choice.name() + "\": " + WorktreeErrors.visibleMessage(e));
                         tracked.failed(e);
                     }
                 }, ModalityState.nonModal());
