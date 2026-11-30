@@ -69,7 +69,7 @@ class SessionFactsLoaderTest {
                 return Optional.empty();
             }
             return Optional.of(new SessionPaneFacts.Inputs(Optional.of(Path.of("/w/a")), Path.of("/w/a"), true, false,
-                    tokens, true, Optional.empty(), Optional.empty(), "a", true, true));
+                    tokens, true, Optional.empty(), Optional.empty(), "a", true, true, Optional.empty()));
         }
     }
 

@@ -540,9 +540,9 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // project has placeholder roots no IDE window can open; a
         // folder gone since the tree's last pass is re-checked, and said,
         // at the click.
-        AnAction openMainCheckout = new DumbAwareAction("Project Window",
+        AnAction openMainCheckout = new DumbAwareAction("Open Main Project Window",
                 "Open this project's main checkout in its own IDE window",
-                SessionCommands.Command.OWN_PROJECT.icon()) {
+                SessionCommands.Command.MAIN_PROJECT.icon()) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskActions.present(e, offersProjectWindow(e.getData(SELECTED_NODE),
@@ -1436,7 +1436,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             sink.set(SELECTED_NODES, selected);
         }
         selectedProjectRoot().ifPresent(root -> sink.set(SELECTED_PROJECT_ROOT, root));
-        selectedProject().ifPresent(row -> sink.set(SELECTED_PROJECT, row.project()));
+        selectedSharedProject().ifPresent(project -> sink.set(SELECTED_PROJECT, project));
         focusTarget().ifPresent(target -> sink.set(FOCUS_TARGET, target));
     }
 
@@ -1496,6 +1496,28 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * The shared project of the selection, in either view: the tree's
+     * project row above the selection, or the inbox selection's one project
+     * — the rows' carried {@code ProjectRef} root matched against the shared
+     * registry, a memory-only read (both registries store canonical roots).
+     * Empty for a mixed inbox selection, a session no registered project
+     * claims, or the tree's no-project rows — the Open Main Project Window
+     * entry hides on an empty answer, so the inbox's session rows offer it too.
+     */
+    private Optional<SharedProject> selectedSharedProject() {
+        if (browsing) {
+            return selectedProject().map(ProjectRow::project);
+        }
+        List<Optional<InboxModel.ProjectRef>> refs = inboxSelection().stream()
+                .map(InboxModel.Item::project).distinct().toList();
+        if (refs.size() != 1) {
+            return Optional.empty();
+        }
+        return refs.get(0).flatMap(ref -> DrydockPluginService.getInstance().sharedProjects().projects().stream()
+                .filter(project -> project.root().equals(ref.root())).findFirst());
     }
 
     /**

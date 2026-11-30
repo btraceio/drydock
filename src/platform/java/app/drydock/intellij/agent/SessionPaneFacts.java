@@ -23,7 +23,9 @@ public record SessionPaneFacts(
         boolean resumable,
         Optional<SessionPlace> hostedFrom,
         boolean folderMissing,
-        boolean checkoutGone) {
+        boolean checkoutGone,
+        /** Whether the session's repository's main checkout is a window other than this one; empty when none is registered. */
+        Optional<Boolean> mainCheckoutElsewhere) {
 
     /** How much the pane can say. Exactly one holds; never a fabricated session. */
     public enum State {
@@ -39,15 +41,26 @@ public record SessionPaneFacts(
         UNKNOWN
     }
 
+    /**
+     * The facts with no main-checkout answer: the seven pre-Main-Project-Window
+     * fields, {@code mainCheckoutElsewhere} empty (the command hides).
+     */
+    public SessionPaneFacts(State state, String message, Optional<Integer> resumeTokens, boolean resumable,
+                            Optional<SessionPlace> hostedFrom, boolean folderMissing, boolean checkoutGone) {
+        this(state, message, resumeTokens, resumable, hostedFrom, folderMissing, checkoutGone, Optional.empty());
+    }
+
     public SessionPaneFacts {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(resumeTokens, "resumeTokens");
         Objects.requireNonNull(hostedFrom, "hostedFrom");
+        Objects.requireNonNull(mainCheckoutElsewhere, "mainCheckoutElsewhere");
         if (state != State.KNOWN) {
             // Facts of a session that did not resolve would be claims
             // about nothing: a stale token figure under "deleted".
-            if (resumeTokens.isPresent() || resumable || hostedFrom.isPresent() || folderMissing || checkoutGone) {
+            if (resumeTokens.isPresent() || resumable || hostedFrom.isPresent() || folderMissing || checkoutGone
+                    || mainCheckoutElsewhere.isPresent()) {
                 throw new IllegalArgumentException("facts only exist for a known session: " + state);
             }
         }
@@ -67,6 +80,7 @@ public record SessionPaneFacts(
      * @param directoryName the working directory's last segment, the fallback name
      * @param directoryExists whether the working directory is a directory
      * @param hasGitEntry whether it carries a {@code .git} entry (file or directory)
+     * @param mainRoot the session's repository's canonical main checkout, if registered
      */
     public record Inputs(
             Optional<Path> canonicalProjectBase,
@@ -79,7 +93,8 @@ public record SessionPaneFacts(
             Optional<String> catalogRepositoryName,
             String directoryName,
             boolean directoryExists,
-            boolean hasGitEntry) {
+            boolean hasGitEntry,
+            Optional<Path> mainRoot) {
         public Inputs {
             Objects.requireNonNull(canonicalProjectBase, "canonicalProjectBase");
             Objects.requireNonNull(canonicalWorkingDirectory, "canonicalWorkingDirectory");
@@ -87,6 +102,7 @@ public record SessionPaneFacts(
             Objects.requireNonNull(runningPlace, "runningPlace");
             Objects.requireNonNull(catalogRepositoryName, "catalogRepositoryName");
             Objects.requireNonNull(directoryName, "directoryName");
+            Objects.requireNonNull(mainRoot, "mainRoot");
         }
     }
 
@@ -141,7 +157,20 @@ public record SessionPaneFacts(
                 // A hosted session whose folder vanished; a local one is
                 // the checkout-gone case, kept apart on purpose.
                 hosted.isPresent() && HostedLifecycle.folderGone(true, in.directoryExists()),
-                !(in.directoryExists() && in.hasGitEntry()));
+                !(in.directoryExists() && in.hasGitEntry()),
+                mainElsewhere(in));
+    }
+
+    /**
+     * Whether the session's repository's main checkout is a window other
+     * than this one: {@code mainRoot} matched against the window's own
+     * canonical base. Empty when no main checkout is registered — a
+     * question the popup hides itself over rather than guessing. A window
+     * with no base path is never the main checkout, so the answer is true.
+     */
+    private static Optional<Boolean> mainElsewhere(Inputs in) {
+        return in.mainRoot().map(root -> in.canonicalProjectBase()
+                .map(base -> !base.equals(root)).orElse(true));
     }
 
     /** {@code Resume · ~Nk tokens} only for a resumable, not-running conversation, clamped to int. */
@@ -170,6 +199,7 @@ public record SessionPaneFacts(
     }
 
     private static SessionPaneFacts empty(State state, String message) {
-        return new SessionPaneFacts(state, message, Optional.empty(), false, Optional.empty(), false, false);
+        return new SessionPaneFacts(state, message, Optional.empty(), false, Optional.empty(), false, false,
+                Optional.empty());
     }
 }

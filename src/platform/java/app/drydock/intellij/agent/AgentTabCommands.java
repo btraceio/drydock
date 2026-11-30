@@ -184,6 +184,21 @@ final class AgentTabCommands {
         return resolvedFacts(facts, id).map(SessionPaneFacts::checkoutGone);
     }
 
+    /**
+     * Whether {@code id}'s repository's main checkout is a window other than
+     * this one, as the window's controller knows it; empty when it holds no
+     * resolved fact — the Main Project Window command hides itself rather
+     * than guessing.
+     */
+    static Optional<Boolean> knownMainElsewhere(Project project, ManagedSessionId id) {
+        return knownMainElsewhere(controllerFacts(project), id);
+    }
+
+    static Optional<Boolean> knownMainElsewhere(Function<ManagedSessionId, Optional<SessionPaneFacts>> facts,
+                                                 ManagedSessionId id) {
+        return resolvedFacts(facts, id).flatMap(SessionPaneFacts::mainCheckoutElsewhere);
+    }
+
     /** Only a KNOWN answer is a fact; LOADING, FAILED, DELETED and UNKNOWN say nothing about the session. */
     static Optional<SessionPaneFacts> resolvedFacts(
             Function<ManagedSessionId, Optional<SessionPaneFacts>> facts, ManagedSessionId id) {
@@ -229,6 +244,24 @@ final class AgentTabCommands {
                 popup ? "Open in Own Project Window" : SessionCommands.Command.OWN_PROJECT.label(),
                 "Open " + name + " in its own project window",
                 SessionCommands.Command.OWN_PROJECT.icon());
+    }
+
+    /**
+     * Main project window: own-project's inverse jump — offered where this
+     * window is NOT the session's repository's main checkout (a worktree
+     * window, or another project's window hosting the tab), hidden where it
+     * is (nothing to open) or where no main checkout is registered (nothing
+     * to raise). Popup only: the strip keeps its one window link. Enabled
+     * unless an operation is in flight.
+     */
+    static Shown mainProject(Optional<Boolean> elsewhere, SessionCommands.State state, String name, boolean popup) {
+        if (!popup || !elsewhere.orElse(false)) {
+            return Shown.HIDDEN;
+        }
+        return new Shown(true, SessionCommands.mainProjectEnabled(state),
+                "Open Main Project Window",
+                "Open " + name + "'s repository in its main project window",
+                SessionCommands.Command.MAIN_PROJECT.icon());
     }
 
     /**

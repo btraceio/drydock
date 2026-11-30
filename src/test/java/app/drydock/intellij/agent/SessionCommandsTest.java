@@ -156,12 +156,13 @@ class SessionCommandsTest {
     }
 
     @Test
-    void doneAndOwnProjectFollowTheBusyGuardAndNothingElse() {
+    void doneOwnProjectAndMainProjectFollowTheBusyGuardAndNothingElse() {
         for (int flag = 0; flag < 4; flag++) {
             SessionCommands.State busy = new SessionCommands.State(false, false,
                     flag == 0, flag == 1, flag == 2, flag == 3, false);
             assertFalse(SessionCommands.doneEnabled(busy), "flag " + flag);
             assertFalse(SessionCommands.ownProjectEnabled(busy), "flag " + flag);
+            assertFalse(SessionCommands.mainProjectEnabled(busy), "flag " + flag);
         }
         // Neither the run state, the resumability nor the agent kind gates
         // them: a stopped, unsupported session can still be tidied up and
@@ -170,8 +171,10 @@ class SessionCommandsTest {
                 new SessionCommands.State(false, false, false, false, false, false, true);
         assertTrue(SessionCommands.doneEnabled(idleUnsupported));
         assertTrue(SessionCommands.ownProjectEnabled(idleUnsupported));
+        assertTrue(SessionCommands.mainProjectEnabled(idleUnsupported));
         assertTrue(SessionCommands.doneEnabled(state(true, false)));
         assertTrue(SessionCommands.ownProjectEnabled(state(true, false)));
+        assertTrue(SessionCommands.mainProjectEnabled(state(true, false)));
     }
 
     @Test

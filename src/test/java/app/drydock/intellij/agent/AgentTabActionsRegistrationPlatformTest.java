@@ -54,12 +54,13 @@ import java.time.Instant;
 public class AgentTabActionsRegistrationPlatformTest extends BasePlatformTestCase {
 
     private static final String[] ACTION_IDS = {
-            "Drydock.AgentTab.OwnProject", "Drydock.AgentTab.Changes", "Drydock.AgentTab.Lifecycle",
+            "Drydock.AgentTab.OwnProject", "Drydock.AgentTab.MainProject", "Drydock.AgentTab.Changes",
+            "Drydock.AgentTab.Lifecycle",
             "Drydock.AgentTab.Transfer", "Drydock.AgentTab.Rename", "Drydock.AgentTab.Done",
             "Drydock.AgentTab.Babysit",
     };
 
-    public void testA_TheSevenIdsResolveToTheSharedClassesOnTheEdt() {
+    public void testA_TheEightIdsResolveToTheSharedClassesOnTheEdt() {
         ActionManager actions = ActionManager.getInstance();
         for (String id : ACTION_IDS) {
             AnAction action = actions.getAction(id);
@@ -207,6 +208,7 @@ public class AgentTabActionsRegistrationPlatformTest extends BasePlatformTestCas
     private static Class<?> expectedClass(String id) {
         return switch (id.substring("Drydock.AgentTab.".length())) {
             case "OwnProject" -> AgentTabActions.OwnProject.class;
+            case "MainProject" -> AgentTabActions.MainProject.class;
             case "Changes" -> AgentTabActions.Changes.class;
             case "Lifecycle" -> AgentTabActions.Lifecycle.class;
             case "Transfer" -> AgentTabActions.Transfer.class;

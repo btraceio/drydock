@@ -129,6 +129,8 @@ public final class SessionCommands {
     public enum Command {
         /** Opens the session's console in its own worktree's project window. */
         OWN_PROJECT("Project window", AllIcons.Actions.MoveTo2),
+        /** Opens the session's repository's main checkout in its own IDE window. */
+        MAIN_PROJECT("Main project window", AllIcons.Actions.MoveTo2),
         /** Opens the session's changes for review. */
         CHANGES("Changes", AllIcons.Actions.Diff),
         /** Moves the live session to another agent provider. */
@@ -268,6 +270,11 @@ public final class SessionCommands {
 
     /** The tab's own-project-window command: the same busy guard, no other blocker. */
     public static boolean ownProjectEnabled(State state) {
+        return !busy(state);
+    }
+
+    /** The tab's main-project-window command: the same busy guard, no other blocker. */
+    public static boolean mainProjectEnabled(State state) {
         return !busy(state);
     }
 

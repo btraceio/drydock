@@ -67,6 +67,13 @@ final class SessionFactsProbes {
             return Optional.empty();
         }
         Path directory = found.workingDirectory();
+        // The session's repository's main checkout, canonical for the
+        // window-base comparison the facts make of it; empty when the
+        // repository is not registered (removed while sessions live on).
+        Optional<Path> mainRoot = plugin.stateStore().state().repositories().stream()
+                .filter(candidate -> candidate.id().equals(found.repositoryId()))
+                .findFirst()
+                .map(repository -> RepositoryCatalog.canonicalize(repository.root()));
         Optional<AgentExecution> execution = AgentExecutionRegistry.getInstance().execution(id);
         boolean running = execution.map(AgentExecution::isRunning).orElse(false);
         boolean conversation = AgentStripText.resumable(found.agentSessionId().isPresent(),
@@ -86,7 +93,8 @@ final class SessionFactsProbes {
                         .map(Repository::displayName).findFirst(),
                 String.valueOf(directory.getFileName()),
                 exists,
-                exists && Files.exists(directory.resolve(".git"))));
+                exists && Files.exists(directory.resolve(".git")),
+                mainRoot));
     }
 
     /**

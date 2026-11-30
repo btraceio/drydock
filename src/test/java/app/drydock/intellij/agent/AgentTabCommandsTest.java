@@ -210,6 +210,24 @@ class AgentTabCommandsTest {
     }
 
     @Test
+    void mainProjectIsThePopupsInverseOwnProjectJump() {
+        assertFalse(AgentTabCommands.mainProject(Optional.empty(), idle(true, false), NAME, true).visible(),
+                "no registered main checkout: nothing to raise");
+        assertFalse(AgentTabCommands.mainProject(Optional.of(false), idle(true, false), NAME, true).visible(),
+                "this window is the main checkout: nothing to open");
+        assertFalse(AgentTabCommands.mainProject(Optional.of(true), idle(true, false), NAME, false).visible(),
+                "the header keeps its three shortcuts: popup only");
+        AgentTabCommands.Shown popup = AgentTabCommands.mainProject(Optional.of(true), idle(true, false), NAME, true);
+        assertTrue(popup.visible());
+        assertTrue(popup.enabled());
+        assertEquals("Open Main Project Window", popup.text());
+        assertEquals("Open " + NAME + "'s repository in its main project window", popup.tooltip());
+        assertEquals(SessionCommands.Command.MAIN_PROJECT.icon(), popup.icon());
+        assertFalse(AgentTabCommands.mainProject(Optional.of(true), busy("moving"), NAME, true).enabled(),
+                "a move in flight disables the jump");
+    }
+
+    @Test
     void transferKeepsTheStripRules() {
         SessionCommands.State running = idle(true, false);
         assertTrue(AgentTabCommands.transfer(true, running, NAME, true).visible());

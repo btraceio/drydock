@@ -86,7 +86,8 @@ class SessionFactsInitializationTest {
                 hook.run();
             }
             return Optional.of(new SessionPaneFacts.Inputs(Optional.of(Path.of("/w/a")), Path.of("/w/a"), true, false,
-                    OptionalLong.of(4000), true, Optional.empty(), Optional.empty(), "a", true, true));
+                    OptionalLong.of(4000), true, Optional.empty(), Optional.empty(), "a", true, true,
+                    Optional.empty()));
         }
     }
 

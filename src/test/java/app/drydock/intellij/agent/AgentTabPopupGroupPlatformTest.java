@@ -44,7 +44,8 @@ import java.util.Optional;
  * seeded stopped agent tab carries exactly Lifecycle, Rename and Done —
  * separated, with one trailing separator before the stock entries, no
  * leading or doubled separator, and no section whose facts do not apply
- * (no OwnProject unhosted, no Changes stopped, no Transfer stopped).
+ * (no OwnProject unhosted, no MainProject whose main checkout is this
+ * window or nowhere, no Changes stopped, no Transfer stopped).
  *
  * <p>The popup events are the platform's own shape: the right-clicked tab's
  * {@code VIRTUAL_FILE} and the project, at {@code EDITOR_TAB_POPUP} with
@@ -163,6 +164,27 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
                 registered("OwnProject"), children[0]);
         assertEquals("OwnProject, Lifecycle, Rename and Done, each section separated", 8, children.length);
         assertEquals("B has no hosted facts, so no OwnProject",
+                6, popupGroup().getChildren(popupEvent(fileB, getProject())).length);
+    }
+
+    public void testFactsPlacingTheMainCheckoutElsewhereOfferMainProjectInThePopup() {
+        SessionHostController controller = SessionHostController.getInstance(getProject());
+        controller.paneFor(sessionA.id());
+        // Unhosted, but the session's repository's main checkout is another
+        // window: the popup offers the raise, the strip does not.
+        controller.apply(new SessionFactsLoader.Result(sessionA.id(), Long.MAX_VALUE / 2,
+                new SessionPaneFacts(SessionPaneFacts.State.KNOWN, "", Optional.empty(), true,
+                        Optional.empty(), false, false, Optional.of(true))));
+        AnAction[] children = popupGroup().getChildren(popupEvent(fileA, getProject()));
+        assertSame("the main checkout is another window: MainProject leads the popup",
+                registered("MainProject"), children[0]);
+        assertEquals("MainProject, Lifecycle, Rename and Done, each section separated", 8, children.length);
+        Presentation presentation = new Presentation();
+        children[0].update(AnActionEvent.createEvent(context(fileA, getProject()),
+                presentation, ActionPlaces.EDITOR_TAB_POPUP, ActionUiKind.POPUP, null));
+        assertTrue("the real update shows the jump it offered", presentation.isVisible());
+        assertEquals("Open Main Project Window", presentation.getText());
+        assertEquals("B's facts say nothing about a main checkout, so no MainProject",
                 6, popupGroup().getChildren(popupEvent(fileB, getProject())).length);
     }
 
