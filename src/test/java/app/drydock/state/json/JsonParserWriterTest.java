@@ -4,6 +4,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -76,5 +77,18 @@ class JsonParserWriterTest {
     void parsesNestedStructures() {
         JsonValue parsed = JsonParser.parse("{\"a\": {\"b\": [1, 2, 3]}}");
         assertTrue(parsed instanceof JsonValue.JsonObject);
+    }
+
+    @Test
+    void writesCompactSingleLineRecords() {
+        JsonValue record = JsonValue.JsonObject.empty()
+                .put("type", new JsonValue.JsonString("prompt"))
+                .put("n", JsonValue.JsonNumber.of(7))
+                .put("nested", JsonValue.JsonObject.empty().put("b", new JsonValue.JsonBoolean(true)));
+        String line = JsonWriter.writeCompact(record);
+        assertFalse(line.contains("\n"));
+        assertEquals("{\"type\":\"prompt\",\"n\":7,\"nested\":{\"b\":true}}", line);
+        // round-trips through the parser
+        assertTrue(JsonParser.parse(line) instanceof JsonValue.JsonObject);
     }
 }

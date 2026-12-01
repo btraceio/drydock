@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -24,6 +26,7 @@ import javax.swing.SwingUtilities;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.editorqa.EditorAskDiffOrigin;
+import app.drydock.editorqa.EditorAskLimits;
 import app.drydock.editorqa.EditorAskPorts.Result;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
@@ -40,6 +43,17 @@ import com.intellij.util.ui.UIUtil;
 public class EditorAskInlineBlockTest extends BasePlatformTestCase {
     private static final String ROOT = "/checkout";
     private static final ManagedSessionId OWNER = ManagedSessionId.newId();
+
+    public void testDiscardedPreviewFragmentsDoNotScheduleUiDeliveries() throws Exception {
+        var notifications = new LinkedBlockingQueue<Boolean>();
+        try (var model = new EditorAskUiModel(Runnable::run, 0)) {
+            model.addListener(() -> notifications.add(true));
+            model.answerDelta(ROOT, "turn", "a".repeat(EditorAskLimits.MAX_ANSWER_CHARS));
+            assertNotNull(notifications.poll(5, TimeUnit.SECONDS));
+            model.answerDelta(ROOT, "turn", "discarded");
+            assertNull("discarding an over-limit fragment does not change the UI", notifications.poll(300, TimeUnit.MILLISECONDS));
+        }
+    }
 
     public void testDraftSendsOnlyOnAskAndBothAnswersStayInTheSameBlock() throws Exception {
         try (EditorAskUiModel model = new EditorAskUiModel(SwingUtilities::invokeLater, 0)) {

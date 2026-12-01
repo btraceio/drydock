@@ -32,6 +32,7 @@ import app.drydock.editorqa.EditorAskPorts.Wiring;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
 import app.drydock.editorqa.EditorAskRowBinder;
+import app.drydock.editorqa.transport.PiRpcAskTransport;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
 import app.drydock.intellij.agent.AgentConsoles;
@@ -68,6 +69,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -114,6 +116,8 @@ public final class EditorAskService implements AutoCloseable {
     private final Supplier<AgentRegistry> registry;
     private final Executor io;
     private final ScheduledExecutorService poller;
+    private final RoutedLauncher routed = new RoutedLauncher();
+    private final PiRpcAskTransport transport = new PiRpcAskTransport(new TransportHost());
     private final Map<Project, Attached> attached = new ConcurrentHashMap<>();
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
     private final List<Runnable> extraCloseSteps = new ArrayList<>();
@@ -150,9 +154,12 @@ public final class EditorAskService implements AutoCloseable {
         this.history = new EditorAskHistoryStore(Objects.requireNonNull(baseDir, "baseDir"));
         this.rows = new EditorAskRowBinder(Objects.requireNonNull(catalog, "catalog"));
         this.reviewSetup = new EditorAskReviewSetup(EditorAskCheckoutResolver.production(), history, model);
-        Credentials credentials = (row, generation) -> backend != null && backend.isCurrentCredential(row, generation);
+        // The rpc transport path accepts its own generation space for answer commits; the
+        // session pipeline keeps validating against the MCP credential registry.
+        Credentials credentials = (row, generation) -> (backend != null && backend.isCurrentCredential(row, generation))
+                || transport.ownsGeneration(row, generation);
         this.coordinator = new EditorAskCoordinator(history, rows,
-                new Wiring(new RoutedLauncher(), settings != null ? settings : new SettingsView(), credentials,
+                new Wiring(new DispatchingLauncher(), settings != null ? settings : new SettingsView(), credentials,
                         progressEvents), EditorAskClock.SYSTEM);
         history.setActiveProtection(this::protectedFromEviction);
         if (backend != null) {
@@ -343,6 +350,108 @@ public final class EditorAskService implements AutoCloseable {
 
     // ---- launch routing ------------------------------------------------------------------------
 
+    /**
+     * Per-launch transport dispatch: a Pi question rides the structured rpc
+     * transport when the settings choose it; everything else keeps the
+     * session pipeline. The choice is read at launch time, so flipping the
+     * setting switches checkouts between turns, never mid-turn.
+     */
+    private boolean useTransport(AgentKind harness) {
+        return harness == AgentKind.PI && EditorAskSettings.transport() == EditorAskSettings.Transport.PI_RPC;
+    }
+
+    private final class DispatchingLauncher implements Launcher {
+        @Override
+        public LaunchResult launch(LaunchRequest request) {
+            if (useTransport(request.harness())) {
+                return transport.launch(request);
+            }
+            return routed.launch(request);
+        }
+
+        @Override
+        public WriteOutcome write(String executionId, long generation, String prompt) {
+            if (transport.owns(executionId)) {
+                return transport.write(executionId, generation, prompt);
+            }
+            return routed.write(executionId, generation, prompt);
+        }
+
+        @Override
+        public boolean shouldRetireBeforeWrite(String executionId, AgentKind kind) {
+            return transport.owns(executionId) != useTransport(kind);
+        }
+
+        @Override
+        public boolean canStopOnTimeout(String executionId) {
+            return transport.owns(executionId);
+        }
+
+        @Override
+        public void stopOnTimeout(String executionId) {
+            // The coordinator schedules this off the EDT. Never stop a user-visible terminal here.
+            if (transport.owns(executionId)) {
+                transport.stop(executionId);
+            }
+        }
+
+        @Override
+        public Resumability verifyConversation(ManagedSessionId row, AgentKind kind, String conversationId) {
+            // Resumability is a property of the saved conversation, not today's transport setting.
+            if (kind == AgentKind.PI && rows.current(row)
+                    .map(current -> transport.verifyConversation(current.workingDirectory().toString(), conversationId))
+                    .orElse(Resumability.LOST) == Resumability.EXACT) {
+                return Resumability.EXACT;
+            }
+            return routed.verifyConversation(row, kind, conversationId);
+        }
+
+        @Override
+        public void stop(String executionId) {
+            if (transport.owns(executionId)) {
+                transport.stop(executionId);
+            } else {
+                routed.stop(executionId);
+            }
+        }
+    }
+
+    /** The transport's reports into the service's existing coordinator seams, plus the streamed preview. */
+    private final class TransportHost implements PiRpcAskTransport.Host {
+        @Override
+        public void conversationProven(String root, String executionId, long generation, String conversationId) {
+            policyEvents.conversationProven(root, executionId, generation, AgentKind.PI, conversationId);
+        }
+
+        @Override
+        public void event(String root, String executionId, long generation, EditorAskLane.EventKind kind,
+                          String marker, long cursor) {
+            policyEvents.observed(root, new EditorAskLane.Event(executionId, generation, kind, marker, cursor));
+        }
+
+        @Override
+        public void failure(String root, String executionId, long generation, String marker, long cursor,
+                            String reason) {
+            policyEvents.observed(root,
+                    new EditorAskLane.Event(executionId, generation, EditorAskLane.EventKind.ERROR, marker, cursor, reason));
+        }
+
+        @Override
+        public void answerDelta(String root, String executionId, String marker, String delta) {
+            progressEvents.answerDelta(root, marker, delta);
+        }
+
+        @Override
+        public boolean commit(String root, UUID rowId, long generation, String marker, String answer) {
+            return coordinator.commit(new ManagedSessionId(rowId), generation, marker, answer);
+        }
+
+        @Override
+        public void executionEnded(String root, String executionId, long generation) {
+            policyEvents.executionEnded(root, executionId, generation);
+        }
+    }
+
     private EditorAskLaunchPolicy policyForNewLaunch() {
         Project asker = lastAsked;
         Attached host = asker == null ? null : attached.get(asker);
@@ -443,6 +552,11 @@ public final class EditorAskService implements AutoCloseable {
                 answeredButWorking.remove(id);
             }
             model.progress(root, id, status, label, reason);
+        }
+
+        @Override
+        public void answerDelta(String root, String id, String delta) {
+            model.answerDelta(root, id, delta);
         }
 
         @Override
@@ -627,6 +741,7 @@ public final class EditorAskService implements AutoCloseable {
         });
         steps.add(poller::shutdownNow);
         steps.add(coordinator::close);
+        steps.add(transport::close);
         steps.add(history::flushPendingSaves);
         steps.add(history::close);
         steps.add(model::close);

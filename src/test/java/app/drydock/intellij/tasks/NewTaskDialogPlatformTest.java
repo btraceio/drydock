@@ -24,6 +24,7 @@ import app.drydock.sdlc.WorkflowResourceLease;
 import app.drydock.sdlc.WorkflowTarget;
 import app.drydock.tasks.StartPlan;
 import app.drydock.tasks.TaskId;
+import app.drydock.intellij.ui.ModelField;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.ui.ValidationInfo;

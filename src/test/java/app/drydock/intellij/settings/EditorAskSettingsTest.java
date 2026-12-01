@@ -5,12 +5,15 @@ import app.drydock.editorqa.EditorAskHarnessPolicy;
 
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.ui.UIUtil;
 
 import org.junit.Assert;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+
+import javax.swing.JComboBox;
 
 /**
  * The editor Q&A settings as stored in the IDE's application properties:
@@ -136,6 +139,27 @@ public class EditorAskSettingsTest extends BasePlatformTestCase {
             assertFalse(reopened.isModified());
         } finally {
             reopened.disposeUIResources();
+        }
+    }
+
+    public void testResetRestoresTheSavedPiTransport() {
+        watch("drydock.editorAsk.transport");
+        EditorAskSettings.setTransport(EditorAskSettings.Transport.PI_RPC);
+        DrydockConfigurable page = new DrydockConfigurable();
+        try {
+            var component = page.createComponent();
+            var selector = UIUtil.uiTraverser(component).toList().stream()
+                    .filter(c -> c instanceof JComboBox<?> combo && combo.getItemCount() > 0
+                            && combo.getItemAt(0) instanceof EditorAskSettings.Transport)
+                    .map(c -> (JComboBox<?>) c).findFirst().orElseThrow();
+            assertEquals(EditorAskSettings.Transport.PI_RPC, selector.getSelectedItem());
+            selector.setSelectedItem(EditorAskSettings.Transport.PIPELINE);
+            assertTrue(page.isModified());
+            page.reset();
+            assertEquals(EditorAskSettings.Transport.PI_RPC, selector.getSelectedItem());
+            assertFalse(page.isModified());
+        } finally {
+            page.disposeUIResources();
         }
     }
 

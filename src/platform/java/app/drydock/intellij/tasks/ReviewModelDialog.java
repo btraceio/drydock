@@ -5,6 +5,7 @@ import app.drydock.agent.api.AgentKind;
 import app.drydock.domain.ModelTiers;
 import app.drydock.intellij.tasks.WorkflowSourceLabel.Provenance;
 import app.drydock.sdlc.SelectedWorkflow.SourceDescriptor;
+import app.drydock.intellij.ui.ModelField;
 
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;

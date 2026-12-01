@@ -1,4 +1,4 @@
-package app.drydock.intellij.tasks;
+package app.drydock.intellij.ui;
 
 import app.drydock.agent.api.AgentKind;
 
@@ -58,8 +58,10 @@ import java.util.function.Function;
  * scoping fixes). A
  * harness whose catalog has not loaded yet shows an empty list until it
  * lands; the editor's remembered model stays usable throughout.</p>
+ *
+ * <p>This model picker is shared by the task dialogs and the settings page.</p>
  */
-final class ModelField extends JPanel {
+public final class ModelField extends JPanel {
 
     /** Pure filter, unit-tested without a Swing thread: case-insensitive substring match, locale-independent (Locale.ROOT). */
     static boolean matches(String item, String query) {
@@ -92,7 +94,7 @@ final class ModelField extends JPanel {
     /** The harness whose suggestions/pre-fill are currently shown. */
     private AgentKind currentKind;
 
-    ModelField(Function<AgentKind, List<String>> suggestions) {
+    public ModelField(Function<AgentKind, List<String>> suggestions) {
         this.suggestions = suggestions;
         setLayout(new BorderLayout());
         combo.setEditable(true);
@@ -124,7 +126,7 @@ final class ModelField extends JPanel {
      * popup's list to this harness's own suggestions, and kicks off the
      * suggestion load when it is the first visit.
      */
-    void setAgent(AgentKind kind, Function<AgentKind, Optional<String>> lastUsedModel) {
+    public void setAgent(AgentKind kind, Function<AgentKind, Optional<String>> lastUsedModel) {
         currentKind = kind;
         // The list is scoped to the harness: currentKind is set first, so
         // setText's re-filter already shows this harness's own cached list
@@ -137,13 +139,13 @@ final class ModelField extends JPanel {
     }
 
     /** Diagnostic-only: types into the editor, through the real document listener. */
-    void diagType(String text) {
+    public void diagType(String text) {
         JTextComponent editor = (JTextComponent) combo.getEditor().getEditorComponent();
         editor.setText(text);
     }
 
     /** The model to launch with: the editor text, empty when the harness's own default is wanted. */
-    Optional<String> selected() {
+    public Optional<String> selected() {
         String text = editorText();
         return text.isEmpty() ? Optional.empty() : Optional.of(text);
     }
@@ -203,6 +205,15 @@ final class ModelField extends JPanel {
         } finally {
             updating = false;
         }
+    }
+
+    /**
+     * Overwrites the editor with {@code text} (the stored setting's value on
+     * a settings page reset) and refilters the popup; bypasses the per-kind
+     * remember cache, which serves dialog flows.
+     */
+    public void reset(String text) {
+        setText(text);
     }
 
     private void setText(String text) {

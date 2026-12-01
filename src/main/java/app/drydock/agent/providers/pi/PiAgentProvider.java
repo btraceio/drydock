@@ -45,6 +45,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -395,10 +396,8 @@ public final class PiAgentProvider implements AgentProvider {
     @Override
     public Optional<List<String>> buildHeadlessWriteCommand(Path workingDirectory, Path sharedDirectory,
                                                              String agentSessionId, String prompt) {
-        return locator.locate().map(executable -> {
-            List<String> command = piProcessCommand(executable);
-            // After "/usr/bin/env -u PI_CODING_AGENT": an env assignment, before the command.
-            command.add(3, PI_SESSION_ID_VAR + "=" + UUID.randomUUID());
+        return headlessProcess().map(process -> {
+            List<String> command = envCommand(process);
             command.addAll(List.of("--session", agentSessionId, "--print", "--", prompt));
             return List.copyOf(command);
         });
@@ -407,27 +406,45 @@ public final class PiAgentProvider implements AgentProvider {
     /** The per-launch session id variable Pi's {@code models.json} may reference. */
     static final String PI_SESSION_ID_VAR = "PI_SESSION_ID";
 
-    /**
-     * An argv-safe Pi prefix for background probes and transfer summaries.
-     *
-     * <p>A Node-script install is invoked through the resolved interpreter.
-     * A shell launcher must still be invoked as a shell script, but its final
-     * target commonly has an {@code /usr/bin/env node} shebang. Put the same
-     * resolved interpreter directory on PATH so that target also works from
-     * an IDE process carrying launchd's bare environment.</p>
-     */
+    /** An argv prefix and environment changes for launching Pi without a shell. */
+    public record HeadlessProcess(List<String> argv, Map<String, String> environment, Set<String> unsetEnvironment) {
+    }
+
+    /** Shared launch prefix for headless write and long-lived RPC children. */
+    public Optional<HeadlessProcess> headlessProcess() {
+        return locator.locate().map(executable -> piProcess(executable, true));
+    }
+
     private List<String> piProcessCommand(Path executable) {
-        List<String> command = new ArrayList<>(List.of("/usr/bin/env", "-u", "PI_CODING_AGENT"));
-        Optional<Path> node = nodeLocator.locate();
-        if (node.isPresent()) {
-            if (isNodeScript(executable)) {
-                command.add(node.get().toString());
-            } else {
-                command.add("PATH=" + pathWithNode(node.get()));
-            }
+        return envCommand(piProcess(executable, false));
+    }
+
+    private static List<String> envCommand(HeadlessProcess process) {
+        List<String> command = new ArrayList<>(List.of("/usr/bin/env"));
+        for (String key : process.unsetEnvironment()) {
+            command.addAll(List.of("-u", key));
         }
-        command.add(executable.toString());
+        process.environment().forEach((key, value) -> command.add(key + "=" + value));
+        command.addAll(process.argv());
         return command;
+    }
+
+    /** Bypass a Node shebang or prepend the resolved Node directory for shell launchers. */
+    private HeadlessProcess piProcess(Path executable, boolean session) {
+        List<String> argv = new ArrayList<>();
+        Map<String, String> environment = new LinkedHashMap<>();
+        if (session) {
+            environment.put(PI_SESSION_ID_VAR, UUID.randomUUID().toString());
+        }
+        nodeLocator.locate().ifPresent(node -> {
+            if (isNodeScript(executable)) {
+                argv.add(node.toString());
+            } else {
+                environment.put("PATH", pathWithNode(node));
+            }
+        });
+        argv.add(executable.toString());
+        return new HeadlessProcess(List.copyOf(argv), Collections.unmodifiableMap(environment), Set.of("PI_CODING_AGENT"));
     }
 
     /**
