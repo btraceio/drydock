@@ -65,6 +65,7 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
         final long laneGeneration;
         final AgentKind kind;
         long credentialGeneration = -1;
+        boolean timeoutStopScheduled;
 
         Exec(String executionId, long laneGeneration, AgentKind kind) {
             this.executionId = executionId;
@@ -309,6 +310,17 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
     }
 
     private void runWrite(Checkout c, Reservation r, String prompt) {
+        Exec exec;
+        synchronized (c.commitLock) {
+            exec = c.exec;
+        }
+        if (exec != null && exec.executionId.equals(r.executionId()) && exec.laneGeneration == r.generation()
+                && wiring.launcher().shouldRetireBeforeWrite(r.executionId(), exec.kind)) {
+            if (c.lane.requeueBeforeRetirement(r)) {
+                stopQuietly(r.executionId());
+            }
+            return;
+        }
         if (!c.lane.beginSend(r, r.executionId())) {
             return;
         }
@@ -485,12 +497,45 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
         for (Checkout c : checkouts.values()) {
             if (!closed) {
                 dispatch(c, c.lane.poll());
+                stopBlockedExecution(c);
             }
         }
     }
 
+    private void stopBlockedExecution(Checkout c) {
+        String executionId = c.lane.blockedExecution();
+        if (executionId == null || !wiring.launcher().canStopOnTimeout(executionId)) {
+            return;
+        }
+        Exec exec;
+        synchronized (c.commitLock) {
+            exec = c.exec;
+            if (exec == null || !executionId.equals(exec.executionId)
+                    || exec.timeoutStopScheduled) {
+                return;
+            }
+            exec.timeoutStopScheduled = true;
+        }
+        try {
+            executor.execute(() -> {
+                if (!closed && executionId.equals(c.lane.blockedExecution())) {
+                    try {
+                        wiring.launcher().stopOnTimeout(executionId);
+                    } catch (RuntimeException e) {
+                        LOG.log(Level.WARNING, "stopping a timed-out editor ask execution failed", e);
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            synchronized (c.commitLock) {
+                exec.timeoutStopScheduled = false;
+            }
+            LOG.log(Level.WARNING, "timed-out editor ask stop could not be scheduled", e);
+        }
+    }
+
     /**
-     * The MCP commit: the answer is consumed atomically by the lane (right
+     * The shared answer commit: the answer is consumed atomically by the lane (right
      * registered for exactly this turn, execution and generation), then
      * persisted before success is reported. A save failure is not success
      * and never reopens the right: the agent cannot submit a second time.
@@ -508,6 +553,7 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
                     || (e.credentialGeneration >= 0 && e.credentialGeneration != generation)) {
                 return false;
             }
+            EditorAskLimits.checkAnswer(answer); // invalid output never spends the right or enters save retry
             if (!c.lane.acceptAnswer(questionId, e.executionId, e.laneGeneration)) {
                 return false;
             }

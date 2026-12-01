@@ -19,6 +19,43 @@ public final class JsonWriter {
         return sb.toString();
     }
 
+    /** Writes {@code value} on one line: no added whitespace, no trailing newline (framed protocols). */
+    public static String writeCompact(JsonValue value) {
+        StringBuilder sb = new StringBuilder();
+        writeCompactValue(value, sb);
+        return sb.toString();
+    }
+
+    private static void writeCompactValue(JsonValue value, StringBuilder sb) {
+        switch (value) {
+            case JsonValue.JsonObject obj -> {
+                sb.append('{');
+                int i = 0;
+                int size = obj.members().size();
+                for (Map.Entry<String, JsonValue> entry : obj.members().entrySet()) {
+                    writeString(entry.getKey(), sb);
+                    sb.append(':');
+                    writeCompactValue(entry.getValue(), sb);
+                    if (++i < size) {
+                        sb.append(',');
+                    }
+                }
+                sb.append('}');
+            }
+            case JsonValue.JsonArray arr -> {
+                sb.append('[');
+                for (int i = 0; i < arr.elements().size(); i++) {
+                    if (i > 0) {
+                        sb.append(',');
+                    }
+                    writeCompactValue(arr.elements().get(i), sb);
+                }
+                sb.append(']');
+            }
+            default -> writeValue(value, sb, 0);
+        }
+    }
+
     private static void writeValue(JsonValue value, StringBuilder sb, int indent) {
         switch (value) {
             case JsonValue.JsonObject obj -> writeObject(obj, sb, indent);

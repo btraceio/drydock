@@ -87,6 +87,20 @@ public final class EditorAskPorts {
         /** One live follow-up, framed once, bound to this exact execution and generation. */
         WriteOutcome write(String executionId, long generation, String prompt);
 
+        /** Whether an idle execution must end before sending a new question. */
+        default boolean shouldRetireBeforeWrite(String executionId, AgentKind kind) {
+            return false;
+        }
+
+        /** Whether the exact execution is a headless child the coordinator can stop on timeout. */
+        default boolean canStopOnTimeout(String executionId) {
+            return false;
+        }
+
+        /** Stops a headless timed-out execution; interactive sessions still need an explicit user stop. */
+        default void stopOnTimeout(String executionId) {
+        }
+
         /** Off-thread proof that {@code conversationId} of {@code kind} is addressable exactly. */
         Resumability verifyConversation(ManagedSessionId row, AgentKind kind, String conversationId);
 
@@ -113,6 +127,15 @@ public final class EditorAskPorts {
     public interface Events {
         /** Immediate progress of a turn (queue position, Starting…, Waiting for answer…, terminal reason). */
         default void progress(String root, String id, Status status, String label, String reason) {
+        }
+
+        /**
+         * A streamed fragment of an in-flight answer, for the inline preview.
+         * {@code id} is the turn's question ID. Never persisted: the durable
+         * answer is the commit's. Default no-op so existing sinks are
+         * unaffected.
+         */
+        default void answerDelta(String root, String id, String delta) {
         }
 
         /** A record as persisted (or held in memory after a failed save). */

@@ -48,12 +48,14 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EditorAskCoordinatorTest {
@@ -92,6 +94,9 @@ class EditorAskCoordinatorTest {
         final List<LaunchRequest> launches = new CopyOnWriteArrayList<>();
         final List<String> writes = new CopyOnWriteArrayList<>();
         final List<String> stops = new CopyOnWriteArrayList<>();
+        final List<String> timeoutStops = new CopyOnWriteArrayList<>();
+        volatile boolean retireBeforeWrite;
+        volatile boolean headlessTimeoutRecovery;
         volatile Function<LaunchRequest, LaunchResult> onLaunch =
                 r -> new LaunchResult(LaunchOutcome.STARTED, 7, null);
         volatile Resumability resumability = Resumability.EXACT;
@@ -108,6 +113,21 @@ class EditorAskCoordinatorTest {
         public WriteOutcome write(String executionId, long generation, String prompt) {
             writes.add(prompt);
             return WriteOutcome.DELIVERED;
+        }
+
+        @Override
+        public boolean shouldRetireBeforeWrite(String executionId, AgentKind kind) {
+            return retireBeforeWrite;
+        }
+
+        @Override
+        public boolean canStopOnTimeout(String executionId) {
+            return headlessTimeoutRecovery;
+        }
+
+        @Override
+        public void stopOnTimeout(String executionId) {
+            timeoutStops.add(executionId);
         }
 
         @Override
@@ -161,6 +181,7 @@ class EditorAskCoordinatorTest {
         }
     };
     ApplicationStateStore catalog = ApplicationStateStore.forRepository(repo);
+    private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2030-01-01T00:00:00Z"));
     EditorAskHistoryStore store;
     EditorAskCoordinator coordinator;
 
@@ -173,7 +194,7 @@ class EditorAskCoordinatorTest {
                 : new EditorAskHistoryStore(tmp.resolve("base"), null, writer);
         coordinator = new EditorAskCoordinator(store, new EditorAskRowBinder(catalog),
                 new Wiring(launcher, settings, (row, gen) -> gen == 7, events),
-                () -> Instant.parse("2030-01-01T00:00:00Z"), executor);
+                now::get, executor);
         open.add(coordinator);
     }
 
@@ -427,6 +448,18 @@ class EditorAskCoordinatorTest {
     }
 
     @Test
+    void invalidAnswerNeverConsumesTheCommitRightOrRetriesASave() throws Exception {
+        start(null);
+        Path root = checkout("repo");
+        Result turn = submitAndGet(ask(root, "question"));
+        firstLaunch();
+        assertThrows(EditorAskLimits.RejectedInputException.class,
+                () -> coordinator.commit(turn.row(), 7, turn.id(), "a".repeat(EditorAskLimits.MAX_ANSWER_CHARS + 1)));
+        assertEquals(List.of(), events.errors);
+        assertTrue(coordinator.commit(turn.row(), 7, turn.id(), "valid answer"));
+    }
+
+    @Test
     void answerSaveFailureIsNotSuccessAndNeverReopensTheRight() throws Exception {
         AtomicBoolean fail = new AtomicBoolean();
         start((target, bytes) -> {
@@ -480,6 +513,58 @@ class EditorAskCoordinatorTest {
         coordinator.onExecutionEnded(root.toString(), launch.executionId(), launch.generation());
         await(() -> statusOf(root, r.id()).isSettled());
         assertEquals(Status.NO_ANSWER, statusOf(root, r.id()));
+    }
+
+    @Test
+    void transportChangeLetsTheActiveTurnSettleAndRelaunchesTheUnsentQuestion() throws Exception {
+        start(null);
+        Path root = checkout("repo");
+        Result first = submitAndGet(ask(root, "first"));
+        LaunchRequest old = firstLaunch();
+        launcher.retireBeforeWrite = true;
+        Result pending = submitAndGet(ask(root, "pending"));
+        coordinator.onEvent(root.toString(), new Event(old.executionId(), old.generation(), EventKind.SUBMITTED,
+                first.id(), 1));
+        assertTrue(launcher.stops.isEmpty());
+        assertTrue(coordinator.commit(first.row(), 7, first.id(), "old transport answer"));
+        coordinator.onEvent(root.toString(), new Event(old.executionId(), old.generation(), EventKind.END,
+                first.id(), 2));
+        coordinator.onEvent(root.toString(), new Event(old.executionId(), old.generation(), EventKind.READY,
+                first.id(), 3));
+        await(() -> launcher.stops.size() == 1);
+        assertEquals(List.of(old.executionId()), launcher.stops);
+        assertTrue(launcher.writes.isEmpty());
+        assertEquals(1, launcher.launches.size(), "do not relaunch before confirmed exit");
+        coordinator.onExecutionEnded(root.toString(), old.executionId(), old.generation());
+        await(() -> launcher.launches.size() == 2);
+        assertEquals(pending.id(), EditorAskPrompt.decode(launcher.launches.getLast().prompt()).questionId());
+        assertEquals(Status.ANSWERED, statusOf(root, first.id()));
+    }
+
+    @Test
+    void timedOutHeadlessTurnStopsOnlyItsExecutionAndAwaitsConfirmedExit() throws Exception {
+        start(null);
+        launcher.headlessTimeoutRecovery = true;
+        Path root = checkout("repo");
+        Result turn = submitAndGet(ask(root, "first"));
+        LaunchRequest old = firstLaunch();
+        coordinator.onEvent(root.toString(), new Event(old.executionId(), old.generation(), EventKind.SUBMITTED,
+                turn.id(), 1));
+        now.updateAndGet(t -> t.plus(EditorAskLane.TURN_TIMEOUT));
+        coordinator.poll();
+        coordinator.poll();
+        await(() -> launcher.timeoutStops.size() == 1);
+        assertEquals(List.of(old.executionId()), launcher.timeoutStops);
+        await(() -> statusOf(root, turn.id()) == Status.INTERRUPTED_POSSIBLY_SENT);
+        Result tooSoon = submitAndGet(ask(root, "still running"));
+        await(() -> statusOf(root, tooSoon.id()) == Status.FAILED_NOT_SENT);
+        assertEquals(1, launcher.launches.size());
+        assertTrue(launcher.writes.isEmpty());
+        coordinator.onExecutionEnded(root.toString(), old.executionId(), old.generation());
+        Result next = submitAndGet(ask(root, "after exit"));
+        assertTrue(next.accepted());
+        await(() -> launcher.launches.size() == 2);
+        assertEquals(next.id(), EditorAskPrompt.decode(launcher.launches.getLast().prompt()).questionId());
     }
 
     @Test

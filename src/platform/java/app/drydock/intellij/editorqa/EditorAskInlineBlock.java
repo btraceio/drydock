@@ -42,6 +42,7 @@ final class EditorAskInlineBlock extends JPanel {
     private final JBTextArea draft = new JBTextArea(2, 36);
     private final JButton ask = new JButton("Ask  " + shortcutLabel());
     private final JLabel status = EditorAskThreadPanel.label(" ");
+    private final JBTextArea preview = new JBTextArea();
     private String pendingId;
     private boolean busy;
     private boolean disposed;
@@ -73,12 +74,20 @@ final class EditorAskInlineBlock extends JPanel {
         ask.getAccessibleContext().setAccessibleName("Ask");
         ask.setToolTipText("Send question (" + shortcutLabel() + ")");
         ask.addActionListener(e -> submit());
+        preview.setEditable(false);
+        preview.setLineWrap(true);
+        preview.setWrapStyleWord(true);
+        preview.setFont(JBFont.regular());
+        preview.setMargin(JBUI.insets(5, 7));
+        preview.getAccessibleContext().setAccessibleName("Answer as it arrives");
+        preview.setVisible(false);
         JPanel footer = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         footer.setOpaque(false);
         footer.add(status, BorderLayout.CENTER);
         footer.add(ask, BorderLayout.LINE_END);
         JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(4)));
         composer.setOpaque(false);
+        composer.add(preview, BorderLayout.NORTH);
         composer.add(new JBScrollPane(draft), BorderLayout.CENTER);
         composer.add(footer, BorderLayout.SOUTH);
         thread.footer(composer);
@@ -174,17 +183,33 @@ final class EditorAskInlineBlock extends JPanel {
         }
         model.row(checkout, pendingId).ifPresent(row -> {
             status.setText(row.label());
+            showPreview(row.preview());
             var record = row.record();
             if (!record.isSettled()) {
                 return;
             }
             pendingId = null;
+            showPreview(null);
             if (record.status() != Status.FAILED_NOT_SENT) {
                 append(record, row.label());
                 draft.setText("");
             }
             setBusy(false);
         });
+    }
+
+    /** The streamed answer while the turn runs; gone the moment the settled record lands. */
+    private void showPreview(String text) {
+        if (text == null || text.isBlank()) {
+            if (preview.isVisible()) {
+                preview.setText("");
+                preview.setVisible(false);
+            }
+            return;
+        }
+        preview.setText(text);
+        preview.setCaretPosition(text.length());
+        preview.setVisible(true);
     }
 
     private void append(EditorAskRecord record, String label) {

@@ -89,6 +89,50 @@ public final class EditorAskSettings {
         };
     }
 
+    /**
+     * How a Pi question reaches the agent: the session pipeline (a full
+     * terminal session with turn observers and the MCP answer tool, the
+     * proven default) or the structured rpc transport (a headless
+     * {@code pi --mode rpc} child per checkout; turn evidence and the
+     * answer arrive on the wire). Claude and Codex questions always use
+     * the session pipeline.
+     */
+    public enum Transport {
+        PIPELINE,
+        PI_RPC;
+
+        /** The persisted name — a wire contract; never rename. */
+        public String persistedName() {
+            return name();
+        }
+
+        private static Optional<Transport> fromPersisted(String value) {
+            for (Transport transport : values()) {
+                if (transport.persistedName().equals(value)) {
+                    return Optional.of(transport);
+                }
+            }
+            return Optional.empty();
+        }
+    }
+
+    private static final String TRANSPORT_KEY = "drydock.editorAsk.transport";
+
+    /** The stored transport; absent or unrecognized decodes to the session pipeline. */
+    public static Transport transport() {
+        return Transport.fromPersisted(PropertiesComponent.getInstance().getValue(TRANSPORT_KEY))
+                .orElse(Transport.PIPELINE);
+    }
+
+    /** Sets the transport choice; writing PIPELINE unsets the key, keeping a fresh install clean. */
+    public static void setTransport(EditorAskSettings.Transport transport) {
+        if (transport == Transport.PIPELINE) {
+            PropertiesComponent.getInstance().unsetValue(TRANSPORT_KEY);
+        } else {
+            PropertiesComponent.getInstance().setValue(TRANSPORT_KEY, transport.persistedName());
+        }
+    }
+
     private static String stripped(String value) {
         String stored = value == null ? null : value.strip();
         // A null value removes the key: clearing an override leaves the

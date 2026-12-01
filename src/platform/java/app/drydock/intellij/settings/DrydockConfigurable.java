@@ -33,6 +33,7 @@ import java.awt.BorderLayout;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -54,6 +55,7 @@ public final class DrydockConfigurable implements Configurable {
     private String loaded;
     private JBCheckBox workspaceBoxes;
     private ComboBox<EditorAskHarnessPolicy.Choice> askHarness;
+    private ComboBox<EditorAskSettings.Transport> askTransport;
     private JTextField askPiModel;
     private JTextField askClaudeModel;
     private JTextField askCodexModel;
@@ -113,6 +115,8 @@ public final class DrydockConfigurable implements Configurable {
                 .addSeparator()
                 .addLabeledComponent("Harness:", askHarness())
                 .addComponentToRightColumn(askHint())
+                .addLabeledComponent("Pi transport:", askTransport())
+                .addComponentToRightColumn(askTransportHint())
                 .addLabeledComponent("Pi model:", askPiModel)
                 .addLabeledComponent("Claude model:", askClaudeModel)
                 .addLabeledComponent("Codex model:", askCodexModel)
@@ -142,6 +146,23 @@ public final class DrydockConfigurable implements Configurable {
         JLabel hint = new JLabel("<html>The agent behind right-click \"Ask Agent\" questions."
                 + " Auto uses the first installed of Pi, Claude, Codex.<br>A pinned harness that is"
                 + " missing fails the ask visibly instead of sending it to another agent.</html>");
+        hint.setForeground(UIUtil.getContextHelpForeground());
+        return hint;
+    }
+
+    /** The Pi transport combo, preselected with the stored choice. */
+    private ComboBox<EditorAskSettings.Transport> askTransport() {
+        askTransport = new ComboBox<>(EditorAskSettings.Transport.values());
+        askTransport.setRenderer(SimpleListCellRenderer.create("", EditorAskSettings.Transport::persistedName));
+        askTransport.setSelectedItem(EditorAskSettings.transport());
+        return askTransport;
+    }
+
+    private JLabel askTransportHint() {
+        JLabel hint = new JLabel("<html>How a Pi question reaches the agent. Session pipeline (default): a full"
+                + " terminal session with the answer tool. Pi rpc (experimental): a headless structured"
+                + " session — answers stream in the editor, no terminal.<br>Applies to new questions;"
+                + " Claude and Codex always use the session pipeline.</html>");
         hint.setForeground(UIUtil.getContextHelpForeground());
         return hint;
     }
@@ -177,12 +198,16 @@ public final class DrydockConfigurable implements Configurable {
     public boolean isModified() {
         return workspaceBoxes != null && workspaceBoxes.isSelected() != WorkspaceSettings.enabled()
                 || loaded != null && !baseField.getText().strip().equals(loaded)
-                || askHarnessModified() || askModelsModified();
+                || askHarnessModified() || askTransportModified() || askModelsModified();
     }
 
     private boolean askHarnessModified() {
         return askHarness != null
                 && askHarness.getItem() != EditorAskSettings.harness();
+    }
+
+    private boolean askTransportModified() {
+        return askTransport != null && askTransport.getItem() != EditorAskSettings.transport();
     }
 
     private boolean askModelsModified() {
@@ -236,6 +261,9 @@ public final class DrydockConfigurable implements Configurable {
         if (askHarness != null) {
             EditorAskSettings.setHarness(askHarness.getItem());
         }
+        if (askTransport != null) {
+            EditorAskSettings.setTransport(askTransport.getItem());
+        }
         applyAskModel(askPiModel, AgentKind.PI);
         applyAskModel(askClaudeModel, AgentKind.CLAUDE);
         applyAskModel(askCodexModel, AgentKind.CODEX);
@@ -274,6 +302,9 @@ public final class DrydockConfigurable implements Configurable {
         if (askHarness != null) {
             askHarness.setSelectedItem(EditorAskSettings.harness());
         }
+        if (askTransport != null) {
+            askTransport.setSelectedItem(EditorAskSettings.transport());
+        }
         if (askPiModel != null) {
             askPiModel.setText(EditorAskSettings.model(AgentKind.PI).orElse(""));
         }
@@ -300,6 +331,7 @@ public final class DrydockConfigurable implements Configurable {
         baseField = null;
         workspaceBoxes = null;
         askHarness = null;
+        askTransport = null;
         askPiModel = null;
         askClaudeModel = null;
         askCodexModel = null;

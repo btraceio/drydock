@@ -50,6 +50,9 @@ public final class EditorAskLimits {
     /** Longest final encoded prompt line, in characters (ASCII, so bytes). */
     public static final int MAX_PROMPT_BYTES = 32 * 1024;
 
+    /** Longest generated answer, in UTF-16 units. */
+    public static final int MAX_ANSWER_CHARS = PromptSafety.MAX_INBOUND_TEXT;
+
     /** Longest settled-outcome reason, in UTF-16 units. Plugin-authored, still bounded. */
     public static final int MAX_REASON_CHARS = 500;
 

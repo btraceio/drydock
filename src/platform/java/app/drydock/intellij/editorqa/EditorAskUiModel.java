@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.SwingUtilities;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.editorqa.EditorAskLimits;
 import app.drydock.editorqa.EditorAskPorts.Events;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
@@ -45,12 +46,15 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
     static final int MAX_ROWS = 160;
     private static final int MAX_NOTICES = 8;
 
+    /** The streamed preview's bound; the durable answer is the commit's, this is only the live view. */
+    private static final int PREVIEW_LIMIT = EditorAskLimits.MAX_ANSWER_CHARS;
+
     /** What the user can do about a row. */
     public enum Recovery { NONE, SETTINGS, USER_TERMINAL, RETRY }
 
-    /** One exchange as shown: the record, the live label and the recovery on offer. */
+    /** One exchange as shown: the record, the live label, the streamed answer preview and the recovery on offer. */
     public record Row(EditorAskRecord record, String label, String reason, Recovery recovery,
-                      boolean settingsPointer) {
+                      boolean settingsPointer, String preview) {
         public String id() {
             return record.id();
         }
@@ -60,6 +64,7 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
         EditorAskRecord record;
         String label;
         String reason;
+        final StringBuilder preview = new StringBuilder();
 
         Item(EditorAskRecord record) {
             this.record = record; // null while only progress is known; the record arrives with recorded()
@@ -176,6 +181,30 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
     }
 
     @Override
+    public void answerDelta(String root, String id, String delta) {
+        if (delta == null || delta.isEmpty()) {
+            return;
+        }
+        synchronized (lock) {
+            Root r = roots.computeIfAbsent(root, k -> new Root());
+            Item i = r.items.get(id);
+            if (i == null) {
+                i = new Item(null);
+                r.items.put(id, i);
+            }
+            if (i.record != null && i.record.isSettled()) {
+                return; // a late fragment never reopens a settled exchange
+            }
+            // The preview is transient; the durable answer is the commit's. Bound it hard.
+            if (delta.length() > PREVIEW_LIMIT - i.preview.length()) {
+                return; // no visible change to deliver
+            }
+            i.preview.append(delta);
+        }
+        changed();
+    }
+
+    @Override
     public void recorded(String root, EditorAskRecord record) {
         synchronized (lock) {
             Root r = roots.computeIfAbsent(root, k -> new Root());
@@ -191,6 +220,7 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
                 i.record = record;
                 if (record.isSettled()) {
                     i.label = null; // the persisted status is the label now
+                    i.preview.setLength(0); // the persisted answer is the text now
                 }
             }
         }
@@ -227,7 +257,8 @@ public final class EditorAskUiModel implements Events, AutoCloseable {
         EditorAskRecord rec = i.record;
         String reason = i.reason != null ? i.reason : rec.failureReason();
         String label = i.label != null && !rec.isSettled() ? i.label : labelFor(rec, reason);
-        return new Row(rec, label, reason, recoveryOf(rec, reason), pointsToSettings(rec, reason));
+        String preview = rec.isSettled() ? null : (i.preview.isEmpty() ? null : i.preview.toString());
+        return new Row(rec, label, reason, recoveryOf(rec, reason), pointsToSettings(rec, reason), preview);
     }
 
     static String labelFor(EditorAskRecord rec, String reason) {

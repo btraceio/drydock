@@ -11,7 +11,9 @@ import java.lang.System.Logger.Level;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +84,13 @@ public final class LspServerProcess implements AutoCloseable {
      */
     public static LspServerProcess start(List<String> command, Path workingDirectory)
             throws IOException {
+        return start(command, workingDirectory, Map.of(), Set.of());
+    }
+
+    /** Launches a piped server with explicit environment changes, without a shell wrapper. */
+    public static LspServerProcess start(List<String> command, Path workingDirectory,
+                                         Map<String, String> environment, Set<String> unsetEnvironment)
+            throws IOException {
         Objects.requireNonNull(command, "command");
         if (command.isEmpty()) {
             throw new LaunchException("Command list must not be empty", null);
@@ -92,6 +101,8 @@ public final class LspServerProcess implements AutoCloseable {
         if (workingDirectory != null) {
             builder.directory(workingDirectory.toFile());
         }
+        unsetEnvironment.forEach(builder.environment()::remove);
+        builder.environment().putAll(environment);
         Process process;
         try {
             process = builder.start();
@@ -109,6 +120,11 @@ public final class LspServerProcess implements AutoCloseable {
     /** The child's stdout — the LSP client's framed read side. */
     public InputStream stdout() {
         return process.getInputStream();
+    }
+
+    /** Whether the operating system still reports a live child. */
+    public boolean isAlive() {
+        return process.isAlive();
     }
 
     /**

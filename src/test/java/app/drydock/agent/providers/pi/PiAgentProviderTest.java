@@ -34,6 +34,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -455,6 +456,29 @@ class PiAgentProviderTest {
                 new CreateContext("S", "x", Path.of("/repo"), Optional.empty(), Optional.empty())).command();
         assertFalse(command.contains("'" + fakeNode + "'"),
                 "the shell shebang must be seen through the symlink: " + command);
+    }
+
+    @Test
+    void headlessProcessUsesNodeWithoutAShellAndSharesTheProviderEnvironment(@TempDir Path dir) throws Exception {
+        Path nodeDir = Files.createDirectory(dir.resolve("node bin"));
+        Path node = Files.createFile(nodeDir.resolve("node"));
+        Path pi = dir.resolve("pi");
+        Files.writeString(pi, "#!/usr/bin/env node\n");
+        assertTrue(pi.toFile().setExecutable(true));
+        HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
+            @Override public Optional<Path> locate() { return Optional.of(node); }
+        };
+        PiAgentProvider provider = new PiAgentProvider(new PiExecutableLocator(pi), nodeLocator, null);
+        var script = provider.headlessProcess().orElseThrow();
+        assertEquals(List.of(node.toString(), pi.toString()), script.argv());
+        assertTrue(script.unsetEnvironment().contains("PI_CODING_AGENT"));
+        UUID scriptId = UUID.fromString(script.environment().get("PI_SESSION_ID"));
+
+        Files.writeString(pi, "#!/bin/sh\n");
+        var wrapper = provider.headlessProcess().orElseThrow();
+        assertEquals(List.of(pi.toString()), wrapper.argv());
+        assertTrue(wrapper.environment().get("PATH").startsWith(nodeDir + File.pathSeparator));
+        assertFalse(scriptId.equals(UUID.fromString(wrapper.environment().get("PI_SESSION_ID"))));
     }
 
     /** A genuine {@code #!/usr/bin/env node} script keeps the node prefix. */

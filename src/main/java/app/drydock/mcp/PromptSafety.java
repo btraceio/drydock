@@ -29,7 +29,8 @@ public final class PromptSafety {
      * pasting a whole file into a title is a bug, and a bounded field keeps
      * one such call from making the margin unusable.
      */
-    private static final int MAX_INBOUND_TEXT = 8000;
+    /** Maximum UTF-16 length accepted by {@link #checkInboundText}. */
+    public static final int MAX_INBOUND_TEXT = 8000;
 
     /**
      * Per-slot cap for a handoff brief, in code points. Chosen so a full brief

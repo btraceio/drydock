@@ -64,7 +64,12 @@ public final class EditorAskLane {
     public enum EventKind { SUBMITTED, END, ERROR, READY, ACTIVITY }
 
     /** A provider observation; {@code marker} is the turn ID (ignored for ACTIVITY). */
-    public record Event(String executionId, long generation, EventKind kind, String marker, long cursor) { }
+    public record Event(String executionId, long generation, EventKind kind, String marker, long cursor,
+                        String reason) {
+        public Event(String executionId, long generation, EventKind kind, String marker, long cursor) {
+            this(executionId, generation, kind, marker, cursor, null);
+        }
+    }
 
     public enum WriteOutcome { DELIVERED, REFUSED, FAILED }
 
@@ -171,6 +176,25 @@ public final class EditorAskLane {
         return ok;
     }
 
+    /** Put this unsent turn back at the head and wait for the idle execution's confirmed end. */
+    public boolean requeueBeforeRetirement(Reservation r) {
+        synchronized (lock) {
+            Entry e = activeFor(r);
+            if (closed || blocked || e == null || e.phase != Phase.PREPARING || r.mode() != Mode.WRITE
+                    || !Objects.equals(execId, r.executionId()) || r.generation() != execGen) {
+                return false;
+            }
+            e.phase = Phase.QUEUED;
+            e.status = Status.QUEUED;
+            holder = null;
+            ready = false;
+            queue.addFirst(e);
+            publishAll();
+        }
+        flush();
+        return true;
+    }
+
     /** The write/launch call returned. DELIVERED is no receipt; REFUSED is not sent; FAILED is ambiguous. */
     public Reservation writeReturned(Reservation r, WriteOutcome outcome) {
         Reservation next = null;
@@ -252,8 +276,9 @@ public final class EditorAskLane {
                     e.rightRegistered = false;
                     e.deadline = e.admittedAt.plus(ABSOLUTE_TIMEOUT);
                     if (!e.answered) {
+                        String failure = ev.reason() == null ? "The turn ended in an error." : ev.reason();
                         settle(e, Status.NO_ANSWER, ev.kind() == EventKind.END
-                                ? "No answer received." : "No answer received: the turn ended in an error.");
+                                ? "No answer received." : "No answer received: " + failure);
                     }
                 }
             }
@@ -299,6 +324,13 @@ public final class EditorAskLane {
         return next;
     }
 
+    /** The exact execution still holding a closed gate, or null if it already ended. */
+    public String blockedExecution() {
+        synchronized (lock) {
+            return blocked ? execId : null;
+        }
+    }
+
     private void expire(Entry h) {
         switch (h.phase) {
             case PREPARING -> {
@@ -306,7 +338,7 @@ public final class EditorAskLane {
                 release();
             }
             case SENDING, SUBMITTED ->
-                    interrupt(h, "Timed out; the prompt may have reached the agent. Stop the session before retrying.");
+                    interrupt(h, "Timed out; the prompt may have reached the agent. Retry after the execution ends.");
             case TERMINAL -> block();
             default -> { }
         }
@@ -368,7 +400,7 @@ public final class EditorAskLane {
             } else if (h.phase == Phase.PREPARING) {
                 settle(h, Status.FAILED_NOT_SENT, "Not sent: " + reason);
             }
-            holder = null;
+            release();
         }
         execId = null;
         ready = false;
