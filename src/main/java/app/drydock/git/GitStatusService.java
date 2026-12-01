@@ -24,6 +24,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Determines the branch/dirty/ahead-behind {@link GitStatus} summary for a
@@ -488,11 +490,93 @@ public final class GitStatusService implements AutoCloseable {
      * desktop; a bounded map would evict a lock while its holder is
      * mid-fetch, which is worse than the memory it saves.
      */
-    private static final ConcurrentHashMap<String, Object> FETCH_LOCKS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, ReentrantLock> FETCH_LOCKS = new ConcurrentHashMap<>();
 
-    /** The repository identity the per-repo fetch lock is keyed on. */
     private static String fetchLockKey(Path repositoryRoot) {
         return repositoryRoot.toAbsolutePath().normalize().toString();
+    }
+
+    private static ReentrantLock fetchLock(Path repositoryRoot) {
+        return FETCH_LOCKS.computeIfAbsent(fetchLockKey(repositoryRoot), k -> new ReentrantLock(true));
+    }
+
+    private static final Duration BASE_FETCH_MIN_INTERVAL = Duration.ofMinutes(5);
+    private static final Duration BASE_FETCH_RETRY_INTERVAL = Duration.ofSeconds(30);
+    private static final Duration REVIEW_FETCH_TIMEOUT = Duration.ofSeconds(3);
+    private static final long REVIEW_FETCH_LOCK_WAIT_MILLIS = 100;
+
+    private record BaseFetchKey(String repository, String branch) {}
+
+    private record BaseFetchAttempt(long finishedAt, Optional<String> missingOid, Optional<String> error) {
+        boolean reusableFor(Optional<String> requestedMissingOid) {
+            long elapsed = System.nanoTime() - finishedAt;
+            if (error.isPresent()) {
+                return elapsed < BASE_FETCH_RETRY_INTERVAL.toNanos();
+            }
+            if (requestedMissingOid.isPresent()) {
+                // A newly observed missing OID invalidates a cached success. If the
+                // same OID is still missing after our fetch, don't retry on every scan.
+                return requestedMissingOid.equals(missingOid) && elapsed < BASE_FETCH_RETRY_INTERVAL.toNanos();
+            }
+            return elapsed < BASE_FETCH_MIN_INTERVAL.toNanos();
+        }
+    }
+
+    /** One completed review refresh per repository and branch. */
+    private static final ConcurrentHashMap<BaseFetchKey, BaseFetchAttempt> BASE_FETCH_ATTEMPTS =
+            new ConcurrentHashMap<>();
+
+    /** Best-effort refresh; a throttled failure retains its diagnostic. */
+    private static Optional<String> fetchBaseBranchThrottled(Path git, Path repositoryRoot, String branch,
+                                                             Optional<String> missingOid) {
+        BaseFetchKey key = new BaseFetchKey(fetchLockKey(repositoryRoot), branch);
+        BaseFetchAttempt last = BASE_FETCH_ATTEMPTS.get(key);
+        if (last != null && last.reusableFor(missingOid)) {
+            return last.error();
+        }
+        List<String> command = fetchBranchCommand(git, repositoryRoot, branch, false);
+        ReentrantLock lock = fetchLock(repositoryRoot);
+        try {
+            if (!lock.tryLock(REVIEW_FETCH_LOCK_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                return Optional.of("another fetch is in progress");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new GitCommandInterruptedException(command);
+        }
+        try {
+            // Another review may have completed the refresh while we waited.
+            last = BASE_FETCH_ATTEMPTS.get(key);
+            if (last != null && last.reusableFor(missingOid)) {
+                return last.error();
+            }
+            Optional<String> error = fetchBranch(command, REVIEW_FETCH_TIMEOUT);
+            if (Thread.currentThread().isInterrupted()) {
+                throw new GitCommandInterruptedException(command);
+            }
+            BASE_FETCH_ATTEMPTS.put(key, new BaseFetchAttempt(System.nanoTime(), missingOid, error));
+            error.ifPresent(message -> LOG.log(Level.WARNING,
+                    "Could not refresh review base " + branch + " in " + repositoryRoot + ": " + message));
+            return error;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** A GitHub commit id: 40- or 64-hex (SHA-1 or SHA-256). */
+    private static final String OID_REGEX = "[0-9a-f]{40}|[0-9a-f]{64}";
+
+    private static boolean hasLocalReviewCommit(Path git, Path checkoutRoot, String oid) {
+        return localReviewCommit(git, checkoutRoot, oid).filter(oid::equals).isPresent();
+    }
+
+    /** Resolve the commit without triggering another network fetch in a partial clone. */
+    private static Optional<String> localReviewCommit(Path git, Path repositoryRoot, String ref) {
+        ProcessResult result = run(List.of(git.toString(), "-C", repositoryRoot.toString(),
+                        "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"),
+                new ProcessRunner.Options(null, PROCESS_TIMEOUT, true, Map.of("GIT_NO_LAZY_FETCH", "1")));
+        return result.exitCode() == 0 ? Optional.of(result.stdout().strip()).filter(oid -> oid.matches(OID_REGEX))
+                : Optional.empty();
     }
 
     /**
@@ -501,33 +585,43 @@ public final class GitStatusService implements AutoCloseable {
      * the remote's configured refspecs.
      */
     static List<String> fetchBranchCommand(Path git, Path repositoryRoot, String branch) {
-        return List.of(git.toString(), "-C", repositoryRoot.toString(), "fetch", "origin",
-                "+" + branch + ":refs/remotes/origin/" + branch);
+        return fetchBranchCommand(git, repositoryRoot, branch, true);
+    }
+
+    private static List<String> fetchBranchCommand(Path git, Path repositoryRoot, String branch,
+                                                    boolean writeFetchHead) {
+        List<String> command = new ArrayList<>(List.of(git.toString(), "-C", repositoryRoot.toString(), "fetch"));
+        if (!writeFetchHead) {
+            command.add("--no-write-fetch-head");
+        }
+        command.addAll(List.of("origin", "+" + branch + ":refs/remotes/origin/" + branch));
+        return List.copyOf(command);
     }
 
     /**
-     * Runs {@link #fetchBranchCommand} under the repository's
-     * {@link #FETCH_LOCKS} monitor, credentials never prompted for (exactly
-     * as in {@link #fetchAllBlocking}). Best-effort: the answer is git's
-     * failure excerpt, empty when the fetch succeeded; a timeout or a spawn
-     * failure is reported the same way as a non-zero exit, never thrown.
-     * {@code repositoryRoot} must be the main checkout every caller keys on,
-     * not a linked worktree of it, or two fetches of the same ref would take
-     * different locks.
+     * Runs under the same repository lock as review refreshes. Every caller
+     * must pass the main checkout, not a linked worktree, as the lock key.
      */
     private static Optional<String> fetchBranchLocked(Path git, Path repositoryRoot, String branch) {
-        List<String> command = fetchBranchCommand(git, repositoryRoot, branch);
-        synchronized (FETCH_LOCKS.computeIfAbsent(fetchLockKey(repositoryRoot), k -> new Object())) {
-            try {
-                ProcessResult result = run(command, new ProcessRunner.Options(
-                        null, FETCH_TIMEOUT, true, Map.of("GIT_TERMINAL_PROMPT", "0")));
-                return result.exitCode() == 0
-                        ? Optional.empty()
-                        : Optional.of(ProcessRunner.excerpt(result.stderr()));
-            } catch (GitException e) {
-                // Timeout or spawn failure: same treatment as a non-zero exit.
-                return Optional.of(e.getMessage() == null ? e.toString() : e.getMessage());
-            }
+        ReentrantLock lock = fetchLock(repositoryRoot);
+        lock.lock();
+        try {
+            return fetchBranch(fetchBranchCommand(git, repositoryRoot, branch), FETCH_TIMEOUT);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Best-effort, non-interactive fetch; timeouts and spawn errors are diagnostics too. */
+    private static Optional<String> fetchBranch(List<String> command, Duration timeout) {
+        try {
+            ProcessResult result = run(command, new ProcessRunner.Options(
+                    null, timeout, true, Map.of("GIT_TERMINAL_PROMPT", "0")));
+            return result.exitCode() == 0
+                    ? Optional.empty()
+                    : Optional.of(ProcessRunner.excerpt(result.stderr()));
+        } catch (GitException e) {
+            return Optional.of(e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
 
@@ -874,9 +968,14 @@ public final class GitStatusService implements AutoCloseable {
      * <ol>
      *   <li>{@code pullRequestBase} -- the PR's own {@code baseRefName}. If
      *       GitHub says what this branch merges into, nothing local can know
-     *       better.</li>
+     *       better. A bounded, throttled fetch prefers the current tracking
+     *       tip over an older listing OID; matching the listing permits an
+     *       exact pin. If the refresh fails, the locally available listing
+     *       commit beats a last-known branch ref. The origin records any
+     *       uncertainty about the chosen revision.</li>
      *   <li>the integration branch that already contains the most of this
-     *       checkout's history -- the one it was forked from.</li>
+     *       checkout's history -- the one it was forked from. This heuristic
+     *       uses local refs only and never requests a refresh.</li>
      *   <li>{@code defaultBranch}, when neither of those resolves.</li>
      * </ol>
      *
@@ -884,20 +983,27 @@ public final class GitStatusService implements AutoCloseable {
      * local branch falls back to its {@code origin/} counterpart, because a
      * bare name that resolves to nothing fails the diff outright.</p>
      */
-    public CompletableFuture<ReviewBase> reviewBase(Path checkoutRoot, Optional<String> pullRequestBase,
+    public CompletableFuture<ReviewBase> reviewBase(Path repositoryRoot, Path checkoutRoot,
+                                                    Optional<String> pullRequestBase,
+                                                    Optional<String> pullRequestBaseOid,
                                                     String defaultBranch) {
         return CompletableFuture.supplyAsync(
-                () -> reviewBaseBlocking(checkoutRoot, pullRequestBase, defaultBranch), executor);
+                () -> reviewBaseBlocking(repositoryRoot, checkoutRoot, pullRequestBase, pullRequestBaseOid,
+                        defaultBranch), executor);
     }
 
     /** Synchronous form of {@link #reviewBase}, package-private for tests. */
-    ReviewBase reviewBaseBlocking(Path checkoutRoot, Optional<String> pullRequestBase, String defaultBranch) {
+    ReviewBase reviewBaseBlocking(Path repositoryRoot, Path checkoutRoot, Optional<String> pullRequestBase,
+                                  Optional<String> pullRequestBaseOid, String defaultBranch) {
         Path git = locator.locate()
                 .orElseThrow(() -> new GitExecutableNotFoundException(locator.describeSearched()));
 
-        Optional<String> declared = pullRequestBase.flatMap(name -> resolveBranch(git, checkoutRoot, name));
-        if (declared.isPresent()) {
-            return new ReviewBase(declared.get(), ReviewBase.Origin.PULL_REQUEST);
+        if (pullRequestBase.isPresent()) {
+            Optional<ReviewBase> declared = resolvePullRequestBase(git, repositoryRoot, checkoutRoot,
+                    pullRequestBase.get(), pullRequestBaseOid);
+            if (declared.isPresent()) {
+                return declared.get();
+            }
         }
 
         // Preference order doubles as the tie-break: a branch cut from the
@@ -916,7 +1022,48 @@ public final class GitStatusService implements AutoCloseable {
             LOG.log(Level.WARNING, "No review base candidate could be measured in " + checkoutRoot
                     + " (tried " + candidates + "); falling back to " + defaultBranch);
         }
-        return chosen;
+        return pullRequestBase.isPresent()
+                ? new ReviewBase(chosen.ref(), ReviewBase.Origin.PULL_REQUEST_FALLBACK)
+                : chosen;
+    }
+
+    private Optional<ReviewBase> resolvePullRequestBase(Path git, Path repositoryRoot, Path checkoutRoot,
+                                                       String name, Optional<String> pullRequestBaseOid) {
+        boolean hasOrigin = runLinesAllowingFailure(git, repositoryRoot, List.of("remote")).contains("origin");
+        Optional<String> listedOid = pullRequestBaseOid.filter(oid -> oid.matches(OID_REGEX));
+        Optional<String> localOid = listedOid.filter(oid -> hasLocalReviewCommit(git, checkoutRoot, oid));
+        boolean refreshFailed = false;
+        if (hasOrigin) {
+            Optional<String> missingOid = localOid.isEmpty() ? listedOid : Optional.empty();
+            Optional<String> fetchError = fetchBaseBranchThrottled(git, repositoryRoot, name, missingOid);
+            if (fetchError.isEmpty()) {
+                Optional<String> trackingOid = localReviewCommit(git, checkoutRoot, "refs/remotes/origin/" + name);
+                if (trackingOid.isPresent()) {
+                    if (trackingOid.equals(listedOid)) {
+                        return Optional.of(new ReviewBase(trackingOid.get(), ReviewBase.Origin.PULL_REQUEST));
+                    }
+                    // The branch moved since the listing. Diff against its refreshed
+                    // tracking ref, not against a listing commit that could be older.
+                    boolean listingUnconfirmed = missingOid
+                            .filter(oid -> !hasLocalReviewCommit(git, checkoutRoot, oid)).isPresent();
+                    return Optional.of(new ReviewBase("origin/" + name, listingUnconfirmed
+                            ? ReviewBase.Origin.PULL_REQUEST_UNCONFIRMED : ReviewBase.Origin.PULL_REQUEST));
+                }
+            }
+            refreshFailed = true;
+            // A failed refresh can still have transferred objects. It does not
+            // invalidate an exact listing commit that we can resolve locally.
+            if (localOid.isEmpty()) {
+                localOid = listedOid.filter(oid -> hasLocalReviewCommit(git, checkoutRoot, oid));
+            }
+        }
+        if (localOid.isPresent()) {
+            return Optional.of(new ReviewBase(localOid.get(), refreshFailed
+                    ? ReviewBase.Origin.PULL_REQUEST_PIN_UNREFRESHED : ReviewBase.Origin.PULL_REQUEST));
+        }
+        ReviewBase.Origin origin = refreshFailed ? ReviewBase.Origin.PULL_REQUEST_STALE
+                : listedOid.isPresent() ? ReviewBase.Origin.PULL_REQUEST_UNCONFIRMED : ReviewBase.Origin.PULL_REQUEST;
+        return resolveBranch(git, checkoutRoot, name).map(ref -> new ReviewBase(ref, origin));
     }
 
     /**

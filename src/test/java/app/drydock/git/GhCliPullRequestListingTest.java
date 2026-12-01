@@ -214,6 +214,24 @@ class GhCliPullRequestListingTest {
     }
 
     @Test
+    void theBaseTipCommitIsParsedWhenTheRowCarriesItAndEmptyWhenItDoesNot() {
+        String withOid = """
+                [{"number":1,"title":"a","headRefName":"a","baseRefName":"main",\n                  "baseRefOid":"5f0e1a3c9b2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f","isDraft":false}]
+                """;
+        String withoutOid = """
+                [{"number":1,"title":"a","headRefName":"a","baseRefName":"main","isDraft":false}]
+                """;
+
+        GhCliService.OpenPullRequest carried = assertInstanceOf(GhCliService.PullRequestListing.Listed.class,
+                GhCliService.parsePullRequestListing(withOid)).pullRequests().get(0);
+        GhCliService.OpenPullRequest bare = assertInstanceOf(GhCliService.PullRequestListing.Listed.class,
+                GhCliService.parsePullRequestListing(withoutOid)).pullRequests().get(0);
+
+        assertEquals(Optional.of("5f0e1a3c9b2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f"), carried.baseRefOid());
+        assertEquals(Optional.empty(), bare.baseRefOid());
+    }
+
+    @Test
     void legacyConstructorsMeanNoConflictAndNoFailureSignal() {
         GhCliService.OpenPullRequest seven = new GhCliService.OpenPullRequest(1, "t", "h", "main", false,
                 Optional.empty(), Optional.empty());
@@ -259,7 +277,7 @@ class GhCliPullRequestListingTest {
 
         List<String> calls = Files.readAllLines(receipt);
         assertEquals(List.of("args=pr list --state open --limit 100 --json "
-                + "number,title,headRefName,baseRefName,isDraft,author,url --repo o/r"), calls,
+                + "number,title,headRefName,baseRefName,baseRefOid,isDraft,author,url --repo o/r"), calls,
                 "one light listing call: the heavy badge fields ride the slower badge listing alone");
         GhCliService.OpenPullRequest pr = assertInstanceOf(GhCliService.PullRequestListing.Listed.class, listing)
                 .pullRequests().get(0);
@@ -280,7 +298,7 @@ class GhCliPullRequestListingTest {
         // The query rides --search and the limit stays behind it: the server
         // bounds the matches, not the repository.
         assertEquals(List.of("args=pr list --state open --search login token --limit 100 --json "
-                + "number,title,headRefName,baseRefName,isDraft,author,url --repo o/r"),
+                + "number,title,headRefName,baseRefName,baseRefOid,isDraft,author,url --repo o/r"),
                 Files.readAllLines(receipt));
         assertEquals(9, assertInstanceOf(GhCliService.PullRequestListing.Listed.class, listing)
                 .pullRequests().get(0).number());
@@ -304,7 +322,7 @@ class GhCliPullRequestListingTest {
                 GhCliService.pullRequestDetailWith(gh, dir, Optional.of("o/r"), 500);
 
         assertEquals(List.of("args=pr view 500 --json "
-                + "number,title,headRefName,baseRefName,isDraft,author,url --repo o/r"),
+                + "number,title,headRefName,baseRefName,baseRefOid,isDraft,author,url --repo o/r"),
                 Files.readAllLines(receipt));
         assertEquals(500, answer.orElseThrow().number());
         assertEquals("old", answer.orElseThrow().title());

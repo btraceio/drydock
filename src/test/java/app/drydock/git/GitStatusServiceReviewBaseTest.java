@@ -25,7 +25,7 @@ class GitStatusServiceReviewBaseTest {
     void aBranchCutFromDevelopResolvesToDevelopAndSaysSo() throws Exception {
         Path repo = repoWithDevelopCutBranch();
 
-        ReviewBase base = service.reviewBase(repo, Optional.empty(), "master").get();
+        ReviewBase base = service.reviewBase(repo, repo, Optional.empty(), Optional.empty(), "master").get();
 
         assertEquals("develop", base.ref());
         assertEquals(ReviewBase.Origin.FORKED_FROM, base.origin());
@@ -35,7 +35,7 @@ class GitStatusServiceReviewBaseTest {
     void aDeclaredPullRequestBaseWins() throws Exception {
         Path repo = repoWithDevelopCutBranch();
 
-        ReviewBase base = service.reviewBase(repo, Optional.of("master"), "master").get();
+        ReviewBase base = service.reviewBase(repo, repo, Optional.of("master"), Optional.empty(), "master").get();
 
         assertEquals("master", base.ref());
         assertEquals(ReviewBase.Origin.PULL_REQUEST, base.origin());
@@ -47,7 +47,7 @@ class GitStatusServiceReviewBaseTest {
         Path repo = Files.createTempDirectory("drydock-unborn");
         runGit(repo, "init", "-b", "main");
 
-        ReviewBase base = service.reviewBase(repo, Optional.empty(), "main").get();
+        ReviewBase base = service.reviewBase(repo, repo, Optional.empty(), Optional.empty(), "main").get();
 
         assertEquals("main", base.ref());
         assertEquals(ReviewBase.Origin.DEFAULT_UNMEASURED, base.origin());

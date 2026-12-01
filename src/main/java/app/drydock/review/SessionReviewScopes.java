@@ -217,10 +217,14 @@ public final class SessionReviewScopes {
                 .handle((defaultBranch, failure) -> failure == null ? defaultBranch : Optional.<String>empty())
                 .thenCompose(defaultBranch -> {
                     String fallback = defaultBranch.orElse("main");
-                    return gitStatusService.reviewBase(checkoutRoot,
-                                    pullRequest.map(GhCliService.OpenPullRequest::baseRefName), fallback)
+                    return gitStatusService.reviewBase(repositoryRoot, checkoutRoot,
+                                    pullRequest.map(GhCliService.OpenPullRequest::baseRefName),
+                                    pullRequest.flatMap(GhCliService.OpenPullRequest::baseRefOid),
+                                    fallback)
                             .handle((base, failure) -> failure == null ? base
-                                    : new ReviewBase(fallback, ReviewBase.Origin.DEFAULT_UNMEASURED));
+                                    : new ReviewBase(fallback, pullRequest.isPresent()
+                                            ? ReviewBase.Origin.PULL_REQUEST_FALLBACK
+                                            : ReviewBase.Origin.DEFAULT_UNMEASURED));
                 })
                 .thenApply(base -> {
                     ReviewScope local = registry.mint(ReviewScopeRegistry.spec(
@@ -243,7 +247,7 @@ public final class SessionReviewScopes {
                             .map(open -> registry.mint(ReviewScopeRegistry.spec(
                                     ReviewScope.Kind.PR, repositoryRoot,
                                     Optional.of(checkoutRoot), base.ref(), head, ref,
-                                    session, Optional.of(ReviewBase.Origin.PULL_REQUEST))));
+                                    session, Optional.of(base.origin()))));
                     return new Scopes(local, pr);
                 });
     }

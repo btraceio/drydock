@@ -90,20 +90,30 @@ public final class GhCliService implements AutoCloseable {
      */
     public record OpenPullRequest(int number, String title, String headRefName, String baseRefName,
                                   boolean draft, Optional<String> author, Optional<String> url,
-                                  boolean conflicting, Set<CiFailure> ciFailures) {
+                                  boolean conflicting, Set<CiFailure> ciFailures,
+                                  Optional<String> baseRefOid) {
         public OpenPullRequest {
             Objects.requireNonNull(title, "title");
             Objects.requireNonNull(headRefName, "headRefName");
             Objects.requireNonNull(baseRefName, "baseRefName");
             Objects.requireNonNull(author, "author");
             Objects.requireNonNull(url, "url");
+            Objects.requireNonNull(baseRefOid, "baseRefOid");
             ciFailures = Set.copyOf(ciFailures);
+        }
+
+        /** The shape before the rows carried the base branch's tip commit: not known. */
+        public OpenPullRequest(int number, String title, String headRefName, String baseRefName,
+                               boolean draft, Optional<String> author, Optional<String> url,
+                               boolean conflicting, Set<CiFailure> ciFailures) {
+            this(number, title, headRefName, baseRefName, draft, author, url, conflicting, ciFailures,
+                    Optional.empty());
         }
 
         /** The same row with the conflict and CI signals a badge join supplies. */
         public OpenPullRequest withSignals(boolean conflicting, Set<CiFailure> ciFailures) {
             return new OpenPullRequest(number, title, headRefName, baseRefName, draft, author, url,
-                    conflicting, ciFailures);
+                    conflicting, ciFailures, baseRefOid);
         }
 
         /** The shape before the listing carried CI results: no failure signal. */
@@ -543,7 +553,7 @@ public final class GhCliService implements AutoCloseable {
         List<String> command = new ArrayList<>(List.of(gh.toString(), "pr", "list", "--state", "open"));
         command.addAll(selection);
         command.addAll(List.of("--limit", String.valueOf(PR_LIST_LIMIT),
-                "--json", "number,title,headRefName,baseRefName,isDraft,author,url"));
+                "--json", "number,title,headRefName,baseRefName,baseRefOid,isDraft,author,url"));
         repository.ifPresent(value -> {
             command.add("--repo");
             command.add(value);
@@ -631,7 +641,8 @@ public final class GhCliService implements AutoCloseable {
                             ? Optional.of(u.value()) : Optional.empty();
                     pullRequests.add(new OpenPullRequest(number.asInt(), title.value(),
                             head.value(), base.value(), draft, author, url,
-                            conflictingOf(obj.get("mergeable")), ciFailuresOf(obj.get("statusCheckRollup"))));
+                            conflictingOf(obj.get("mergeable")), ciFailuresOf(obj.get("statusCheckRollup")),
+                            baseRefOidOf(obj)));
                 }
             }
             return new PullRequestListing.Listed(pullRequests);
@@ -639,6 +650,11 @@ public final class GhCliService implements AutoCloseable {
             LOG.log(Level.DEBUG, "Unparseable gh pr list output", e);
             return new PullRequestListing.Failed("gh pr list returned output that could not be parsed");
         }
+    }
+
+    /** The base branch's tip commit, when the row carried it (the light listings do). */
+    private static Optional<String> baseRefOidOf(JsonObject obj) {
+        return obj.get("baseRefOid") instanceof JsonString oid ? Optional.of(oid.value()) : Optional.empty();
     }
 
     /** Looks up one PR by number, including older and fork PRs absent from the branch listing. */
@@ -712,7 +728,7 @@ public final class GhCliService implements AutoCloseable {
             throw new IllegalArgumentException("Use a positive PR number and a valid repository");
         }
         List<String> command = new ArrayList<>(List.of(gh.toString(), "pr", "view", String.valueOf(number),
-                "--json", "number,title,headRefName,baseRefName,isDraft,author,url"));
+                "--json", "number,title,headRefName,baseRefName,baseRefOid,isDraft,author,url"));
         repository.ifPresent(value -> {
             command.add("--repo");
             command.add(value);
