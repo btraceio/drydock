@@ -302,7 +302,8 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         WorkbenchState state = current.state();
         FlowModel.Queue queue = current.queue();
         subject.setText(state == null ? "" : state.subject());
-        meta.setText(state == null ? "" : metaText(state, queue));
+        meta.setText(state == null ? "" : metaText(state, queue)
+                + state.baseNotice().map(notice -> " · " + notice).orElse(""));
         progress.setMaximum(Math.max(1, queue.order().size()));
         progress.setValue(queue.seenCount(current.seen()));
         progressText.setText(progressText(queue, current.seen()));
