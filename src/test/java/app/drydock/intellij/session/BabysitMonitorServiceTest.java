@@ -46,6 +46,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -172,6 +176,132 @@ class BabysitMonitorServiceTest {
         try (Stream<Path> files = Files.list(dir)) {
             return files.filter(file -> file.getFileName().toString().startsWith(watched.toString())).toList();
         }
+    }
+
+    /** Collects the INFO+ messages {@link BabysitMonitorService} logs while the test runs. */
+    private final List<LogRecord> logged = new CopyOnWriteArrayList<>();
+    private Handler logCapture;
+    private Logger monitorLogger;
+    private Level previousLevel;
+
+    @BeforeEach
+    void captureLog() {
+        monitorLogger = Logger.getLogger(BabysitMonitorService.class.getName());
+        logCapture = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel().intValue() >= Level.INFO.intValue()) {
+                    logged.add(record);
+                }
+            }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        previousLevel = monitorLogger.getLevel();
+        monitorLogger.setLevel(Level.ALL);
+        monitorLogger.addHandler(logCapture);
+    }
+
+    @AfterEach
+    void releaseLog() {
+        monitorLogger.removeHandler(logCapture);
+        monitorLogger.setLevel(previousLevel);
+    }
+
+    private long loggedContaining(String text) {
+        return logged.stream().filter(record -> record.getMessage().contains(text)).count();
+    }
+
+    private static Check failing(String name) {
+        return new Check(Check.Kind.CHECK_RUN, name, "COMPLETED", "FAILURE", Optional.of("CI"), Optional.empty());
+    }
+
+    @Test
+    void aBusyWatchedSessionIsLoggedOncePerBusyEpisodeAndAgainForAChangedBatchOrAfterADelivery() {
+        tickWith(open(Mergeable.MERGEABLE));
+        verdict = new Verdict.WatchedBusy();
+        tickWith(open(Mergeable.CONFLICTING));
+        tickWith(open(Mergeable.CONFLICTING));
+        tickWith(open(Mergeable.CONFLICTING));
+        assertEquals(1, loggedContaining("the watched session is busy"), "the same batch logs once");
+
+        // a changed batch is news again, even though the verdict stayed busy
+        tickWith(open(Mergeable.CONFLICTING, failing("test")));
+        tickWith(open(Mergeable.CONFLICTING, failing("test")));
+        assertEquals(2, loggedContaining("the watched session is busy"));
+
+        // delivered, then busy again for a new batch
+        verdict = new Verdict.Allowed(HEAD);
+        tickWith(open(Mergeable.CONFLICTING, failing("test")));
+        assertEquals(2, pointers.size(), "the batch was delivered");
+        verdict = new Verdict.WatchedBusy();
+        tickWith(open(Mergeable.CONFLICTING, failing("test"), failing("lint")));
+        tickWith(open(Mergeable.CONFLICTING, failing("test"), failing("lint")));
+        assertEquals(3, loggedContaining("the watched session is busy"));
+    }
+
+    @Test
+    void aWakeHoldIsLoggedOncePerHoldEpisodeAndAgainForAChangedBatch() {
+        monitor.holdWakes(id -> true);
+        tickWith(open(Mergeable.MERGEABLE));
+        tickWith(open(Mergeable.MERGEABLE));
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(1, loggedContaining("may still belong to a detached watcher"), "the same batch logs once");
+
+        tickWith(open(Mergeable.CONFLICTING));
+        tickWith(open(Mergeable.CONFLICTING));
+        assertEquals(2, loggedContaining("may still belong to a detached watcher"), "a changed batch logs again");
+
+        monitor.holdWakes(id -> false);
+        tickWith(open(Mergeable.CONFLICTING));
+        assertEquals(1, pointers.size(), "released: delivered");
+
+        monitor.holdWakes(id -> true);
+        tickWith(open(Mergeable.MERGEABLE));
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(3, loggedContaining("may still belong to a detached watcher"));
+    }
+
+    @Test
+    void aHeldRunLockIsLoggedOncePerEpisodeAndAgainWhenItIsHeldAnew() throws Exception {
+        tickWith(open(Mergeable.MERGEABLE));
+        try (BabysitLocks.Held held = BabysitLocks.tryLock(BabysitLocks.runLockFile(base, babysitter))
+                .orElseThrow()) {
+            tickWith(open(Mergeable.CONFLICTING));
+            tickWith(open(Mergeable.CONFLICTING));
+            tickWith(open(Mergeable.CONFLICTING));
+        }
+        assertEquals(1, loggedContaining("is still running headlessly"));
+
+        tickWith(open(Mergeable.CONFLICTING));
+        assertEquals(2, pointers.size(), "lock free: delivered");
+        try (BabysitLocks.Held held = BabysitLocks.tryLock(BabysitLocks.runLockFile(base, babysitter))
+                .orElseThrow()) {
+            tickWith(open(Mergeable.MERGEABLE));
+            tickWith(open(Mergeable.MERGEABLE));
+        }
+        assertEquals(2, loggedContaining("is still running headlessly"));
+    }
+
+    @Test
+    void aSkippedWakeIsNotLoggedAtInfoAndADeliveredOneNamesTheBabysitterAndTheEventsOnly() {
+        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+        tickWith(open(Mergeable.MERGEABLE));
+        tickWith(open(Mergeable.CONFLICTING));
+        assertEquals(0, loggedContaining("wake for"), "routine skips stay below INFO");
+
+        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Submitted());
+        tickWith(open(Mergeable.CONFLICTING));
+        List<String> wakes = logged.stream().map(LogRecord::getMessage).filter(m -> m.contains("wake for"))
+                .toList();
+        assertEquals(1, wakes.size(), wakes.toString());
+        assertTrue(wakes.get(0).contains("(babysitter " + babysitter + ")"), wakes.get(0));
+        assertTrue(wakes.get(0).contains("conflict appeared"), wakes.get(0));
+        assertTrue(wakes.get(0).endsWith("delivered"), wakes.get(0));
     }
 
     @Test

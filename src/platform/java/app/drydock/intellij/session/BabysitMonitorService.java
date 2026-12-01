@@ -181,6 +181,21 @@ public final class BabysitMonitorService implements Disposable {
         boolean readOnlySent;
         boolean paused;
         boolean instructionsEnsured;
+        /**
+         * The busy verdict was logged once for this busy episode; a different
+         * verdict, a changed pending batch or a delivery resets it.
+         */
+        boolean busyLogged;
+        /**
+         * The wake hold was logged once for this hold episode; a wake that is
+         * not held, a changed pending batch or a delivery resets it.
+         */
+        boolean heldLogged;
+        /**
+         * The detached run lock's hold was logged once for this episode; a free
+         * lock, a changed pending batch or a delivery resets it.
+         */
+        boolean runLogged;
         /** Restored at {@link #start()}: its first read is a silent baseline, not diffed against a clean one. */
         boolean silentBaseline;
         /** The failed-read streak's delay; a good read resets it. */
@@ -188,6 +203,13 @@ public final class BabysitMonitorService implements Disposable {
         /** The failed-delivery (write check, wake) streak's delay; only a delivered wake resets it. */
         long deliveryBackoffMs;
         long retryAfterMs;
+
+        /** A new or delivered batch earns its skip reasons a fresh log line. */
+        void resetSkipLogs() {
+            busyLogged = false;
+            heldLogged = false;
+            runLogged = false;
+        }
     }
 
     private final Supplier<ApplicationStateStore> stateStore;
@@ -668,7 +690,7 @@ public final class BabysitMonitorService implements Disposable {
             case PrSnapshot.Failed failed -> {
                 track.paused = false;
                 backOffRead(track);
-                LOG.log(Level.DEBUG, () -> "Reading babysat PR #" + pairing.prNumber() + " failed ("
+                LOG.log(Level.INFO, "Reading babysat PR #" + pairing.prNumber() + " failed ("
                         + failed.message() + "); retry in " + track.readBackoffMs + " ms");
             }
             case Snapshot snapshot -> {
@@ -697,6 +719,8 @@ public final class BabysitMonitorService implements Disposable {
         boolean firstRead = track.observation == null;
         if (firstRead && track.silentBaseline) {
             track.observation = Observation.first(snapshot);
+            LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId()
+                    + ": first read after a restore is a silent baseline; it wakes on the next change");
             return;
         }
         Observation previous = !firstRead ? track.observation : Observation.clean(snapshot);
@@ -711,8 +735,14 @@ public final class BabysitMonitorService implements Disposable {
             events.add(BabysitEvent.of(BabysitEvent.Kind.FIRST_STATUS));
         }
         if (!events.isEmpty()) {
+            List<BabysitEvent> before = track.pending;
             track.pending = BabysitMonitorRules.coalesce(track.pending, events);
             track.readOnlySent = false;
+            if (!track.pending.equals(before)) {
+                track.resetSkipLogs();
+            }
+            LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId()
+                    + ": observed " + describe(events) + "; pending " + describe(track.pending));
         }
         if (!track.pending.isEmpty()) {
             deliver(store, current, track, snapshot);
@@ -722,9 +752,17 @@ public final class BabysitMonitorService implements Disposable {
     private void deliver(ApplicationStateStore store, BabysitPairing pairing, Track track, Snapshot snapshot) {
         Verdict verdict = await(guard.check(pairing, snapshot.headRefName(), snapshot.headRefOid()), GUARD_WAIT)
                 .orElseGet(() -> new Verdict.GitFailed("The write check did not complete"));
+        if (!(verdict instanceof Verdict.WatchedBusy)) {
+            track.busyLogged = false;
+        }
         switch (verdict) {
-            case Verdict.WatchedBusy busy -> LOG.log(Level.DEBUG, () -> "The session watched for PR #"
-                    + pairing.prNumber() + " is busy; " + track.pending.size() + " event(s) wait");
+            case Verdict.WatchedBusy busy -> {
+                if (!track.busyLogged) {
+                    LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId()
+                            + ": the watched session is busy; " + track.pending.size() + " event(s) wait");
+                    track.busyLogged = true;
+                }
+            }
             case Verdict.GitFailed failed -> {
                 LOG.log(Level.WARNING, "The write check of babysat PR #" + pairing.prNumber() + " failed: "
                         + failed.message());
@@ -745,6 +783,7 @@ public final class BabysitMonitorService implements Disposable {
                 Optional<WakeOutcome> outcome = wakeWith(store, pairing, track, snapshot, verdict);
                 if (delivered(outcome)) {
                     track.pending = List.of();
+                    track.resetSkipLogs();
                     track.readOnlySent = false;
                     track.deliveryBackoffMs = 0;
                 } else if (failed(outcome)) {
@@ -760,17 +799,25 @@ public final class BabysitMonitorService implements Disposable {
         if (wakesHeld.test(pairing.babysitterId())) {
             // A re-attach has not confirmed that the detached watcher can no
             // longer run this conversation: fail closed, the events wait.
-            LOG.log(Level.DEBUG, () -> "Babysitter " + pairing.babysitterId() + " may still belong to a detached"
-                    + " watcher; not woken");
+            if (!track.heldLogged) {
+                LOG.log(Level.INFO, "Babysitter " + pairing.babysitterId() + " may still belong to a detached"
+                        + " watcher; its " + track.pending.size() + " event(s) wait for the re-attach");
+                track.heldLogged = true;
+            }
             return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY));
         }
+        track.heldLogged = false;
         if (BabysitLocks.isHeld(BabysitLocks.runLockFile(baseDir, pairing.babysitterId()))) {
             // A detached watcher's headless run of this very conversation is
             // still in flight (the IDE restarted under it): never run it twice.
-            LOG.log(Level.INFO, "Babysitter " + pairing.babysitterId() + " is still running headlessly in the"
-                    + " detached watcher; not woken");
+            if (!track.runLogged) {
+                LOG.log(Level.INFO, "Babysitter " + pairing.babysitterId() + " is still running headlessly in the"
+                        + " detached watcher; not woken");
+                track.runLogged = true;
+            }
             return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY));
         }
+        track.runLogged = false;
         Path instructions = BabysitInstructions.fileFor(baseDir, pairing.watchedId(), pairing.prNumber());
         Instant at = Instant.ofEpochMilli(clock.getAsLong());
         Path delta;
@@ -806,9 +853,31 @@ public final class BabysitMonitorService implements Disposable {
                     BabysitState.WATCHING));
         }
         Optional<WakeOutcome> outcome = await(wake, WAKE_WAIT);
-        outcome.ifPresent(result -> LOG.log(Level.DEBUG, () -> "Woke babysitter " + pairing.babysitterId()
-                + " for " + track.pending + ": " + result));
+        String events = describe(track.pending);
+        outcome.ifPresent(result -> logWake(pairing, events, result));
         return outcome;
+    }
+
+    /**
+     * Reports a finished wake attempt: a delivery at INFO, a failure at
+     * WARNING, a routine skip (retried every tick) at DEBUG. Names the pairing
+     * and the event summaries only, never the session record or review text.
+     */
+    private static void logWake(BabysitPairing pairing, String events, WakeOutcome result) {
+        String prefix = "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId() + " (babysitter "
+                + pairing.babysitterId() + "): wake for " + events;
+        switch (result) {
+            case WakeOutcome.Submitted submitted -> LOG.log(Level.INFO, prefix + " delivered");
+            case WakeOutcome.Resumed resumed -> LOG.log(Level.INFO, prefix + " delivered by resuming");
+            case WakeOutcome.Failed failed -> LOG.log(Level.WARNING, prefix + " failed: " + failed.message());
+            case WakeOutcome.Skipped skipped -> LOG.log(Level.DEBUG, () -> prefix + " skipped: " + skipped.reason());
+            case WakeOutcome.Inactive inactive -> LOG.log(Level.DEBUG, () -> prefix + " skipped: no active engagement");
+        }
+    }
+
+    private static String describe(List<BabysitEvent> events) {
+        return events.isEmpty() ? "none"
+                : String.join(", ", events.stream().map(BabysitEvent::describe).toList());
     }
 
     private static boolean failed(Optional<WakeOutcome> outcome) {
