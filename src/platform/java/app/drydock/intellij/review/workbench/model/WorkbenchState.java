@@ -27,6 +27,8 @@ import java.util.Set;
  * @param section  the selected section's key, when it is one of {@code sections}
  * @param outbox   the outbox's session lane
  * @param prDescription the pull request's description, in a pull request review that has one
+ * @param baseNotice a caveat about the review's base branch for the header's meta line, when the
+ *                   base could not be made fresh (a fetch failure); empty when the base is sound
  * @param flow     the flow review's queue over {@code review}, {@code navigator} and {@code sections},
  *                 built with the state
  */
@@ -34,7 +36,8 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
                              ReviewTabModel.Snapshot files, Filter filter, Optional<String> selected,
                              View view, InboxModel.Snapshot inbox, Navigator navigator,
                              SectionsModel.Snapshot sections, Optional<String> section,
-                             OutboxModel.Snapshot outbox, Optional<String> prDescription, FlowModel.Queue flow) {
+                             OutboxModel.Snapshot outbox, Optional<String> prDescription,
+                             Optional<String> baseNotice, FlowModel.Queue flow) {
 
     /** What is being reviewed: a scope that carries a pull request is reviewed as the pull request. */
     public enum Mode {
@@ -75,24 +78,31 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
         Objects.requireNonNull(section, "section");
         Objects.requireNonNull(outbox, "outbox");
         Objects.requireNonNull(prDescription, "prDescription");
+        Objects.requireNonNull(baseNotice, "baseNotice");
         Objects.requireNonNull(flow, "flow");
     }
 
     /** This state with the pull request's description. */
     public WorkbenchState withPrDescription(Optional<String> description) {
         return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
-                section, outbox, description, flow);
+                section, outbox, description, baseNotice, flow);
+    }
+
+    /** This state with {@code notice} as the header's base caveat (empty clears it). */
+    public WorkbenchState withBaseNotice(Optional<String> notice) {
+        return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
+                section, outbox, prDescription, notice, flow);
     }
 
     /** This state with {@code next} as the outbox's session lane. */
     public WorkbenchState withOutbox(OutboxModel.Snapshot next) {
         return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
-                section, next, prDescription, flow);
+                section, next, prDescription, baseNotice, flow);
     }
 
     private WorkbenchState withFlow(FlowModel.Queue queue) {
         return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
-                section, outbox, prDescription, queue);
+                section, outbox, prDescription, baseNotice, queue);
     }
 
     /** The inbox choices a state is built with: which tab, under which scope. */
@@ -159,7 +169,7 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
         Optional<String> section = choice.section().filter(key -> sections.section(key).isPresent());
         WorkbenchState state = new WorkbenchState(subject, mode, review, files, filter, selected, view,
                 InboxModel.snapshot(findings, inbox.tab(), inbox.scope(), selected), navigator, sections, section,
-                OutboxModel.Snapshot.EMPTY, Optional.empty(), FlowModel.Queue.EMPTY);
+                OutboxModel.Snapshot.EMPTY, Optional.empty(), Optional.empty(), FlowModel.Queue.EMPTY);
         return state.withFlow(FlowModel.of(state, approved));
     }
 

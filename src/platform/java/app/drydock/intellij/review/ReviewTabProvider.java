@@ -1172,6 +1172,25 @@ final class ReviewTabProvider {
                 .orElseGet(() -> String.valueOf(scope.diffRoot().getFileName()));
     }
 
+    /** Explains which comparison was used when the declared PR base could not be confirmed. */
+    static Optional<String> baseNoticeOf(ReviewScope scope) {
+        return scope.baseOrigin().flatMap(origin -> switch (origin) {
+            case PULL_REQUEST_STALE -> Optional.of(
+                    "the base branch could not be fetched; the diff is measured against its"
+                            + " last-known state and may include already-merged work");
+            case PULL_REQUEST_PIN_UNREFRESHED -> Optional.of(
+                    "the base branch could not be refreshed; the diff is pinned to the exact listed"
+                            + " pull request commit available locally");
+            case PULL_REQUEST_UNCONFIRMED -> Optional.of(
+                    "the listed pull request base commit is unavailable locally; the diff is measured against "
+                            + scope.base() + " and may not match the pull request");
+            case PULL_REQUEST_FALLBACK -> Optional.of(
+                    "the declared pull request base is unavailable; the diff is measured against "
+                            + scope.base() + " instead and may include already-merged work");
+            case PULL_REQUEST, FORKED_FROM, DEFAULT_UNMEASURED -> Optional.empty();
+        });
+    }
+
     /**
      * The card factory with the scope's triage labels: a pull-request
      * review confirms findings into the posted review ("Confirm"), a local
@@ -1609,7 +1628,8 @@ final class ReviewTabProvider {
                 SectionsModel.approvedDigests(verdicts, base == null ? Optional.empty() : base))
                 .withOutbox(OutboxModel.snapshot(findings, scope.sessionId().isPresent(), scope.pr().isPresent())
                         .withStackedSubPr(stackedSubPr(scope)))
-                .withPrDescription(prDescriptionOf(scope));
+                .withPrDescription(prDescriptionOf(scope))
+                .withBaseNotice(baseNoticeOf(scope));
         workbenchState = state;
         onEdt(() -> {
             if (disposed.get()) {

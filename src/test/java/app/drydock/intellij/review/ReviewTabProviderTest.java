@@ -1,6 +1,7 @@
 package app.drydock.intellij.review;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.git.ReviewBase;
 import app.drydock.git.UnifiedDiff;
 import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.workbench.model.FlowModel;
@@ -706,6 +707,40 @@ class ReviewTabProviderTest {
         assertEquals(WorkbenchState.Mode.LOCAL, ReviewTabProvider.modeOf(local));
         assertEquals(WorkbenchState.Mode.PR, ReviewTabProvider.modeOf(pr));
         assertEquals("PR #12", ReviewTabProvider.subjectOf(pr));
+    }
+
+    @Test
+    void theHeaderDoesNotWarnAboutFreshOrLocalBases() {
+        assertTrue(baseNotice("origin/develop", ReviewBase.Origin.PULL_REQUEST).isEmpty());
+        assertTrue(baseNotice("develop", ReviewBase.Origin.FORKED_FROM).isEmpty());
+    }
+
+    @Test
+    void theHeaderDistinguishesLastKnownStateFromAnExactLocalPin() {
+        String stale = baseNotice("origin/develop", ReviewBase.Origin.PULL_REQUEST_STALE).orElseThrow();
+        assertTrue(stale.contains("last-known state"));
+        assertTrue(stale.contains("may include already-merged work"));
+
+        String pinned = baseNotice("a".repeat(40), ReviewBase.Origin.PULL_REQUEST_PIN_UNREFRESHED).orElseThrow();
+        assertTrue(pinned.contains("pinned to the exact listed"));
+        assertFalse(pinned.contains("last-known state"));
+    }
+
+    @Test
+    void theHeaderNamesTheComparisonWhenTheDeclaredBaseCannotBeUsed() {
+        String fallback = baseNotice("origin/main", ReviewBase.Origin.PULL_REQUEST_FALLBACK).orElseThrow();
+        assertTrue(fallback.contains("declared pull request base is unavailable"));
+        assertTrue(fallback.contains("origin/main instead"));
+        assertFalse(fallback.contains("last-known state"));
+
+        String unconfirmed = baseNotice("origin/develop", ReviewBase.Origin.PULL_REQUEST_UNCONFIRMED).orElseThrow();
+        assertTrue(unconfirmed.contains("commit is unavailable locally"));
+        assertTrue(unconfirmed.contains("origin/develop"));
+    }
+
+    private static Optional<String> baseNotice(String ref, ReviewBase.Origin origin) {
+        return ReviewTabProvider.baseNoticeOf(new ReviewScope("rs_base", ReviewScope.Kind.WORKTREE, ROOT,
+                Optional.of(ROOT), ref, "feature", Optional.empty(), Optional.empty(), Optional.of(origin)));
     }
 
     @Test

@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -352,7 +353,7 @@ class GitStatusServiceTest {
         runGit(repo, "add", "feature.txt");
         commit(repo, "the one commit under review");
 
-        assertEquals("develop", service.reviewBase(repo, Optional.empty(), "master").get().ref());
+        assertEquals("develop", service.reviewBase(repo, repo, Optional.empty(), Optional.empty(), "master").get().ref());
     }
 
     /** A branch cut from the default branch keeps it, even with a develop around. */
@@ -368,7 +369,7 @@ class GitStatusServiceTest {
         runGit(repo, "add", "feature.txt");
         commit(repo, "the one commit under review");
 
-        assertEquals("main", service.reviewBase(repo, Optional.empty(), "main").get().ref());
+        assertEquals("main", service.reviewBase(repo, repo, Optional.empty(), Optional.empty(), "main").get().ref());
     }
 
     /** What GitHub says the branch merges into outranks anything derived locally. */
@@ -384,7 +385,7 @@ class GitStatusServiceTest {
         runGit(repo, "add", "feature.txt");
         commit(repo, "the one commit under review");
 
-        assertEquals("release/2.0", service.reviewBase(repo, Optional.of("release/2.0"), "main").get().ref());
+        assertEquals("release/2.0", service.reviewBase(repo, repo, Optional.of("release/2.0"), Optional.empty(), "main").get().ref());
     }
 
     /**
@@ -404,7 +405,7 @@ class GitStatusServiceTest {
         Path clone = tmp.resolve("clone");
         runGitIn(tmp, "clone", "--quiet", upstream.toString(), clone.toString());
 
-        assertEquals("origin/develop", service.reviewBase(clone, Optional.of("develop"), "main").get().ref());
+        assertEquals("origin/develop", service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "main").get().ref());
     }
 
     /**
@@ -450,7 +451,21 @@ class GitStatusServiceTest {
     void theReviewBaseIsTheRemoteBranchWhenTheLocalCopyIsStale(@TempDir Path tmp) throws Exception {
         Path clone = cloneWithStaleLocalDevelop(tmp);
 
-        assertEquals("origin/develop", service.reviewBase(clone, Optional.empty(), "master").get().ref());
+        assertEquals("origin/develop", service.reviewBase(clone, clone, Optional.empty(), Optional.empty(), "master").get().ref());
+    }
+
+    @Test
+    void aLocalReviewDoesNotRefreshTheDefaultBranch(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        Path upstream = tmp.resolve("upstream");
+        runGit(upstream, "checkout", "master");
+        String before = runGitCapture(clone, "rev-parse", "origin/master").strip();
+        advanceUpstream(upstream);
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.empty(), Optional.empty(), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.FORKED_FROM), base);
+        assertEquals(before, runGitCapture(clone, "rev-parse", "origin/master").strip());
     }
 
     /** The same for a PR's declared base: GitHub diffs against the remote branch, so must this. */
@@ -459,7 +474,215 @@ class GitStatusServiceTest {
             throws Exception {
         Path clone = cloneWithStaleLocalDevelop(tmp);
 
-        assertEquals("origin/develop", service.reviewBase(clone, Optional.of("develop"), "master").get().ref());
+        assertEquals("origin/develop", service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get().ref());
+    }
+
+    /**
+     * The remote-tracking ref is local state: as stale as the last fetch, and
+     * a stale base folds every commit merged upstream since that fetch into
+     * the review. A declared base is therefore fetched first, and -- when the
+     * PR row carries the base branch's tip commit -- pinned to that exact
+     * commit, the one GitHub itself diffs against.
+     */
+    @Test
+    void aLinkedWorktreeReviewFetchesAndPinsTheTipWithoutChangingFetchHead(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        Path checkout = tmp.resolve("worktree");
+        runGit(clone, "worktree", "add", "--detach", checkout.toString(), "HEAD");
+        Path fetchHead = clone.resolve(".git/FETCH_HEAD");
+        String originalFetchHead = Files.readString(fetchHead);
+        String tip = advanceUpstream(tmp.resolve("upstream"));
+
+        ReviewBase base = service.reviewBase(clone, checkout, Optional.of("develop"),
+                Optional.of(tip), "master").get();
+
+        assertEquals(new ReviewBase(tip, ReviewBase.Origin.PULL_REQUEST), base);
+        assertEquals(tip, runGitCapture(clone, "rev-parse", "origin/develop").strip());
+        assertEquals(originalFetchHead, Files.readString(fetchHead));
+    }
+
+    @Test
+    void aRefreshPrefersTheCurrentTrackingTipOverAnOlderListingCommit(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        String listed = runGitCapture(clone, "rev-parse", "origin/develop").strip();
+        String tip = advanceUpstream(tmp.resolve("upstream"));
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"), Optional.of(listed), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST), base);
+        assertEquals(tip, runGitCapture(clone, "rev-parse", base.ref()).strip());
+    }
+
+    /** A fetch that cannot run leaves the last-known ref in place, and the provenance says so. */
+    @Test
+    void anUnfetchablePullRequestBaseDegradesAndSaysSo(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        runGit(clone, "remote", "set-url", "origin", tmp.resolve("gone").toString());
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"),
+                Optional.empty(), "master").get();
+
+        assertEquals("origin/develop", base.ref());
+        assertEquals(ReviewBase.Origin.PULL_REQUEST_STALE, base.origin());
+    }
+
+    @Test
+    void aFailedRefreshStillUsesTheExactLocallyAvailableListingCommit(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        // Distinct from origin/develop, so the assertion distinguishes the pin from last-known state.
+        String listed = runGitCapture(clone, "rev-parse", "origin/develop^").strip();
+        runGit(clone, "remote", "set-url", "origin", tmp.resolve("gone").toString());
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"), Optional.of(listed), "master").get();
+
+        assertEquals(new ReviewBase(listed, ReviewBase.Origin.PULL_REQUEST_PIN_UNREFRESHED), base);
+    }
+
+    @Test
+    void aFailedRefreshIsBackedOffWithoutLosingTheStaleOrigin(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        Path upstream = tmp.resolve("upstream");
+        String before = runGitCapture(clone, "rev-parse", "origin/develop").strip();
+        advanceUpstream(upstream);
+        runGit(clone, "remote", "set-url", "origin", tmp.resolve("gone").toString());
+        service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+        runGit(clone, "remote", "set-url", "origin", upstream.toString());
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST_STALE), base);
+        assertEquals(before, runGitCapture(clone, "rev-parse", "origin/develop").strip());
+    }
+
+    @Test
+    void aFailedRefreshOfAnUnknownDeclaredBranchMarksTheHeuristicFallback(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("no-such-branch"),
+                Optional.empty(), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST_FALLBACK), base);
+    }
+
+    @Test
+    void aRecentSuccessfulFetchIsReusedWithoutEvidenceOfAMissingCommit(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+        String before = runGitCapture(clone, "rev-parse", "origin/develop").strip();
+        advanceUpstream(tmp.resolve("upstream"));
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST), base);
+        assertEquals(before, runGitCapture(clone, "rev-parse", "origin/develop").strip());
+    }
+
+    @Test
+    void aNewlyMissingListedCommitInvalidatesTheRecentSuccess(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+        String tip = advanceUpstream(tmp.resolve("upstream"));
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"), Optional.of(tip), "master").get();
+
+        assertEquals(new ReviewBase(tip, ReviewBase.Origin.PULL_REQUEST), base);
+    }
+
+    @Test
+    void aListedCommitStillMissingAfterRefreshMarksTheTrackingComparisonUnconfirmed(@TempDir Path tmp)
+            throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        service.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master").get();
+        String tip = advanceUpstream(tmp.resolve("upstream"));
+
+        ReviewBase base = service.reviewBase(clone, clone, Optional.of("develop"),
+                Optional.of("1".repeat(tip.length())), "master").get();
+
+        assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST_UNCONFIRMED), base);
+        assertEquals(tip, runGitCapture(clone, "rev-parse", base.ref()).strip(), "a bounded refresh did run");
+    }
+
+    @Test
+    void aSlowReviewRefreshDoesNotHoldATaskLaunchForTheNormalFetchTimeout(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try (GitStatusService slow = new GitStatusService(slowFetchGit(tmp, "develop"), executor)) {
+            CompletableFuture<ReviewBase> review = slow.reviewBase(clone, clone, Optional.of("develop"),
+                    Optional.empty(), "master");
+            awaitSlowFetch(tmp);
+
+            assertTrue(slow.defaultBranchFork(clone, true).get(10, TimeUnit.SECONDS).fetched());
+            assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST_STALE),
+                    review.get(10, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void aReviewUsesLastKnownStateRatherThanWaitingBehindOrRacingAnActiveFetch(@TempDir Path tmp) throws Exception {
+        Path clone = cloneWithStaleLocalDevelop(tmp);
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try (GitStatusService slow = new GitStatusService(slowFetchGit(tmp, "master"), executor)) {
+            CompletableFuture<GitStatusService.DefaultBranchFork> launch = slow.defaultBranchFork(clone, true);
+            awaitSlowFetch(tmp);
+
+            ReviewBase base = slow.reviewBase(clone, clone, Optional.of("develop"), Optional.empty(), "master")
+                    .get(10, TimeUnit.SECONDS);
+
+            assertEquals(new ReviewBase("origin/develop", ReviewBase.Origin.PULL_REQUEST_STALE), base);
+            assertFalse(launch.isDone(), "the task fetch is still holding the lock");
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
+    private static GitExecutableLocator slowFetchGit(Path tmp, String branch) throws IOException {
+        Path wrapper = tmp.resolve("git-wrapper");
+        Files.writeString(wrapper, """
+                #!/bin/sh
+                if [ "$3" = fetch ]; then
+                    case "$*" in
+                        *:refs/remotes/origin/%s) : > "$0.started"; exec sleep 30 ;;
+                    esac
+                fi
+                exec git "$@"
+                """.formatted(branch));
+        Files.setPosixFilePermissions(wrapper, PosixFilePermissions.fromString("rwx------"));
+        return new GitExecutableLocator(wrapper);
+    }
+
+    private static void awaitSlowFetch(Path tmp) throws InterruptedException {
+        Path started = tmp.resolve("git-wrapper.started");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!Files.exists(started) && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertTrue(Files.exists(started), "the slow fetch entered the lock");
+    }
+
+    private static String advanceUpstream(Path upstream) throws IOException, InterruptedException {
+        writeFile(upstream, "upstream-late.txt", "u\n");
+        runGit(upstream, "add", "upstream-late.txt");
+        commit(upstream, "upstream work after the clone's last fetch");
+        return runGitCapture(upstream, "rev-parse", "HEAD").strip();
+    }
+
+    /** A repository with no origin remote has nothing to fetch -- the declared base is not called stale for it. */
+    @Test
+    void aDeclaredPullRequestBaseWithoutAnOriginRemoteIsNotLabeledStale(@TempDir Path repo) throws Exception {
+        initRepo(repo, "main");
+        writeFile(repo, "README.md", "hello\n");
+        runGit(repo, "add", "README.md");
+        commit(repo, "initial commit");
+        runGit(repo, "branch", "develop");
+
+        ReviewBase base = service.reviewBase(repo, repo, Optional.of("develop"),
+                Optional.empty(), "main").get();
+
+        assertEquals("develop", base.ref());
+        assertEquals(ReviewBase.Origin.PULL_REQUEST, base.origin());
     }
 
     /** An unresolvable declared base falls through to the local answer rather than failing the diff. */
@@ -470,7 +693,7 @@ class GitStatusServiceTest {
         runGit(repo, "add", "README.md");
         commit(repo, "initial commit");
 
-        assertEquals("main", service.reviewBase(repo, Optional.of("no-such-branch"), "main").get().ref());
+        assertEquals("main", service.reviewBase(repo, repo, Optional.of("no-such-branch"), Optional.empty(), "main").get().ref());
     }
 
     @Test
