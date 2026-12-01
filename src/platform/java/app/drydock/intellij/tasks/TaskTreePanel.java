@@ -101,6 +101,7 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -259,6 +260,11 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
     private Optional<AddProjectBanner.Added> justAdded = Optional.empty();
     /** The inbox footer's "N quiet repos hidden", which also opens the projects list. */
     private final ActionLink quietProjects = new ActionLink("", (ActionListener) event -> showProjects(true));
+    /**
+     * The Projects header's quick drop: one link that asks once and removes
+     * every stale worktree of every shown project; hidden while none are stale.
+     */
+    private final ActionLink dropStale = new ActionLink("", this::dropStaleWorktrees);
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel cards = new JPanel(cardLayout);
     /** Whether the projects tree, not the inbox, is the card shown. EDT. */
@@ -492,6 +498,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         JPanel treeHeader = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(12), JBUI.scale(4)));
         treeHeader.add(new ActionLink("← Inbox", (ActionListener) event -> showProjects(false)));
         treeHeader.add(new JBLabel("Projects").withFont(JBFont.label().asBold()));
+        dropStale.setVisible(false);
+        treeHeader.add(dropStale);
         treeCard.add(treeHeader, BorderLayout.NORTH);
         JScrollPane treeScroll = ScrollPaneFactory.createScrollPane(tree);
         treeCard.add(treeScroll, BorderLayout.CENTER);
@@ -2191,6 +2199,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         }
         rememberProjectMeta(nodes);
         updateBanner();
+        updateStaleDropLink();
         // Replacing the root is not intent either: whatever expansion
         // events the model swap fires must not touch the records.
         expansions.runProgrammatic(() -> ((DefaultTreeModel) tree.getModel()).setRoot(root));
@@ -2224,6 +2233,20 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
     /** EDT: brings the banner in line with the registration, the dismissal and a just-added project. */
     private void updateBanner() {
         banner.show(AddProjectBanner.state(unregistered(), bannerDismissed, justAdded));
+    }
+
+    /** EDT: the header's quick drop shows only while the shown projects hold stale worktrees. */
+    private void updateStaleDropLink() {
+        int count = TaskTreeModel.staleWorktreesByRoot(displayedTreeNodes).values().stream()
+                .mapToInt(List::size).sum();
+        dropStale.setVisible(count > 0);
+        dropStale.setText(count == 1 ? "Drop 1 stale worktree" : "Drop " + count + " stale worktrees");
+    }
+
+    /** EDT: the header's quick drop — one question, every shown project's stale worktrees. */
+    private void dropStaleWorktrees(ActionEvent event) {
+        TaskActions.confirmAndRemove(project, TaskTreeModel.staleWorktreesByRoot(displayedTreeNodes), true,
+                this::worktreesRemoved);
     }
 
     /** The add-project banner. */

@@ -714,10 +714,17 @@ final class TaskActions {
     /** EDT entry point shared by the action and the stale row's visible link. */
     static void confirmAndRemove(Project project, Path root, List<IdleWorktree> targets, boolean staleOnly,
                                  TaskTreePanel.WorktreeRemovalUi removalUi) {
-        String question = removalQuestion(targets.size(), staleOnly);
+        confirmAndRemove(project, Map.of(root, targets), staleOnly, removalUi);
+    }
+
+    /** EDT entry point for a removal spanning several projects: one question, one background task. */
+    static void confirmAndRemove(Project project, Map<Path, List<IdleWorktree>> targets, boolean staleOnly,
+                                 TaskTreePanel.WorktreeRemovalUi removalUi) {
+        int count = targets.values().stream().mapToInt(List::size).sum();
+        String question = removalQuestion(count, staleOnly);
         if (Messages.showOkCancelDialog(project, question, "Remove Worktrees",
-                removalButton(targets.size()), "Cancel", AllIcons.General.Warning) == Messages.OK) {
-            removeInBackground(project, root, targets, removalUi);
+                removalButton(count), "Cancel", AllIcons.General.Warning) == Messages.OK) {
+            removeInBackground(project, targets, removalUi);
         }
     }
 
@@ -785,7 +792,7 @@ final class TaskActions {
         return count == 1 ? "Remove" : "Remove " + count;
     }
 
-    private static void removeInBackground(Project project, Path root, List<IdleWorktree> targets,
+    private static void removeInBackground(Project project, Map<Path, List<IdleWorktree>> targets,
                                            TaskTreePanel.WorktreeRemovalUi removalUi) {
         ProgressManager.getInstance().run(new Task.Backgroundable(project, "Removing worktrees…", false) {
             @Override
@@ -800,33 +807,41 @@ final class TaskActions {
                         .map(row -> row.id().toString())
                         .collect(Collectors.toUnmodifiableSet());
                 try (WorktreeService worktrees = new WorktreeService()) {
-                    for (int i = 0; i < targets.size(); i++) {
-                        IdleWorktree target = targets.get(i);
-                        indicator.setText("Removing " + target.branch());
-                        indicator.setFraction((double) i / targets.size());
-                        // T41: claim AFTER the confirmation, recheck under the
-                        // claim, delete only when no live dependent session
-                        // uses the path; a refusal keeps the folder and is
-                        // shown with the other failures.
-                        try (TaskWorktreeUse.RemovalClaim claim = TaskWorktreeUse.claimRemoval(
-                                target.worktree(), "standalone worktree removal")) {
-                            Optional<String> refusal = TaskWorktreeUse.guard(storeRoot, target.worktree(),
-                                    liveSessions);
-                            if (refusal.isPresent()) {
-                                failures.add(target.branch() + ": " + refusal.get());
-                                continue;
+                    int done = 0;
+                    int total = targets.values().stream().mapToInt(List::size).sum();
+                    removal:
+                    for (Map.Entry<Path, List<IdleWorktree>> entry : targets.entrySet()) {
+                        Path root = entry.getKey();
+                        for (IdleWorktree target : entry.getValue()) {
+                            indicator.setText("Removing " + target.branch());
+                            indicator.setFraction((double) done / total);
+                            done++;
+                            // T41: claim AFTER the confirmation, recheck under the
+                            // claim, delete only when no live dependent session
+                            // uses the path; a refusal keeps the folder and is
+                            // shown with the other failures.
+                            try (TaskWorktreeUse.RemovalClaim claim = TaskWorktreeUse.claimRemoval(
+                                    target.worktree(), "standalone worktree removal")) {
+                                Optional<String> refusal = TaskWorktreeUse.guard(storeRoot, target.worktree(),
+                                        liveSessions);
+                                if (refusal.isPresent()) {
+                                    failures.add(target.branch() + ": " + refusal.get());
+                                    continue;
+                                }
+                                // The confirmation explicitly accepts discarded
+                                // local changes. Branches intentionally survive.
+                                worktrees.removeDiscardingChanges(root, target.worktree(), Optional.empty())
+                                        .get(REMOVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                                removed.add(target.worktree());
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                                failures.add(target.branch() + ": interrupted");
+                                // An interrupt stops the whole drop; the
+                                // already-removed ones still converge below.
+                                break removal;
+                            } catch (ExecutionException | TimeoutException | RuntimeException ex) {
+                                failures.add(target.branch() + ": " + WorktreeErrors.visibleMessage(ex));
                             }
-                            // The confirmation explicitly accepts discarded
-                            // local changes. Branches intentionally survive.
-                            worktrees.removeDiscardingChanges(root, target.worktree(), Optional.empty())
-                                    .get(REMOVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                            removed.add(target.worktree());
-                        } catch (InterruptedException ex) {
-                            Thread.currentThread().interrupt();
-                            failures.add(target.branch() + ": interrupted");
-                            break;
-                        } catch (ExecutionException | TimeoutException | RuntimeException ex) {
-                            failures.add(target.branch() + ": " + WorktreeErrors.visibleMessage(ex));
                         }
                     }
                 } finally {

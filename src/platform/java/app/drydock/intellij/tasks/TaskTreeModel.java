@@ -512,6 +512,39 @@ public final class TaskTreeModel {
     }
 
     /**
+     * Every stale worktree row the shown projects carry, keyed by each
+     * project's main root — the shape the removal flow needs, since a
+     * worktree is removed under its own project's root. Only the Worktrees
+     * section's stale group counts: its entries are unlocked, unopened and
+     * past the stale threshold, so every one of them is removable. Pure.
+     */
+    public static Map<Path, List<IdleWorktree>> staleWorktreesByRoot(List<TaskNode> nodes) {
+        Map<Path, List<IdleWorktree>> byRoot = new LinkedHashMap<>();
+        for (TaskNode node : nodes) {
+            if (node instanceof ProjectRow row) {
+                List<IdleWorktree> stale = new ArrayList<>();
+                collectStale(row.children(), stale);
+                if (!stale.isEmpty()) {
+                    byRoot.put(row.project().root(), stale);
+                }
+            }
+        }
+        return byRoot;
+    }
+
+    private static void collectStale(List<TaskNode> nodes, List<IdleWorktree> out) {
+        for (TaskNode node : nodes) {
+            if (node instanceof Section section && section.kind() == SectionKind.WORKTREES) {
+                section.children().forEach(child -> {
+                    if (child instanceof StaleWorktrees stale) {
+                        out.addAll(stale.worktrees());
+                    }
+                });
+            }
+        }
+    }
+
+    /**
      * Removes worktree rows from an already-built model. This is the fast UI
      * acknowledgement after git confirms deletion; a full rebuild still
      * follows to reconcile the model with disk.
