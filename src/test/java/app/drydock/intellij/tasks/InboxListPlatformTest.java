@@ -220,6 +220,26 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         return icons;
     }
 
+    /** Every label tooltip in the rendered row, hidden labels included: a hidden mark must not keep a stale one. */
+    private List<String> renderedTooltips(int index) {
+        Component rendered = list.getCellRenderer().getListCellRendererComponent(list, list.entries().get(index),
+                index, false, false);
+        List<String> tooltips = new ArrayList<>();
+        allTooltips(rendered, tooltips);
+        return tooltips;
+    }
+
+    private static void allTooltips(Component component, List<String> tooltips) {
+        if (component instanceof JLabel label && label.getToolTipText() != null) {
+            tooltips.add(label.getToolTipText());
+        }
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                allTooltips(child, tooltips);
+            }
+        }
+    }
+
     private static void visibleIcons(Component component, List<Icon> icons) {
         if (!component.isVisible()) {
             return;
@@ -718,6 +738,36 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         list.show(inboxOf(unknown), false);
         assertEquals(List.of("Unknown model", "not shown · ", "Claude", "alpha"),
                 renderedLabels(indexOf("Unknown model")));
+    }
+
+    public void testAnEvalSessionRowWearsTheFlaskOnItsMetaLineAndItsTooltipNamesIt() throws Exception {
+        DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
+        TaskRow base = running("Eval run", NOW);
+        TaskRow eval = new TaskRow(base.session().withEvalMode(true), base.activity(), base.running(),
+                base.branch(), base.placement(), base.readOnly(), base.folderMissing(), base.resumable());
+        list.show(inboxOf(eval), false);
+
+        List<Icon> evalIcons = renderedIcons(indexOf("Eval run"));
+        int flask = evalIcons.indexOf(TaskTreeRenderer.EVAL_ICON);
+        int harness = evalIcons.indexOf(TaskTreeRenderer.agentIcon(eval.session().agentKind()));
+        assertTrue("an eval session's meta line wears the flask: " + evalIcons, flask >= 0);
+        assertTrue("the harness mark rides the meta line: " + evalIcons, harness >= 0);
+        assertTrue("an eval session's meta line wears the flask before its harness mark: " + evalIcons,
+                flask < harness);
+        assertTrue("the flask carries its own tooltip",
+                renderedTooltips(indexOf("Eval run")).contains("Eval mode"));
+        assertTrue("the tooltip names the eval mode: " + InboxList.tooltip(itemOf("Eval run"), NOW),
+                InboxList.tooltip(itemOf("Eval run"), NOW).contains("eval mode"));
+
+        // An ordinary row wears no flask, and its tooltip names no mode.
+        list.show(inboxOf(base), false);
+        assertFalse("an ordinary session's meta line wears no flask",
+                renderedIcons(indexOf("Eval run")).contains(TaskTreeRenderer.EVAL_ICON));
+        assertFalse("an ordinary row clears the flask's tooltip instead of leaking the last row's: "
+                        + renderedTooltips(indexOf("Eval run")),
+                renderedTooltips(indexOf("Eval run")).contains("Eval mode"));
+        assertFalse("an ordinary session's tooltip names no mode: " + InboxList.tooltip(itemOf("Eval run"), NOW),
+                InboxList.tooltip(itemOf("Eval run"), NOW).contains("eval mode"));
     }
 
     public void testTheHoverTooltipReadsTheSameClockAsTheMetaLine() throws Exception {
