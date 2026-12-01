@@ -13,6 +13,7 @@
 //                                            configures this task as a
 //                                            platform test
 
+import java.io.File
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
@@ -23,11 +24,73 @@ plugins {
 group = "io.btrace"
 // Release builds override via -Pversion (CI derives it from the pushed v* tag
 // so the artifact never has to be rebuilt to change its version); the
-// fallback keeps day-to-day local builds at a stable version.
+// fallback is a development version carrying git provenance (see below).
 // gradleProperty (NOT findProperty): findProperty("version") also resolves
 // the project's intrinsic version property, which is still "unspecified" at
 // this line -- it turned every descriptor's <version> into nothing.
-version = providers.gradleProperty("version").getOrElse("0.1.0")
+//
+// Resolved once, to a String: project.version and the task inputs below share
+// that exact value, so a git state that changes mid-build cannot make them
+// disagree.
+val devVersion: String = providers.gradleProperty("version").orElse(providers.provider {
+    // Dev builds (no -Pversion) carry git provenance: 0.1.0+<short-hash>[.dirty],
+    // so an installed plugin identifies the exact build it came from. Release
+    // builds keep the exact tag version -- a wire contract, not a style choice:
+    // the gh-pages publish job refuses to publish a version that does not
+    // increase over the one already on the update site, and updatePlugins.xml
+    // carries whatever string this version becomes.
+    // Semver build metadata is a dot-separated list of identifiers, so "dirty"
+    // is its own identifier after the hash. Dirty means tracked modifications,
+    // or untracked non-ignored files in the packaged source and resource
+    // directories (a new plugin class ships in the zip even though no commit
+    // has it); other scratch files and untracked build outputs must not taint
+    // every local build's version.
+    val base = "0.1.0"
+    val checkout = rootDir.canonicalFile
+    // Runs git from the Gradle root. A failed command (no git, no commits)
+    // yields null, which every caller below treats as "no usable provenance".
+    fun git(vararg args: String): String? = try {
+        providers.exec {
+            commandLine("git", *args)
+            workingDir = checkout
+        }.standardOutput.asText.get().trim()
+    } catch (e: Exception) {
+        null
+    }
+    // git searches parent directories for a repository: a source archive
+    // unpacked inside some other checkout would otherwise be stamped with
+    // that checkout's HEAD. Only a repository whose top level is this build's
+    // root counts (a linked worktree has a .git file, but the same top level).
+    val topLevel = git("rev-parse", "--show-toplevel")
+    if (topLevel == null || File(topLevel).canonicalFile != checkout) {
+        return@provider base
+    }
+    val hash = git("rev-parse", "--short", "HEAD")?.takeIf { it.isNotEmpty() }
+        ?: return@provider base
+    val tracked = git("status", "--porcelain", "--untracked-files=no")
+        ?: return@provider base
+    val untracked = git("ls-files", "--others", "--exclude-standard", "--", "src/platform", "src/main")
+        ?: return@provider base
+    val dirty = tracked.isNotEmpty() || untracked.isNotEmpty()
+    "$base+$hash${if (dirty) ".dirty" else ""}"
+}).get()
+version = devVersion
+
+// The version feeds patchPluginXml (which stamps the descriptor that goes into
+// the zip) but is NOT a declared input of that task: without this, a new commit
+// changes the version while Gradle's up-to-date checks keep the previously
+// stamped descriptor and the plugin ships under a version whose hash is stale.
+// Anchored on the stamping task itself; the copies of its output into the
+// main and test resources are anchored too. Jar and zip names embed the
+// version, so the packaging tasks already rebuild.
+tasks.named("patchPluginXml") {
+    inputs.property("drydockVersion", devVersion)
+}
+listOf("processResources", "processTestResources").forEach { name ->
+    tasks.named(name) {
+        inputs.property("drydockVersion", devVersion)
+    }
+}
 
 java {
     toolchain {

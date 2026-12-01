@@ -101,10 +101,10 @@ class TaskTreeRemoteRevealTest {
         // feature that grows it bumps this baseline deliberately, never silently.
         // The panel is a reviewability budget (per-source cap discipline): every
         // feature that grows it bumps this baseline deliberately, never silently.
-        // 2,972 / 147,040: the Q&A selection guard and the Stop Q&A toolbar/menu
-        // action (this branch) on top of the bulk-mirror menu from #183 and the
-        // backlog rows from #180.
-        assertTrue(Files.readAllLines(panel).size() <= 2_972, "line baseline 2,972");
-        assertTrue(Files.size(panel) <= 147_040, "byte baseline 147,040");
+        // 2,988 / 147,563: the plugin-version footer hook (this branch) on top of
+        // the Q&A selection guard and the Stop Q&A toolbar/menu action, the
+        // bulk-mirror menu from #183 and the backlog rows from #180.
+        assertTrue(Files.readAllLines(panel).size() <= 2_988, "line baseline 2,988");
+        assertTrue(Files.size(panel) <= 147_563, "byte baseline 147,563");
     }
 }

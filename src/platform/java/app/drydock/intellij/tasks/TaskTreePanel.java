@@ -88,6 +88,7 @@ import com.intellij.util.ui.StatusText;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
@@ -431,6 +432,21 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * repository per root wins, as the previous stream's findFirst() did.
      */
     private volatile Map<Path, RepositoryId> repositoryIdsByRoot = Map.of();
+
+    /**
+     * Shows {@code footer} under the panel's content; null leaves it as is.
+     * The footer lives inside the panel so the panel remains the root of the
+     * tool window content.
+     */
+    public void footer(@Nullable JComponent footer) {
+        if (footer == null) {
+            return;
+        }
+        JPanel body = new JPanel(new BorderLayout());
+        body.add(cards, BorderLayout.CENTER);
+        body.add(footer, BorderLayout.SOUTH);
+        setContent(body);
+    }
 
     public TaskTreePanel(Project project) {
         super(true, true);
