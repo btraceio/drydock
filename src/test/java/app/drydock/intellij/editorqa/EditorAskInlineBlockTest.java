@@ -1,6 +1,9 @@
 package app.drydock.intellij.editorqa;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.time.Instant;
@@ -14,6 +17,7 @@ import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
@@ -25,6 +29,9 @@ import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
 import com.intellij.openapi.actionSystem.KeyboardShortcut;
 import com.intellij.openapi.actionSystem.impl.ActionButton;
+import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.ui.JBMenuItem;
+import com.intellij.openapi.ui.JBPopupMenu;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextArea;
@@ -176,6 +183,101 @@ public class EditorAskInlineBlockTest extends BasePlatformTestCase {
         assertNotNull(title);
         assertEquals(tooltip, title.getToolTipText());
         shell.dispose();
+    }
+
+    public void testMessageBodiesOfferCopyPopupAndPerMessageCopyButton() throws Exception {
+        try (EditorAskUiModel model = new EditorAskUiModel(SwingUtilities::invokeLater, 0)) {
+            var block = new EditorAskInlineBlock("Ask Agent \u00b7 A.java:2", ROOT, model,
+                    q -> {
+                        throw new AssertionError("the copy test must not submit");
+                    }, id -> { }, () -> { });
+            try {
+                block.seed(record("Why?", 1).answered("Because it is safe.", Instant.EPOCH));
+                var body = area(block, "Agent message");
+                var popup = (JBPopupMenu) body.getComponentPopupMenu();
+                assertNotNull("the message text offers a right-click menu", popup);
+                var copyItem = menuItem(popup, EditorAskThreadView.COPY);
+                assertNotNull("the menu copies", copyItem);
+                var selectAllItem = menuItem(popup, EditorAskThreadView.SELECT_ALL);
+                assertNotNull("the menu selects all", selectAllItem);
+
+                // no selection: Copy takes the whole message
+                body.setCaretPosition(0);
+                copyItem.doClick();
+                assertEquals("Because it is safe.", clipboard());
+
+                // a selection: Copy takes exactly the selection
+                body.select(8, 10);
+                copyItem.doClick();
+                assertEquals("it", clipboard());
+
+                // Select All replaces a partial selection with the whole message
+                selectAllItem.doClick();
+                assertEquals("Because it is safe.", body.getSelectedText());
+
+                // the per-message button copies the whole message in one click
+                var card = body.getParent();
+                var heading = (JPanel) ((BorderLayout) card.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+                var button = UIUtil.uiTraverser(heading).filter(ActionButton.class).toList().getFirst();
+                // Under the IDE's help-tooltip mode ActionButton routes tooltips through HelpTooltip,
+                // so the component's tooltip property reads null; the action's description is the source.
+                assertEquals(EditorAskThreadView.COPY_MESSAGE_TOOLTIP,
+                        button.getAction().getTemplatePresentation().getDescription());
+                assertEquals(EditorAskThreadView.COPY_MESSAGE_ACCESSIBLE,
+                        button.getAccessibleContext().getAccessibleName());
+                var feedback = UIUtil.uiTraverser(heading).filter(JLabel.class).toList().stream()
+                        .filter(l -> EditorAskThreadView.COPIED_ACKNOWLEDGMENT.equals(
+                                l.getAccessibleContext().getAccessibleName()))
+                        .findFirst().orElseThrow();
+                assertEquals("the acknowledgment starts blank", "", feedback.getText());
+                var reserved = feedback.getPreferredSize();
+                assertTrue("the blank acknowledgment still reserves its slot", reserved.width > 0);
+                heading.setSize(300, heading.getPreferredSize().height);
+                layoutTree(heading);
+                var slotBounds = button.getParent().getBounds();
+                var buttonAt = SwingUtilities.convertPoint(button.getParent(), button.getLocation(), heading);
+                body.setCaretPosition(0);
+                button.click();
+                assertEquals("Because it is safe.", clipboard());
+
+                // the click acknowledges itself in the reserved slot, without moving the heading
+                assertEquals("the click shows the Copied acknowledgment", EditorAskThreadView.COPIED, feedback.getText());
+                assertTrue("the acknowledgment stays laid out", feedback.isVisible());
+                assertEquals("the shown acknowledgment fits the reserved slot", reserved, feedback.getPreferredSize());
+                layoutTree(heading);
+                assertEquals("showing the acknowledgment does not resize the heading's copy slot", slotBounds,
+                        button.getParent().getBounds());
+                assertEquals("showing the acknowledgment does not move the copy button", buttonAt,
+                        SwingUtilities.convertPoint(button.getParent(), button.getLocation(), heading));
+                await(() -> feedback.getText().isEmpty());
+                assertEquals("the acknowledgment clears itself", "", feedback.getText());
+                assertEquals("the cleared acknowledgment keeps its slot", reserved, feedback.getPreferredSize());
+            } finally {
+                block.dispose();
+            }
+        }
+    }
+
+    private static void layoutTree(Container container) {
+        container.doLayout();
+        for (Component child : container.getComponents()) {
+            if (child instanceof Container nested) {
+                layoutTree(nested);
+            }
+        }
+    }
+
+    private static JBMenuItem menuItem(JBPopupMenu popup, String text) {
+        for (Component item : popup.getComponents()) {
+            if (item instanceof JBMenuItem mi && text.equals(mi.getText())) {
+                return mi;
+            }
+        }
+        return null;
+    }
+
+    private static String clipboard() throws Exception {
+        return CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor);
     }
 
     public void testShortThreadFitsInsteadOfJumpingToTheEnd() {
