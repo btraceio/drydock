@@ -125,6 +125,9 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
     /** A flagged session row's follow-up mark; dark variant: {@code flagged_dark.svg}. */
     static final Icon FLAGGED_ICON = IconLoader.getIcon("/icons/flagged.svg", TaskTreeRenderer.class);
 
+    /** An eval session's flask mark; dark variant: {@code eval_dark.svg}. */
+    static final Icon EVAL_ICON = IconLoader.getIcon("/icons/eval.svg", TaskTreeRenderer.class);
+
     /**
      * Whether a click on a row with a link acts: only the primary button, a
      * single click only on the link text, and a double-click anywhere on the

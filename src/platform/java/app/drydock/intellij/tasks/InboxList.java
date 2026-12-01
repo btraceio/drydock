@@ -78,7 +78,9 @@ import java.util.function.Supplier;
  * to the owner, the window tag names a running session's other window, the
  * flag pennant marks a flagged row the Running section shows, and the meta
  * line carries the harness glyph and the model the transcript's tail last
- * named. A double-click or Enter activates the row. EDT only.
+ * named. A session routed to the eval account wears the flask mark between
+ * its where-text and its harness glyph, and its tooltip names "eval mode".
+ * A double-click or Enter activates the row. EDT only.
  */
 final class InboxList extends JBList<InboxList.Entry> {
 
@@ -578,7 +580,7 @@ final class InboxList extends JBList<InboxList.Entry> {
 
     /**
      * The row's tooltip: what the row no longer shows inline. A session: where
-     * it runs, its agent, model and age, read-only and missing-folder marks,
+     * it runs, its agent, model and age, read-only, eval-mode and missing-folder marks,
      * its branch's pull request, the issues its tasks are mirrored into, and
      * the started tasks it carries. A task: its id, state, age, staleness,
      * blockers and sessions, its plan's progress, its mirrors and its pull
@@ -603,6 +605,9 @@ final class InboxList extends JBList<InboxList.Entry> {
                 model.ifPresent(id -> text.append(" · model ").append(id));
                 if (task.readOnly()) {
                     text.append(" · read-only");
+                }
+                if (task.session().evalMode()) {
+                    text.append(" · eval mode");
                 }
                 if (task.folderMissing()) {
                     text.append(" · folder missing");
@@ -818,6 +823,8 @@ final class InboxList extends JBList<InboxList.Entry> {
          */
         private final Box meta = Box.createHorizontalBox();
         private final JBLabel metaBefore = new JBLabel();
+        /** The eval mark: a session on the eval account wears the flask before its harness mark. */
+        private final JBLabel metaEval = new JBLabel();
         private final JBLabel metaMark = new JBLabel();
         private final JBLabel metaAgent = new JBLabel();
         /** The babysitting engagement chip, in the editor's monospace so it reads as machine state. */
@@ -850,15 +857,18 @@ final class InboxList extends JBList<InboxList.Entry> {
             flagTag.setFont(JBUI.Fonts.smallFont());
             meta.setOpaque(false);
             metaBefore.setFont(JBUI.Fonts.smallFont());
+            metaEval.setFont(JBUI.Fonts.smallFont());
             metaMark.setFont(JBUI.Fonts.smallFont());
             // An icon-only mark: its text must stay null, or it renders as an
             // empty text label beside the glyph.
+            metaEval.setText(null);
             metaMark.setText(null);
             metaAgent.setFont(JBUI.Fonts.smallFont());
             // The meta line sits under the title's text, so it indents past
             // the row's leading status dot and the title's icon-text gap.
             meta.setBorder(BorderFactory.createEmptyBorder(0, 16 + JBUI.scale(6), 0, 0));
             meta.add(metaBefore);
+            meta.add(metaEval);
             meta.add(metaMark);
             meta.add(metaAgent);
             // The small font's size is already scaled; only the family changes.
@@ -1025,6 +1035,13 @@ final class InboxList extends JBList<InboxList.Entry> {
                                 Duration.between(task.session().lastOpenedAt(), clock.get()));
                         metaBefore.setVisible(!parts.before().isEmpty());
                         metaBefore.setText(parts.before());
+                        boolean eval = task.session().evalMode();
+                        metaEval.setVisible(eval);
+                        // An absent mark clears both icon and tooltip — one
+                        // shared renderer paints every row, and a stale
+                        // tooltip would leak onto the next row hovered.
+                        metaEval.setIcon(eval ? TaskTreeRenderer.EVAL_ICON : null);
+                        metaEval.setToolTipText(eval ? "Eval mode" : null);
                         metaMark.setIcon(task.session().status() == SessionStatus.UNSUPPORTED_AGENT
                                 ? null : TaskTreeRenderer.agentIcon(task.session().agentKind()));
                         metaAgent.setText(parts.agent() + parts.after());
