@@ -1,6 +1,8 @@
 <idea-plugin>
     <id>io.btrace.drydock</id>
     <name>Drydock</name>
+    <!-- Placeholder: patchPluginXml stamps the build's real version over it. -->
+    <version>0.1.0</version>
     <vendor>Jaroslav Bachorik</vendor>
     <description><![CDATA[
         Runs agent CLI sessions (Claude, Codex, pi) against git worktrees from
