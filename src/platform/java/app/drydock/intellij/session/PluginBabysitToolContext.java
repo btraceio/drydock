@@ -9,6 +9,7 @@ import app.drydock.babysit.Escalation;
 import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.Repository;
 import app.drydock.git.GhCiRerunService;
 import app.drydock.git.GhCliService;
@@ -23,6 +24,7 @@ import app.drydock.intellij.agent.AgentExecution;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
 import app.drydock.intellij.session.DrydockSessionService.BabysitStartRefusedException;
 import app.drydock.intellij.startup.DrydockStartupActivity;
+import app.drydock.intellij.tasks.AssignedPullRequestStart;
 import app.drydock.intellij.tasks.SessionPullRequestLookup;
 import app.drydock.mcp.BabysitToolContext;
 import app.drydock.projects.SharedProject;
@@ -39,6 +41,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -51,7 +54,10 @@ import java.util.function.Supplier;
  * DrydockSessionsListener#publishChanged()}.
  *
  * <p>What it relies on: the caller's PR comes from the session tree's own
- * join ({@link SessionPullRequestLookup}), and the start is {@link
+ * join ({@link SessionPullRequestLookup}), or -- for a session with an
+ * explicitly assigned PR -- from the assignment, read by number in the
+ * session's own repository and accepted only when it is the assigned PR
+ * ({@link AssignedPullRequestStart}, the tree's own rule), and the start is {@link
  * DrydockSessionService#startBabysitter} of the project whose console hosts
  * the caller -- the same routing {@code session_rename} uses. The watched
  * session of a rerun or an escalation is always the pairing's.</p>
@@ -71,6 +77,17 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
     private final WorktreeService worktrees;
     private final GhCiRerunService reruns;
     private final PrMonitorRead prReads;
+    private final AssignedRead assignedReads;
+
+    /**
+     * The assigned PR's by-number read: {@link
+     * GhCliService#sameRepositoryPullRequest} in production, so a fork head
+     * reads as empty.
+     */
+    @FunctionalInterface
+    interface AssignedRead {
+        CompletableFuture<Optional<BranchPullRequest>> read(Path root, Optional<String> repository, int number);
+    }
 
     /**
      * Production wiring: the services ride {@code executor} (owned by the
@@ -89,6 +106,15 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
                              Function<ManagedSessionId, Optional<DrydockSessionService>> sessionsHosting,
                              GhCliService github, WorktreeService worktrees, GhCiRerunService reruns,
                              PrMonitorRead prReads) {
+        this(stateStore, executor, baseDir, projects, sessionsHosting, github, worktrees, reruns, prReads,
+                github::sameRepositoryPullRequest);
+    }
+
+    PluginBabysitToolContext(Supplier<ApplicationStateStore> stateStore, ExecutorService executor, Path baseDir,
+                             Supplier<List<SharedProject>> projects,
+                             Function<ManagedSessionId, Optional<DrydockSessionService>> sessionsHosting,
+                             GhCliService github, WorktreeService worktrees, GhCiRerunService reruns,
+                             PrMonitorRead prReads, AssignedRead assignedReads) {
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.baseDir = Objects.requireNonNull(baseDir, "baseDir");
@@ -98,6 +124,7 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
         this.worktrees = Objects.requireNonNull(worktrees, "worktrees");
         this.reruns = Objects.requireNonNull(reruns, "reruns");
         this.prReads = Objects.requireNonNull(prReads, "prReads");
+        this.assignedReads = Objects.requireNonNull(assignedReads, "assignedReads");
     }
 
     private static Optional<DrydockSessionService> sessionsHosting(ManagedSessionId id) {
@@ -109,26 +136,38 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
 
     @Override
     public CompletableFuture<PullRequestLookup> openPullRequestOf(ManagedSessionId caller) {
-        return CompletableFuture.supplyAsync(() -> lookup(caller), executor);
+        return CompletableFuture.supplyAsync(() -> lookup(caller), executor)
+                .thenCompose(lookup -> lookup);
     }
 
-    /** Blocking: one git probe and one gh listing. */
-    private PullRequestLookup lookup(ManagedSessionId caller) {
-        ManagedAgentSession session = stateStore.get().state().sessions().stream()
+    /**
+     * Runs on the executor. A branch-joined session blocks here (one git
+     * probe and one gh listing); an assigned PR's read is chained, never
+     * joined on this thread -- it rides the same executor.
+     */
+    private CompletableFuture<PullRequestLookup> lookup(ManagedSessionId caller) {
+        ApplicationState state = stateStore.get().state();
+        ManagedAgentSession session = state.sessions().stream()
                 .filter(candidate -> candidate.id().equals(caller))
                 .findFirst().orElse(null);
         if (session == null) {
-            return new PullRequestLookup.NotFound(BabysitStartRefusal.WATCHED_UNKNOWN.message());
+            return notFound(BabysitStartRefusal.WATCHED_UNKNOWN.message());
         }
         if (session.workspaceBox().isPresent()) {
-            return new PullRequestLookup.NotFound(BabysitStartRefusal.WATCHED_REMOTE.message());
+            return notFound(BabysitStartRefusal.WATCHED_REMOTE.message());
         }
         if (session.targetPullRequest().isPresent()) {
-            return new PullRequestLookup.NotFound("This session targets " + session.targetPullRequest().get().url()
-                    + " explicitly; a babysitter watches the pull request a session's own branch publishes,"
-                    + " and the MCP start does not resolve one for a targeted session -- ask the human to start"
-                    + " it from the Drydock UI.");
+            return assignedPullRequestOf(state, session, session.targetPullRequest().get());
         }
+        return CompletableFuture.completedFuture(branchPullRequestOf(session));
+    }
+
+    private static CompletableFuture<PullRequestLookup> notFound(String message) {
+        return CompletableFuture.completedFuture(new PullRequestLookup.NotFound(message));
+    }
+
+    /** Blocking: one git probe and one gh listing. */
+    private PullRequestLookup branchPullRequestOf(ManagedAgentSession session) {
         Optional<BranchPullRequest> found = SessionPullRequestLookup.pullRequestOf(session, projects.get(),
                 worktrees, github);
         if (found.isEmpty()) {
@@ -143,6 +182,40 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
                     + ", not open; there is nothing to babysit.");
         }
         return new PullRequestLookup.Open(pullRequest.number(), pullRequest.headRefName());
+    }
+
+    /**
+     * The session's assigned PR, by number in the session's own repository,
+     * under the tree's own rule ({@link AssignedPullRequestStart#refusal}):
+     * the read must be the assigned PR itself, OPEN, on a plain head branch.
+     * There is no branch join to consult: the assignment is the identity,
+     * and the PR's current head is what the babysitter starts on. The read
+     * is chained and bounded, not joined: this runs on the executor the read
+     * itself rides.
+     */
+    private CompletableFuture<PullRequestLookup> assignedPullRequestOf(ApplicationState state,
+                                                                       ManagedAgentSession session,
+                                                                       PullRequestTarget target) {
+        String prefix = "This session's assigned PR #" + target.number() + " cannot be babysat: ";
+        Optional<Path> root = AssignedPullRequestStart.repositoryRootOf(state, session);
+        if (root.isEmpty()) {
+            return notFound(prefix + AssignedPullRequestStart.REPOSITORY_GONE);
+        }
+        Optional<String> repository = SessionPullRequestLookup.repositoryOf(root.get(), projects.get());
+        return assignedReads.read(root.get(), repository, target.number())
+                .orTimeout(AssignedPullRequestStart.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .<PullRequestLookup>handle((found, failure) -> {
+                    if (failure != null) {
+                        LOG.log(Level.WARNING, () -> "Could not read the assigned PR #" + target.number()
+                                + " of " + session.id(), failure);
+                    }
+                    Optional<BranchPullRequest> live = failure == null ? found : Optional.empty();
+                    Optional<String> refusal = AssignedPullRequestStart.refusal(target, live);
+                    if (refusal.isPresent()) {
+                        return new PullRequestLookup.NotFound(prefix + refusal.get());
+                    }
+                    return new PullRequestLookup.Open(live.orElseThrow().number(), live.orElseThrow().headRefName());
+                });
     }
 
     @Override

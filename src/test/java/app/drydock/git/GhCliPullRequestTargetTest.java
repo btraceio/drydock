@@ -48,4 +48,29 @@ class GhCliPullRequestTargetTest {
                 () -> GhCliService.pullRequestWith(dir.resolve("scripted-gh"), dir, Optional.of("--bad"), 898));
         assertFalse(Files.exists(dir.resolve("args")));
     }
+
+    @Test
+    void theSameRepositoryReadKeepsASameRepositoryPrAndNamesTheCrossRepositoryField(@TempDir Path dir) throws Exception {
+        Path script = gh(dir, """
+                {"number":898,"state":"OPEN","isDraft":false,"headRefName":"feature/x",
+                 "title":"Same repository","url":"https://github.com/o/r/pull/898","isCrossRepository":false}
+                """, 0);
+        var result = GhCliService.sameRepositoryPullRequestWith(script, dir, Optional.of("o/r"), 898).orElseThrow();
+        assertEquals(898, result.number());
+        assertEquals(List.of("pr", "view", "898", "--json",
+                "number,state,isDraft,headRefName,title,url,isCrossRepository", "--repo", "o/r"),
+                Files.readAllLines(dir.resolve("args")));
+    }
+
+    @Test
+    void theSameRepositoryReadDropsAForkHeadLikeAMissingRead(@TempDir Path dir) throws Exception {
+        Path fork = gh(dir, """
+                {"number":899,"state":"OPEN","isDraft":false,"headRefName":"patch-1",
+                 "title":"From a fork","url":"https://github.com/o/r/pull/899","isCrossRepository":true}
+                """, 0);
+        assertTrue(GhCliService.sameRepositoryPullRequestWith(fork, dir, Optional.of("o/r"), 899).isEmpty(),
+                "a fork's head branch may name a branch the base remote does not carry");
+        assertTrue(GhCliService.sameRepositoryPullRequestWith(gh(dir, "offline", 1), dir, Optional.of("o/r"), 899)
+                .isEmpty());
+    }
 }

@@ -7,6 +7,7 @@ import app.drydock.babysit.BabysitState;
 import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.BranchPullRequest;
 import app.drydock.git.GhCliService.PrInfo.PrLifecycle;
@@ -41,11 +42,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * The human's babysitting commands on a session row: Babysit This PR, Stop
- * Babysitting, and the jumps between a babysitter and its watched session.
- * Applicability is pure over the carried row ({@link TaskRow#babysit()} and
- * {@link TaskRow#branchPullRequest()}, the same join the PR badge shows), so
- * the menu layout and each action's own {@code update} answer alike; the
+ * The human's babysitting commands on a session row: Babysit PR (the
+ * branch PR of a session with no explicit target), Babysit Assigned PR (the
+ * explicit target of one that has it), Stop Babysitting, and the jumps
+ * between a babysitter and its watched session. Applicability is pure over
+ * the carried row ({@link TaskRow#babysit()}, {@link
+ * TaskRow#branchPullRequest()} and the session's target), so the
+ * menu layout and each action's own {@code update} answer alike; the
  * single writer's own refusals ({@code startBabysitter}'s re-check inside its
  * transform) stay the authority against a row older than the state.
  */
@@ -71,24 +74,53 @@ final class BabysitActions {
     }
 
     /**
-     * Pure. The pull request a Babysit This PR would watch: the row's branch
+     * Pure. The guards both start candidates share: a local agent session
+     * with no part in any engagement (not babysat already, not a babysitter
+     * itself).
+     */
+    private static boolean startableSession(TaskRow row) {
+        return row.session().workspaceBox().isEmpty() && row.session().agentKind() != AgentKind.TERMINAL
+                && row.babysit().isEmpty();
+    }
+
+    /**
+     * Pure. The pull request a Babysit PR would watch: the row's branch
      * PR from the badge join while it is OPEN and its head branch is a plain
-     * ref name, for a local agent session with no explicit PR target and no
-     * part in any engagement (not babysat already, not a babysitter itself
-     * -- a babysitter's detached worktree resolves no branch PR anyway).
+     * ref name, for a session with no explicit PR target -- a targeted
+     * row's PR badge is its target's, not a branch PR the live join (which
+     * skips targeted sessions) could ever re-confirm; Babysit Assigned PR
+     * covers it. A babysitter's detached worktree resolves no branch PR
+     * anyway.
      */
     static Optional<BranchPullRequest> startablePullRequest(TaskRow row) {
-        if (row.session().workspaceBox().isPresent() || row.session().targetPullRequest().isPresent()
-                || row.session().agentKind() == AgentKind.TERMINAL || row.babysit().isPresent()) {
+        if (!startableSession(row) || row.session().targetPullRequest().isPresent()) {
             return Optional.empty();
         }
         return row.branchPullRequest()
                 .filter(pr -> pr.state() == PrLifecycle.OPEN && GitStatusService.isRefComponent(pr.headRefName()));
     }
 
-    /** Pure. Whether Babysit This PR applies to {@code row}. */
+    /**
+     * Pure. The assigned pull request a Babysit Assigned PR would watch: the
+     * session's explicit target, whenever it has one -- the target, not the
+     * branch, is what a targeted session names, so it is the only start such
+     * a row offers. The head branch is resolved live at the click.
+     */
+    static Optional<PullRequestTarget> assignedTarget(TaskRow row) {
+        if (!startableSession(row)) {
+            return Optional.empty();
+        }
+        return row.session().targetPullRequest();
+    }
+
+    /** Pure. Whether Babysit PR applies to {@code row}. */
     static boolean offersStart(TaskRow row) {
         return startablePullRequest(row).isPresent();
+    }
+
+    /** Pure. Whether Babysit Assigned PR applies to {@code row}. */
+    static boolean offersAssignedStart(TaskRow row) {
+        return assignedTarget(row).isPresent();
     }
 
     /** Pure. Whether Stop Babysitting applies: the row is either side of an active engagement. */
@@ -115,6 +147,12 @@ final class BabysitActions {
     /** Pure. The start action's label for the row: {@code Babysit PR #12}, or the plain label when none applies. */
     static String startText(TaskRow row) {
         return startablePullRequest(row).map(pr -> "Babysit PR #" + pr.number()).orElse("Babysit This PR");
+    }
+
+    /** Pure. The assigned start's label: {@code Babysit assigned PR #12}, or the plain label when none applies. */
+    static String assignedStartText(TaskRow row) {
+        return assignedTarget(row).map(target -> "Babysit assigned PR #" + target.number())
+                .orElse("Babysit Assigned PR");
     }
 
     /** Pure. The stop confirmation's question, naming the engagement that will actually stop. */
@@ -158,6 +196,59 @@ final class BabysitActions {
     }
 
     /**
+     * Pure. Why a start clicked on a row whose session was assigned {@code
+     * clicked} must not go on, given the session as the state holds it now
+     * ({@code live}); empty while it still names exactly that target. The
+     * row is a snapshot; a reassignment or a cleared target since the menu
+     * was built must not launch on the old one.
+     */
+    static Optional<String> staleAssignmentReason(PullRequestTarget clicked, Optional<ManagedAgentSession> live) {
+        if (live.isEmpty()) {
+            return Optional.of("this session no longer exists.");
+        }
+        Optional<PullRequestTarget> now = live.get().targetPullRequest();
+        if (now.isEmpty()) {
+            return Optional.of("this session is no longer assigned a pull request.");
+        }
+        if (!now.get().equals(clicked)) {
+            return Optional.of("this session is now assigned " + now.get().url() + ", not " + clicked.url()
+                    + ". Try again from the refreshed row.");
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Pure. Why a clicked assigned PR must not go on, given the live
+     * by-number read in the session's repository; empty when it may ({@link
+     * AssignedPullRequestStart#refusal}, the MCP start's own rule). The
+     * assigned PR is the identity a targeted session names, so there is no
+     * stale badge to agree with: the read itself is the authorization once
+     * it is the target, and a head branch changed since the menu was built
+     * is simply the head the babysitter starts on.
+     */
+    static Optional<String> assignedStartRefusal(PullRequestTarget target, Optional<BranchPullRequest> live) {
+        return AssignedPullRequestStart.refusal(target, live).map(reason -> refusalText(target, reason));
+    }
+
+    private static String refusalText(PullRequestTarget target, String reason) {
+        return "Could not start a babysitter for PR #" + target.number() + ": " + reason;
+    }
+
+    /**
+     * Memory-only. Claims {@code row}'s assigned start: its target when it
+     * offers one and no other babysitting start or stop is in flight for the
+     * session, which is then busy until {@link #release}; empty otherwise.
+     */
+    static Optional<PullRequestTarget> claimAssignedStart(TaskRow row) {
+        return assignedTarget(row).filter(target -> BUSY.add(row.session().id()));
+    }
+
+    /** Memory-only. Ends {@code session}'s in-flight babysitting start or stop. */
+    static void release(ManagedSessionId session) {
+        BUSY.remove(session);
+    }
+
+    /**
      * EDT. Starts a babysitter for {@code row}'s pull request under a
      * background progress: first the live session → branch → PR join
      * ({@link SessionPullRequestLookup}, the badge's own) must still resolve
@@ -180,26 +271,12 @@ final class BabysitActions {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 try {
-                    DrydockPluginService plugin = DrydockPluginService.getInstance();
-                    Optional<String> stale = staleStartReason(pullRequest, livePullRequestOf(plugin, watched));
+                    Optional<String> stale = staleStartReason(pullRequest, livePullRequestOf(plugin(), watched));
                     if (stale.isPresent()) {
                         report(project, "Could not start a babysitter for PR #" + number + ": " + stale.get());
                         return;
                     }
-                    Path instructions = BabysitInstructions.fileFor(plugin.baseDir(), watched, number);
-                    BabysitLaunch launch = DrydockStartupActivity.sessions(project)
-                            .startBabysitter(watched, number, pullRequest.headRefName(), instructions)
-                            .get(RESERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                    indicator.setText("Checking out PR #" + number + " and starting the babysitter…");
-                    try {
-                        launch.started().get(LAUNCH_WAIT_SECONDS, TimeUnit.SECONDS);
-                    } catch (TimeoutException slow) {
-                        launch.started().whenComplete((ignored, failure) -> {
-                            if (failure != null) {
-                                report(project, startFailure(number, failure));
-                            }
-                        });
-                    }
+                    launchSteps(project, watched, number, pullRequest.headRefName(), indicator);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } catch (ExecutionException | TimeoutException | RuntimeException e) {
@@ -210,6 +287,90 @@ final class BabysitActions {
                 }
             }
         });
+    }
+
+    /**
+     * EDT. Starts a babysitter for {@code row}'s assigned pull request
+     * under a background progress: the session as the state holds it now
+     * must still be assigned the clicked target ({@link
+     * #staleAssignmentReason}), then the live by-number read (one {@code gh
+     * pr view} in the session's own repository) must answer that very PR,
+     * OPEN, with a plain head branch ({@link #assignedStartRefusal}), then
+     * the same launch the branch candidate takes. The PR's current head is
+     * what the babysitter starts on.
+     */
+    static void startAssigned(Project project, TaskRow row) {
+        PullRequestTarget target = claimAssignedStart(row).orElse(null);
+        if (target == null) {
+            return;
+        }
+        ManagedSessionId watched = row.session().id();
+        int number = target.number();
+        ProgressManager.getInstance().run(new Task.Backgroundable(project,
+                "Starting a babysitter for PR #" + number + "…", false) {
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    ApplicationState state = plugin().stateStore().state();
+                    Optional<ManagedAgentSession> session = state.sessions().stream()
+                            .filter(candidate -> candidate.id().equals(watched))
+                            .findFirst();
+                    Optional<String> stale = staleAssignmentReason(target, session);
+                    if (stale.isPresent()) {
+                        report(project, refusalText(target, stale.get()));
+                        return;
+                    }
+                    Optional<Path> root = AssignedPullRequestStart.repositoryRootOf(state, session.orElseThrow());
+                    if (root.isEmpty()) {
+                        report(project, refusalText(target, AssignedPullRequestStart.REPOSITORY_GONE));
+                        return;
+                    }
+                    Optional<BranchPullRequest> live = liveAssignedPullRequest(watched, root.get(), number);
+                    Optional<String> refusal = assignedStartRefusal(target, live);
+                    if (refusal.isPresent()) {
+                        report(project, refusal.get());
+                        return;
+                    }
+                    launchSteps(project, watched, number, live.orElseThrow().headRefName(), indicator);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException | TimeoutException | RuntimeException e) {
+                    LOG.log(Level.WARNING, "The babysitter for " + watched + " (PR #" + number + ") did not start", e);
+                    report(project, startFailure(number, e));
+                } finally {
+                    release(watched);
+                }
+            }
+        });
+    }
+
+    /**
+     * Blocking (the reservation and the launch wait): the launch half of a
+     * start, shared by the branch and the assigned candidates. The caller
+     * owns the BUSY guard and the refusal checks.
+     */
+    private static void launchSteps(Project project, ManagedSessionId watched, int number, String headBranch,
+                                    ProgressIndicator indicator)
+            throws ExecutionException, InterruptedException, TimeoutException {
+        Path instructions = BabysitInstructions.fileFor(plugin().baseDir(), watched, number);
+        BabysitLaunch launch = DrydockStartupActivity.sessions(project)
+                .startBabysitter(watched, number, headBranch, instructions)
+                .get(RESERVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        indicator.setText("Checking out PR #" + number + " and starting the babysitter…");
+        try {
+            launch.started().get(LAUNCH_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException slow) {
+            launch.started().whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    report(project, startFailure(number, failure));
+                }
+            });
+        }
+    }
+
+    /** The plugin service, once per background step: every caller runs off the EDT. */
+    private static DrydockPluginService plugin() {
+        return DrydockPluginService.getInstance();
     }
 
     /** Blocking (one git probe, one gh listing): {@code session}'s PR through the live join, as the badge's. */
@@ -223,6 +384,28 @@ final class BabysitActions {
         try (GhCliService github = new GhCliService(); WorktreeService worktrees = new WorktreeService()) {
             return SessionPullRequestLookup.pullRequestOf(row.get(), plugin.sharedProjects().projects(), worktrees,
                     github);
+        }
+    }
+
+    /**
+     * Blocking (one gh read): PR {@code number}, by number, in the
+     * repository at {@code root} -- the session's own, the one the
+     * babysitter's worktree checks out of -- through the fork-gated read, so
+     * a fork's head branch cannot reach a checkout. A failed read is empty,
+     * the refusal's input, never another PR.
+     */
+    private static Optional<BranchPullRequest> liveAssignedPullRequest(ManagedSessionId session, Path root,
+                                                                       int number) {
+        try (GhCliService github = new GhCliService()) {
+            return github.sameRepositoryPullRequest(root,
+                            SessionPullRequestLookup.repositoryOf(root, plugin().sharedProjects().projects()), number)
+                    .get(AssignedPullRequestStart.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.log(Level.WARNING, () -> "Could not read the assigned PR #" + number + " of " + session, e);
+            return Optional.empty();
         }
     }
 

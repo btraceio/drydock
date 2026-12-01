@@ -6,6 +6,7 @@ import app.drydock.babysit.BabysitState;
 import app.drydock.domain.AgentBinding;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
@@ -222,8 +223,9 @@ class TaskActionsTest {
         expected.removeAll(menuOnly);
         assertEquals(expected, Set.copyOf(toolbar), "every action but the menu-only ones, and no other");
         assertTrue(Collections.disjoint(menuOnly, toolbar), "the babysitting commands are not toolbar buttons");
-        assertEquals(Set.of(TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.STOP_BABYSITTING,
-                TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED), TaskActions.MENU_ONLY);
+        assertEquals(Set.of(TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
+                TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED),
+                TaskActions.MENU_ONLY);
         assertTrue(actions.keySet().containsAll(TaskActions.MENU_ONLY), "menu-only still means TaskActions owns it");
         assertEquals(actions.size() - 3 - TaskActions.MENU_ONLY.size(), toolbar.size(),
                 "four removal keys share one instance");
@@ -271,6 +273,7 @@ class TaskActionsTest {
                 row(true, new TaskPlacement.OwnWindow()),
                 row(false, new TaskPlacement.Idle(false)),
                 withOpenPullRequest(row(false, new TaskPlacement.Idle(false))),
+                withAssignedPullRequest(row(false, new TaskPlacement.Idle(false))),
                 withBabysit(watched, engagement.get(watched.session().id())),
                 withBabysit(babysitter, engagement.get(babysitter.session().id())),
                 withBabysit(babysitter, ended),
@@ -327,6 +330,12 @@ class TaskActionsTest {
         return new TaskNode.TaskRow(row.session(), row.activity(), row.running(), row.branch(), row.placement(),
                 row.readOnly(), row.folderMissing(), row.resumable(), Optional.of(new BranchPullRequest(7,
                         PrLifecycle.OPEN, false, "feature/fix", "Fix the thing", Optional.empty())));
+    }
+
+    private static TaskNode.TaskRow withAssignedPullRequest(TaskNode.TaskRow row) {
+        return new TaskNode.TaskRow(row.session().toBuilder().targetPullRequest(Optional.of(
+                PullRequestTarget.fromUrl("https://github.com/DataDog/repo/pull/7"))).build(),
+                row.activity(), row.running(), row.branch(), row.placement(), row.readOnly(), row.folderMissing());
     }
 
     private static TaskNode.TaskRow withBabysit(TaskNode.TaskRow row, SessionBabysit part) {
