@@ -76,8 +76,10 @@ final class TaskMenu {
         ASSOCIATE_PR,
         /** Set or clear the human's follow-up flag; the label follows the session's current flag. */
         FLAG,
-        /** Start a babysitter for the session's open branch PR; only a local session with no engagement. */
+        /** Start a babysitter for the session's open branch PR; only a local, untargeted session with no engagement. */
         BABYSIT_PR,
+        /** Start a babysitter for the pull request assigned to the session; a targeted session's only start. */
+        BABYSIT_ASSIGNED_PR,
         /** End the active babysitting engagement the row is either side of, and stop the babysitter's agent. */
         STOP_BABYSITTING,
         /** Switch to the babysitter watching this session's PR; a watched session only. */
@@ -347,9 +349,14 @@ final class TaskMenu {
                 BabysitActions.showsBabysitter(row) ? Item.SHOW_BABYSITTER : null};
     }
 
-    /** The babysitting section: start one, or stop the one the row takes part in. Pure over the carried row. */
+    /**
+     * The babysitting section: start one -- the branch's PR, or the assigned
+     * one for a targeted session -- or stop the one the row takes part in.
+     * Pure over the carried row.
+     */
     private static List<Item> babysitting(TaskRow row) {
         return section(BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
+                BabysitActions.offersAssignedStart(row) ? Item.BABYSIT_ASSIGNED_PR : null,
                 BabysitActions.stoppable(row) ? Item.STOP_BABYSITTING : null);
     }
 

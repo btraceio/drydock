@@ -10,6 +10,7 @@ import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionWorkspace;
+import app.drydock.domain.WorkspaceBoxBinding;
 import app.drydock.git.BranchRef;
 import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.OpenIssue;
@@ -743,7 +744,9 @@ class TaskMenuTest {
                 "an option-like head branch is refused before it reaches git");
         TaskRow targeted = withBranchPr(rowWithTarget(base, "https://github.com/DataDog/profiling-backend/pull/9"),
                 GhCliService.PrInfo.PrLifecycle.OPEN, "feature/x");
-        assertFalse(BabysitActions.offersStart(targeted), "an explicit target is not the branch's own PR");
+        assertFalse(BabysitActions.offersStart(targeted),
+                "a targeted row's badge is its target's PR, not a branch PR the live join could confirm");
+        assertTrue(BabysitActions.offersAssignedStart(targeted), "the target is that row's start");
         TaskRow watched = withBranchPr(base, GhCliService.PrInfo.PrLifecycle.OPEN, "feature/x");
         ManagedSessionId babysitter = ManagedSessionId.newId();
         SessionBabysit part = SessionBabysit.join(List.of(new BabysitPairing(babysitter, watched.session().id(),
@@ -782,7 +785,49 @@ class TaskMenuTest {
         List<List<TaskMenu.Item>> afterStop = sectionsOf(withBabysit(babysitter, stopped));
         assertEquals(List.of(TaskMenu.Item.SHOW_WATCHED), afterStop.get(0));
         assertTrue(afterStop.stream().noneMatch(section -> section.contains(TaskMenu.Item.STOP_BABYSITTING)
-                || section.contains(TaskMenu.Item.BABYSIT_PR)));
+                || section.contains(TaskMenu.Item.BABYSIT_PR)
+                || section.contains(TaskMenu.Item.BABYSIT_ASSIGNED_PR)));
+    }
+
+    @Test
+    void aTargetedSessionOffersTheAssignedStartInsteadOfTheBranchStart() {
+        TaskRow base = task(false, new TaskPlacement.Idle(true));
+        TaskRow assignedOnly = rowWithTarget(base, "https://github.com/DataDog/profiling-backend/pull/9");
+        assertTrue(BabysitActions.offersAssignedStart(assignedOnly), "an assigned PR is a babysittable PR");
+        assertTrue(sectionsOf(assignedOnly).stream().anyMatch(
+                section -> section.equals(List.of(TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+        assertTrue(sectionsOf(assignedOnly).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
+        assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
+
+        // The row's badge -- the target's own PR, or any other -- never adds
+        // the branch start back: the assigned entry alone, on the target.
+        for (TaskRow badged : List.of(
+                rowWithBranchPr(assignedOnly, 9, "https://github.com/DataDog/profiling-backend/pull/9"),
+                rowWithBranchPr(assignedOnly, 12, "https://github.com/DataDog/profiling-backend/pull/12"))) {
+            assertTrue(sectionsOf(badged).stream().anyMatch(
+                    section -> section.equals(List.of(TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+            assertTrue(sectionsOf(badged).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
+            assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(badged));
+        }
+    }
+
+    @Test
+    void anEngagedOrRemoteTargetedSessionIsNotAssignedStartable() {
+        TaskRow base = rowWithTarget(task(false, new TaskPlacement.Idle(true)),
+                "https://github.com/DataDog/profiling-backend/pull/9");
+        ManagedSessionId babysitter = ManagedSessionId.newId();
+        SessionBabysit part = SessionBabysit.join(List.of(new BabysitPairing(babysitter, base.session().id(),
+                base.session().repositoryId(), 9, BabysitState.WATCHING)), List.of()).get(base.session().id());
+        assertFalse(BabysitActions.offersAssignedStart(withBabysit(base, part)),
+                "one babysitter per watched session, whatever the PR's source");
+
+        TaskRow remote = new TaskRow(base.session().toBuilder().workspaceBox(Optional.of(new WorkspaceBoxBinding(
+                        "drydock-profiling-backend", "/home/user/profiling-backend"))).build(),
+                base.activity(), base.running(), base.branch(), base.placement(), base.readOnly(),
+                base.folderMissing(), base.resumable());
+        assertTrue(remote.session().workspaceBox().isPresent());
+        assertTrue(remote.session().targetPullRequest().isPresent());
+        assertFalse(BabysitActions.offersAssignedStart(remote), "a babysitter checks out on this Mac, not the box");
     }
 
     @Test

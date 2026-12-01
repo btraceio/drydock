@@ -114,7 +114,8 @@ final class TaskActions {
      * the buttons people use); the row menu is where they are found.
      */
     static final Set<TaskMenu.Item> MENU_ONLY = EnumSet.of(TaskMenu.Item.BABYSIT_PR,
-            TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED);
+            TaskMenu.Item.BABYSIT_ASSIGNED_PR, TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER,
+            TaskMenu.Item.SHOW_WATCHED);
 
     private TaskActions() {
     }
@@ -265,6 +266,13 @@ final class TaskActions {
                 row -> notBusy(row) && BabysitActions.available(row.session().id()),
                 (presentation, row) -> presentation.setText(BabysitActions.startText(row)),
                 BabysitActions::start));
+        actions.put(TaskMenu.Item.BABYSIT_ASSIGNED_PR, task("Babysit Assigned PR",
+                "Start a babysitter session that watches the pull request assigned to this session for conflicts"
+                        + " and CI failures",
+                InboxList.BABYSITTER_ICON, BabysitActions::offersAssignedStart,
+                row -> notBusy(row) && BabysitActions.available(row.session().id()),
+                (presentation, row) -> presentation.setText(BabysitActions.assignedStartText(row)),
+                BabysitActions::startAssigned));
         actions.put(TaskMenu.Item.STOP_BABYSITTING, task("Stop Babysitting",
                 "End this babysitting engagement and stop the babysitter's agent", AllIcons.Actions.Suspend,
                 BabysitActions::stoppable, row -> BabysitActions.available(row.session().id()),

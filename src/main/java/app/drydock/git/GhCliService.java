@@ -202,7 +202,12 @@ public final class GhCliService implements AutoCloseable {
     /** How many open PRs one listing reads; one row per PR, so it can be generous. */
     private static final int PR_LIST_LIMIT = 100;
 
-    /** The badge listings' base fields, shared by the heavy badge fetch and its light sibling. */
+    /**
+     * The badge listings' base fields, shared by the heavy badge fetch, its
+     * light sibling and the by-number same-repository read ({@link
+     * #sameRepositoryPullRequest}): each drops fork heads, which needs
+     * {@code isCrossRepository} requested.
+     */
     private static final String BADGE_BASE_FIELDS = "number,state,isDraft,headRefName,title,url,isCrossRepository";
 
     /** The heavy fields only the badge fetch carries -- and the only ones its reduced retry drops. */
@@ -644,11 +649,35 @@ public final class GhCliService implements AutoCloseable {
     }
 
     static Optional<BranchPullRequest> pullRequestWith(Path gh, Path root, Optional<String> repository, int number) {
+        return pullRequestView(gh, root, repository, number, "number,state,isDraft,headRefName,title,url");
+    }
+
+    /**
+     * One PR by number under the branch listing's own cross-repository rule:
+     * a fork's head branch may name a branch the base repository's remote
+     * does not carry, or carries with different content, so a checkout keyed
+     * off the head name alone can land on a different commit than the PR's
+     * head. A fork head reads as empty, exactly as a missing read.
+     */
+    public CompletableFuture<Optional<BranchPullRequest>> sameRepositoryPullRequest(
+            Path root, Optional<String> repository, int number) {
+        return CompletableFuture.supplyAsync(
+                () -> locate().flatMap(gh -> sameRepositoryPullRequestWith(gh, root, repository, number)), executor);
+    }
+
+    static Optional<BranchPullRequest> sameRepositoryPullRequestWith(Path gh, Path root, Optional<String> repository,
+                                                                     int number) {
+        return pullRequestView(gh, root, repository, number, BADGE_BASE_FIELDS);
+    }
+
+    /** The shared {@code gh pr view} read: {@code fields} picks the JSON, the shared parse keeps same-repository rows. */
+    private static Optional<BranchPullRequest> pullRequestView(Path gh, Path root, Optional<String> repository,
+                                                               int number, String fields) {
         if (number <= 0 || repository.filter(value -> !validRepository(value)).isPresent()) {
             throw new IllegalArgumentException("Use a positive PR number and a valid repository");
         }
         List<String> command = new ArrayList<>(List.of(gh.toString(), "pr", "view", String.valueOf(number),
-                "--json", "number,state,isDraft,headRefName,title,url"));
+                "--json", fields));
         repository.ifPresent(value -> {
             command.add("--repo");
             command.add(value);
