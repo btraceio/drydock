@@ -122,6 +122,24 @@ public final class WorktreeReview {
         }
     }
 
+    /**
+     * The sphinx command the review session receives: a checked-out PR
+     * (branch {@code pr-<N>}) gets the PR prompt, whose {@code review pr <N>}
+     * target binds the review to the pull request — post-to-PR and PR
+     * threads only exist in that mode — and a plain branch keeps the
+     * local-changes prompt. {@code prNumber} is a pure branch-name parse
+     * (see {@code PrCheckoutService#pullRequestNumberOf}), so this stays a
+     * pure decision with no I/O of its own.
+     */
+    static Optional<String> sphinxPrompt(Optional<SphinxReviewSupport> sphinxSupport,
+                                         Optional<Integer> prNumber) {
+        if (sphinxSupport.isEmpty()) {
+            return Optional.empty();
+        }
+        return prNumber.map(n -> sphinxSupport.get().reviewPullRequestPrompt(n))
+                .or(() -> Optional.of(sphinxSupport.get().reviewLocalChangesPrompt()));
+    }
+
     /** What an already-running session on the worktree gets: see {@link #existingAction}. */
     enum ExistingAction { RUN, SUBMIT_SPHINX, FOCUS_ONLY }
 
@@ -401,6 +419,13 @@ public final class WorktreeReview {
             return;
         }
 
+        // The PR number is a branch-name parse; resolve it before the
+        // running-session join so a PR worktree gets the PR review prompt
+        // wherever the review lands (submitted into a live console or a
+        // fresh launch — both paths below).
+        Optional<Integer> number = PrCheckoutService.pullRequestNumberOf(branch);
+        Optional<String> sphinxCommand = sphinxPrompt(sphinxSupport, number);
+
         // A review session already running on this worktree is joined, never
         // re-launched — a second review would race the first over one scope.
         Optional<ManagedAgentSession> running = PullRequestReview.runningSessionFor(
@@ -410,8 +435,7 @@ public final class WorktreeReview {
                 // Send into the bound session rather than joining silently:
                 // a console moved here with no review started would look like
                 // a review that never begins.
-                PullRequestReview.submitSphinxPrompt(from, running.get(),
-                        sphinxSupport.get().reviewLocalChangesPrompt());
+                PullRequestReview.submitSphinxPrompt(from, running.get(), sphinxCommand.orElseThrow());
             } else {
                 joinRunningReview(from, running.get());
                 messenger.show(from, FOCUSED_NOTICE, Level.INFO);
@@ -420,7 +444,6 @@ public final class WorktreeReview {
         }
 
         Optional<PullRequestTarget> target = Optional.empty();
-        Optional<Integer> number = PrCheckoutService.pullRequestNumberOf(branch);
         if (number.isPresent()) {
             try (GhCliService github = new GhCliService()) {
                 Optional<String> repository = plugin.sharedProjects().byRoot(mainRoot)
@@ -439,7 +462,7 @@ public final class WorktreeReview {
         Path reused = worktree;
         ApplicationManager.getApplication().invokeLater(() ->
                 openAndLaunch(from, mainRoot, reused, branch, picked, model, promptTiers, recordedTiers,
-                        sphinx ? Optional.of(sphinxSupport.get().reviewLocalChangesPrompt()) : Optional.empty(),
+                        sphinxCommand,
                         tourKind, targetPullRequest),
                 ModalityState.nonModal());
     }
