@@ -151,7 +151,8 @@ public final class TaskTreeModel {
                          Map<Path, BranchCatalog> branchesByMainRoot,
                          Map<Path, List<PrGroups.Listing>> prGroupsByMainRoot,
                          Set<Path> pendingAllPullRequests,
-                         Set<ListingExpansionTracker.GroupKey> pendingPrGroups) {
+                         Set<ListingExpansionTracker.GroupKey> pendingPrGroups,
+                         Set<Path> worktreeSectionRoots) {
         public Inputs {
             projects = List.copyOf(projects);
             sessions = List.copyOf(sessions);
@@ -197,6 +198,53 @@ public final class TaskTreeModel {
             prGroupsByMainRoot.values().forEach(children -> children.forEach(Objects::requireNonNull));
             pendingAllPullRequests = Set.copyOf(pendingAllPullRequests);
             pendingPrGroups = Set.copyOf(pendingPrGroups);
+            worktreeSectionRoots = Set.copyOf(worktreeSectionRoots);
+        }
+
+        /**
+         * The shape before the Worktrees section loaded on its own trigger:
+         * every root with a worktree listing shows its Worktrees section.
+         * The current shape separates the two, because the listing also
+         * serves the session rows' branch labels and the Branches section's
+         * occupancy while only {@code worktreeSectionRoots} — the roots whose
+         * Worktrees section was opened, with its activity stamps gathered —
+         * show the section's rows.
+         */
+        public Inputs(List<SharedProject> projects, List<ManagedAgentSession> sessions,
+                      Map<Path, List<Worktree>> worktreesByMainRoot, Map<Path, Path> mainRootOf,
+                      Optional<Path> currentMainRoot, Optional<Path> currentWorkingRoot,
+                      Map<ManagedSessionId, Optional<SessionActivity>> activity, Set<ManagedSessionId> running,
+                      Map<ManagedSessionId, Host> hosts, Set<Path> missingFolders,
+                      Map<RepositoryId, Path> recordedRoots,
+                      Set<Path> worktreeContainers, Set<Path> pullRequestContainers,
+                      Set<Path> githubIssueRoots, Set<Path> githubGhostRoots,
+                      Set<Path> jiraRoots, Set<Path> jiraGhostRoots,
+                      Set<Path> openFolders, Map<Path, Instant> lastActivity, Instant now,
+                      Map<Path, IssueListing> issuesByMainRoot,
+                      Map<Path, List<JiraGroups.Listing>> jiraGroupsByMainRoot,
+                      Map<Path, PullRequestListing> pullRequestsByMainRoot,
+                      Map<Path, List<Worktree>> pullRequestDedupWorktrees,
+                      Optional<String> listProblem, String filter,
+                      List<String> prTerms, List<String> issueTerms, Optional<Path> focusRoot,
+                      Map<ManagedSessionId, Boolean> resumable,
+                      Map<ManagedSessionId, BranchPullRequest> pullRequestsBySession,
+                      Map<ManagedSessionId, SearchRefs.ItemRefs> sessionRefs,
+                      Map<Path, List<SearchRefs.LooseTaskRefs>> looseTaskRefsByMainRoot,
+                      Set<Path> pendingIssueRoots,
+                      Set<ListingExpansionTracker.GroupKey> pendingJiraGroups,
+                      Map<ManagedSessionId, SessionBabysit> babysitBySession,
+                      Map<Path, BranchCatalog> branchesByMainRoot,
+                      Map<Path, List<PrGroups.Listing>> prGroupsByMainRoot,
+                      Set<Path> pendingAllPullRequests,
+                      Set<ListingExpansionTracker.GroupKey> pendingPrGroups) {
+            this(projects, sessions, worktreesByMainRoot, mainRootOf, currentMainRoot, currentWorkingRoot,
+                    activity, running, hosts, missingFolders, recordedRoots, worktreeContainers,
+                    pullRequestContainers, githubIssueRoots, githubGhostRoots, jiraRoots, jiraGhostRoots,
+                    openFolders, lastActivity, now, issuesByMainRoot, jiraGroupsByMainRoot,
+                    pullRequestsByMainRoot, pullRequestDedupWorktrees, listProblem, filter, prTerms, issueTerms,
+                    focusRoot, resumable, pullRequestsBySession, sessionRefs, looseTaskRefsByMainRoot,
+                    pendingIssueRoots, pendingJiraGroups, babysitBySession, branchesByMainRoot,
+                    prGroupsByMainRoot, pendingAllPullRequests, pendingPrGroups, worktreesByMainRoot.keySet());
         }
 
         /** The shape before PR subgroups existed: none defined, none pending. */
@@ -303,7 +351,7 @@ public final class TaskTreeModel {
                     pullRequestDedupWorktrees, listProblem, filter, prTerms, issueTerms, focusRoot,
                     resumable, pullRequestsBySession, sessionRefs, looseTaskRefsByMainRoot,
                     pendingIssueRoots, pendingJiraGroups, babysitBySession, branchesByMainRoot,
-                    prGroupsByMainRoot, pendingAllPullRequests, pendingPrGroups);
+                    prGroupsByMainRoot, pendingAllPullRequests, pendingPrGroups, worktreeSectionRoots);
         }
 
         /** These inputs with item references available to the scoped search matcher. Pure. */
@@ -316,7 +364,7 @@ public final class TaskTreeModel {
                     pullRequestDedupWorktrees, listProblem, filter, prTerms, issueTerms, focusRoot,
                     resumable, pullRequestsBySession, sessions, looseTasks,
                     pendingIssueRoots, pendingJiraGroups, babysitBySession, branchesByMainRoot,
-                    prGroupsByMainRoot, pendingAllPullRequests, pendingPrGroups);
+                    prGroupsByMainRoot, pendingAllPullRequests, pendingPrGroups, worktreeSectionRoots);
         }
 
         /** The shape before sessions carried their branch's pull request: none known, no listing pending. */
@@ -461,6 +509,39 @@ public final class TaskTreeModel {
             }
         }
         return out;
+    }
+
+    /**
+     * Every stale worktree row the shown projects carry, keyed by each
+     * project's main root — the shape the removal flow needs, since a
+     * worktree is removed under its own project's root. Only the Worktrees
+     * section's stale group counts: its entries are unlocked, unopened and
+     * past the stale threshold, so every one of them is removable. Pure.
+     */
+    public static Map<Path, List<IdleWorktree>> staleWorktreesByRoot(List<TaskNode> nodes) {
+        Map<Path, List<IdleWorktree>> byRoot = new LinkedHashMap<>();
+        for (TaskNode node : nodes) {
+            if (node instanceof ProjectRow row) {
+                List<IdleWorktree> stale = new ArrayList<>();
+                collectStale(row.children(), stale);
+                if (!stale.isEmpty()) {
+                    byRoot.put(row.project().root(), stale);
+                }
+            }
+        }
+        return byRoot;
+    }
+
+    private static void collectStale(List<TaskNode> nodes, List<IdleWorktree> out) {
+        for (TaskNode node : nodes) {
+            if (node instanceof Section section && section.kind() == SectionKind.WORKTREES) {
+                section.children().forEach(child -> {
+                    if (child instanceof StaleWorktrees stale) {
+                        out.addAll(stale.worktrees());
+                    }
+                });
+            }
+        }
     }
 
     /**
@@ -663,10 +744,17 @@ public final class TaskTreeModel {
         if (!stale.isEmpty()) {
             sessionlessWorktrees.add(new StaleWorktrees(stale));
         }
-        if (in.worktreeContainers().contains(main) && !in.worktreesByMainRoot().containsKey(main)) {
+        // The listing also serves the session rows' branch labels and the
+        // Branches section's occupancy, so a listed root is not yet an opened
+        // Worktrees section: its rows (and their stale classification, which
+        // needs the section's activity stamps) show only once that section's
+        // own trigger opened it; until then it stays the loading husk.
+        boolean worktreesShown = in.worktreeSectionRoots().contains(main)
+                && in.worktreesByMainRoot().containsKey(main);
+        if (in.worktreeContainers().contains(main) && !worktreesShown) {
             children.add(new Section(SectionKind.WORKTREES,
                     List.of(new TaskNode.Deferred("Loading worktrees…"))));
-        } else if (!sessionlessWorktrees.isEmpty()) {
+        } else if (worktreesShown && !sessionlessWorktrees.isEmpty()) {
             children.add(new Section(SectionKind.WORKTREES, sessionlessWorktrees));
         }
         // The Branches section: the repository's branches with their worktree

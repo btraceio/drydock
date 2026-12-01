@@ -804,7 +804,7 @@ class TaskTreePanelTargetTest {
     /** Runs the panel's restoration walk from the invisible root, collecting what it expands, in order. */
     private static List<TreePath> walk(DefaultMutableTreeNode root, ListingExpansionTracker tracker) {
         List<TreePath> collected = new ArrayList<>();
-        TaskTreePanel.restoreExpansions(root, new TreePath(root.getPath()), null, tracker, collected::add);
+        TaskTreePanel.restoreExpansions(root, new TreePath(root.getPath()), null, true, tracker, collected::add);
         return collected;
     }
 
@@ -1242,6 +1242,66 @@ class TaskTreePanelTargetTest {
         assertEquals(List.of(pathAt(root, 0), pathAt(root, 0, 0), pathAt(root, 0, 1),
                         pathAt(root, 0, 4), pathAt(root, 0, 5)),
                 walk(root, tracker));
+    }
+
+    @Test
+    void anEagerChildNeverForcesItsCollapsedAncestorsOpen() {
+        // The stale group is always eager; under a Worktrees section the user
+        // never opened it must stay unexpanded — restoring it must not force
+        // the collapsed section (the Branches section's sibling) open.
+        Section worktrees = new Section(SectionKind.WORKTREES, List.of(new StaleWorktrees(
+                List.of(new IdleWorktree(LINKED_WORKTREE, "fix", Optional.empty(), false, false)))));
+        Section branches = new Section(SectionKind.BRANCHES, List.of(new Deferred("Loading branches…")));
+        DefaultMutableTreeNode root = modelTree(
+                projectRow(REGISTERED_ROOT, List.of(branches, worktrees)));
+        ListingExpansionTracker tracker = tracker();
+        tracker.requestedProjects().add(REGISTERED_ROOT);
+        tracker.requested(SectionKind.BRANCHES).add(REGISTERED_ROOT);
+
+        List<TreePath> expanded = walk(root, tracker);
+
+        assertTrue(expanded.contains(pathAt(root, 0, 0)), "the requested section is restored");
+        assertFalse(expanded.contains(pathAt(root, 0, 1)),
+                "a section the user never opened is not walked open");
+        assertFalse(expanded.contains(pathAt(root, 0, 1, 0)),
+                "an eager child under a collapsed ancestor is not expanded");
+
+        // The same walk with the section requested: the eager child expands
+        // under its now-open parent, as before.
+        tracker.requested(SectionKind.WORKTREES).add(REGISTERED_ROOT);
+        expanded = walk(root, tracker);
+        assertTrue(expanded.contains(pathAt(root, 0, 1, 0)),
+                "the eager stale group opens under its opened section");
+    }
+
+    @Test
+    void theQuickDropCollectsEveryShownProjectsStaleWorktreesByRoot() {
+        IdleWorktree staleA = new IdleWorktree(Path.of("/w/a-wt"), "fix-a", Optional.empty(), false, false);
+        IdleWorktree staleB = new IdleWorktree(Path.of("/w/b-wt"), "fix-b", Optional.empty(), false, false);
+        Section worktreesA = new Section(SectionKind.WORKTREES,
+                List.of(new StaleWorktrees(List.of(staleA))));
+        Section worktreesB = new Section(SectionKind.WORKTREES,
+                List.of(new StaleWorktrees(List.of(staleB))));
+        Section sessions = new Section(SectionKind.SESSIONS, List.of(new Deferred("Reading…")));
+
+        Map<Path, List<IdleWorktree>> byRoot = TaskTreeModel.staleWorktreesByRoot(List.of(
+                projectRow(REGISTERED_ROOT, List.of(sessions, worktreesA)),
+                projectRow(OTHER_ROOT, List.of(worktreesB))));
+
+        assertEquals(Map.of(REGISTERED_ROOT, List.of(staleA), OTHER_ROOT, List.of(staleB)), byRoot);
+        assertEquals(Map.of(), TaskTreeModel.staleWorktreesByRoot(
+                        List.of(projectRow(REGISTERED_ROOT, List.of(sessions)))),
+                "no stale group means nothing to drop");
+        // Only the Worktrees section's stale group is the drop's source: a
+        // stale group under any other section is never collected.
+        Section elsewhere = new Section(SectionKind.BRANCHES,
+                List.of(new StaleWorktrees(List.of(staleB))));
+        assertEquals(Map.of(REGISTERED_ROOT, List.of(staleA)), TaskTreeModel.staleWorktreesByRoot(List.of(
+                        projectRow(REGISTERED_ROOT, List.of(elsewhere, worktreesA)))),
+                "a stale group outside the Worktrees section is not collected");
+        assertEquals(Map.of(), TaskTreeModel.staleWorktreesByRoot(
+                        List.of(projectRow(OTHER_ROOT, List.of(elsewhere)))),
+                "a project whose only stale group sits outside Worktrees has nothing to drop");
     }
 
     @Test

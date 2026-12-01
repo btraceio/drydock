@@ -99,12 +99,11 @@ class TaskTreeRemoteRevealTest {
 
         // The panel is a reviewability budget (per-source cap discipline): every
         // feature that grows it bumps this baseline deliberately, never silently.
-        // The panel is a reviewability budget (per-source cap discipline): every
-        // feature that grows it bumps this baseline deliberately, never silently.
-        // 2,988 / 147,563: the plugin-version footer hook (this branch) on top of
-        // the Q&A selection guard and the Stop Q&A toolbar/menu action, the
-        // bulk-mirror menu from #183 and the backlog rows from #180.
-        assertTrue(Files.readAllLines(panel).size() <= 2_988, "line baseline 2,988");
-        assertTrue(Files.size(panel) <= 147_563, "byte baseline 147,563");
+        // 3,026 / 149,796: the Projects header's stale-worktrees quick drop (this
+        // commit) on top of the Branches/Worktrees decoupling from the previous
+        // commit, the plugin-version footer hook, the bulk-mirror menu (#183)
+        // and the backlog rows (#180).
+        assertTrue(Files.readAllLines(panel).size() <= 3_026, "line baseline 3,026");
+        assertTrue(Files.size(panel) <= 149_796, "byte baseline 149,796");
     }
 }
