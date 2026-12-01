@@ -1,4 +1,6 @@
-package app.drydock.intellij.tasks;
+package app.drydock.intellij.ui;
+
+import app.drydock.intellij.ui.ModelField;
 
 import org.junit.jupiter.api.Test;
 

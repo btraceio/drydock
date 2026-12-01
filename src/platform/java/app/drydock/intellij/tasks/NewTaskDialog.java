@@ -22,6 +22,7 @@ import app.drydock.sdlc.WorkflowResolution.WorkflowProblem;
 import app.drydock.sdlc.WorkflowTarget;
 import app.drydock.tasks.DoneBy;
 import app.drydock.tasks.NewTaskLauncherResult;
+import app.drydock.intellij.ui.ModelField;
 
 import static app.drydock.tasks.NewTaskPlan.SAVE_OK_LABEL;
 import static app.drydock.tasks.NewTaskPlan.startEnabled;
