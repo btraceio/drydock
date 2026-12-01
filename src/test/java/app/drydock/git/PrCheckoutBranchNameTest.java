@@ -22,7 +22,7 @@ class PrCheckoutBranchNameTest {
 
     @Test
     void everyNumberSurvivesTheRoundTrip() {
-        for (int number : new int[] { 1, 9, 42, 854, 123456 }) {
+        for (int number : new int[] { 1, 9, 42, 854, 123456, Integer.MAX_VALUE }) {
             assertEquals(Optional.of(number),
                     PrCheckoutService.pullRequestNumberOf(PrCheckoutService.localBranchFor(number)));
         }
@@ -41,6 +41,12 @@ class PrCheckoutBranchNameTest {
         assertEquals(Optional.empty(), PrCheckoutService.pullRequestNumberOf("feature/pr-12"));
         assertEquals(Optional.empty(), PrCheckoutService.pullRequestNumberOf("main"));
         assertEquals(Optional.empty(), PrCheckoutService.pullRequestNumberOf(null));
+    }
+
+    @Test
+    void zeroIsNotAPullRequest() {
+        assertEquals(Optional.empty(), PrCheckoutService.pullRequestNumberOf("pr-0"));
+        assertEquals(Optional.empty(), PrCheckoutService.pullRequestNumberOf("pr-000"));
     }
 
     /**

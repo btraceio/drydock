@@ -146,8 +146,9 @@ public final class PrCheckoutService implements AutoCloseable {
      * diffed it against a guessed base.
      *
      * <p>Recognition is by name alone: a hand-made {@code pr-<digits>}
-     * branch is also treated as a PR checkout, because {@code pr-<n>} is a
-     * naming convention, not a reserved or enforced namespace.</p>
+     * branch with a positive PR number is also treated as a PR checkout,
+     * because {@code pr-<n>} is a naming convention, not a reserved or
+     * enforced namespace.</p>
      */
     public static Optional<Integer> pullRequestNumberOf(String branch) {
         if (branch == null || !branch.startsWith("pr-")) {
@@ -160,7 +161,8 @@ public final class PrCheckoutService implements AutoCloseable {
             return Optional.empty();
         }
         try {
-            return Optional.of(Integer.parseInt(digits));
+            int number = Integer.parseInt(digits);
+            return number > 0 ? Optional.of(number) : Optional.empty();
         } catch (NumberFormatException e) {
             return Optional.empty();
         }
