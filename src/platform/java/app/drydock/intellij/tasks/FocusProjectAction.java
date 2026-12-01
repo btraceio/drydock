@@ -7,6 +7,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.content.Content;
+import com.intellij.ui.content.ContentManager;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -51,7 +52,12 @@ public final class FocusProjectAction extends DumbAwareAction {
         if (toolWindow == null) {
             return null;
         }
-        for (Content content : toolWindow.getContentManager().getContents()) {
+        return panel(toolWindow.getContentManager());
+    }
+
+    /** The Drydock panel among the contents; the factory makes it the content's root component. */
+    static TaskTreePanel panel(ContentManager contents) {
+        for (Content content : contents.getContents()) {
             if (content.getComponent() instanceof TaskTreePanel panel) {
                 return panel;
             }
