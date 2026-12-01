@@ -1,6 +1,7 @@
 package app.drydock.intellij.tasks;
 
 import app.drydock.agent.api.AgentKind;
+import app.drydock.agent.api.SphinxReviewSupport;
 import app.drydock.domain.AgentBinding;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
@@ -10,6 +11,7 @@ import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.git.GhCliService;
+import app.drydock.git.PrCheckoutService;
 import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.ReviewRequest;
 import app.drydock.mcp.ReviewInvocationBindings;
@@ -51,6 +53,28 @@ class WorktreeReviewTest {
     @Test
     void namedAfterTheBranch() {
         assertEquals("Review feat/balloon", WorktreeReview.displayName("feat/balloon"));
+    }
+
+    /** A checked-out PR (branch {@code pr-<N>}) reviews the PR; a plain branch the working tree. */
+    @Test
+    void sphinxPromptFollowsTheBranchsPullRequest() {
+        SphinxReviewSupport support = new SphinxReviewSupport();
+
+        assertEquals(Optional.of("/sphinx review pr 1074"),
+                WorktreeReview.sphinxPrompt(Optional.of(support), Optional.of(1074)));
+        assertEquals(Optional.of("/sphinx review"),
+                WorktreeReview.sphinxPrompt(Optional.of(support), Optional.empty()));
+        assertEquals(Optional.empty(),
+                WorktreeReview.sphinxPrompt(Optional.empty(), Optional.of(1074)));
+    }
+
+    @Test
+    void zeroNumberedBranchReviewsLocalChanges() {
+        Optional<Integer> number = PrCheckoutService.pullRequestNumberOf("pr-0");
+
+        assertTrue(number.isEmpty());
+        assertEquals(Optional.of("/sphinx review"),
+                WorktreeReview.sphinxPrompt(Optional.of(new SphinxReviewSupport()), number));
     }
 
     @Test
