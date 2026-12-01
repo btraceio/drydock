@@ -110,6 +110,8 @@ class TaskTreeModelTest {
         final Set<Path> pendingAllPullRequests = new HashSet<>();
         final Set<ListingExpansionTracker.GroupKey> pendingPrGroups = new HashSet<>();
         final List<String> prTerms = new ArrayList<>();
+        /** The roots whose Worktrees section was opened; null: every listed root, the gather's old shape. */
+        Set<Path> worktreeSections;
 
         In project(Path root) {
             projects.add(SharedProject.local(RepositoryId.newId(), root, root.getFileName().toString(), T));
@@ -179,7 +181,8 @@ class TaskTreeModelTest {
                     prTerms, List.of(), Optional.empty(),
                     resumable, pullRequestsBySession, Map.of(), Map.of(),
                     pendingIssueRoots, pendingJiraGroups, babysit, branches,
-                    prGroups, pendingAllPullRequests, pendingPrGroups);
+                    prGroups, pendingAllPullRequests, pendingPrGroups,
+                    worktreeSections == null ? worktrees.keySet() : worktreeSections);
         }
     }
 
@@ -445,6 +448,33 @@ class TaskTreeModelTest {
         assertEquals(List.of(new IdleWorktree(sessionless, "idle-work", Optional.empty(), false, false)),
                 worktreeNodes(row));
         assertEquals(Optional.of("active-work"), ((TaskRow) sessionNodes(row).get(0)).branch());
+    }
+
+    @Test
+    void aListingServedOnlyForBranchesLabelsSessionRowsAndKeepsTheWorktreesSectionAHusk() {
+        Path occupied = Path.of("/wt/btrace-active");
+        Path sessionless = Path.of("/wt/btrace-idle");
+        In in = new In().project(BTRACE)
+                .worktree(BTRACE, occupied, "active-work")
+                .worktree(BTRACE, sessionless, "idle-work")
+                .catalog(BranchRef.local("main"));
+        in.sessions.add(session("Finished task", occupied));
+        // Only the Branches section is open: the listing is served, but the
+        // Worktrees section's own trigger never fired.
+        in.worktreeSections = Set.of();
+
+        ProjectRow row = projectRow(TaskTreeModel.build(in.build()), BTRACE);
+
+        assertEquals(Optional.of("active-work"), ((TaskRow) sessionNodes(row).get(0)).branch(),
+                "a session row keeps its branch label whichever section is open");
+        assertEquals(List.of(new TaskNode.Deferred("Loading worktrees…")), worktreeNodes(row),
+                "the unopened Worktrees section stays its loading husk");
+        assertEquals(List.of("main"), branchNames(row));
+
+        in.worktreeSections = Set.of(BTRACE);
+        row = projectRow(TaskTreeModel.build(in.build()), BTRACE);
+        assertEquals(List.of(new IdleWorktree(sessionless, "idle-work", Optional.empty(), false, false)),
+                worktreeNodes(row), "its own trigger opens the section's rows");
     }
 
     @Test

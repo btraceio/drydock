@@ -445,6 +445,7 @@ final class TaskTreeInputs implements AutoCloseable {
         Set<Path> pendingAllPullRequests = new HashSet<>();
         Set<ListingExpansionTracker.GroupKey> pendingPrGroups = new HashSet<>();
         Set<Path> worktreeContainers = new HashSet<>();
+        Set<Path> worktreeSections = new HashSet<>();
         Set<Path> pullRequestContainers = new HashSet<>();
         Set<Path> githubIssueRoots = new HashSet<>();
         Set<Path> githubGhostRoots = new HashSet<>();
@@ -586,16 +587,31 @@ final class TaskTreeInputs implements AutoCloseable {
                     prGroupListings.put(root, listings);
                 }
             }
-            // One listing pass serves both sections: the Worktrees trigger
-            // (its own section) and the Branches section share the same
-            // listing cadence, and the branch merge reuses this worktree
-            // list for occupancy instead of a second `git worktree list`.
-            if (requestedWorktrees.contains(root) || requestedBranches.contains(root)) {
+            // One cached worktree listing serves both sections' needs, but
+            // each section's own data loads only on its own trigger: the
+            // Worktrees display pass (the activity stamps, and the section's
+            // rows, which the model shows only for worktreeSections) runs
+            // only for the opened Worktrees section, the branch merge only
+            // for the opened Branches section. The listing itself is shared
+            // and always published in byMain: a branch's occupancy needs it,
+            // and so do the session rows' branch labels (and the worktree a
+            // New task from such a row pins), which must not depend on which
+            // section is open. The sibling section stays its loading husk
+            // until its own trigger opens it, and the main-root map keeps
+            // every worktree's place so session placement does not either.
+            boolean worktreesWanted = requestedWorktrees.contains(root);
+            boolean branchesWanted = requestedBranches.contains(root);
+            if (worktreesWanted || branchesWanted) {
                 List<Worktree> list = worktreesOf(root);
-                fillActivity(list);
-                byMain.put(root, list);
                 list.forEach(worktree -> mainRootOf.put(worktree.path(), root));
-                branches.put(root, branchesOf(root, list));
+                byMain.put(root, list);
+                if (worktreesWanted) {
+                    fillActivity(list);
+                    worktreeSections.add(root);
+                }
+                if (branchesWanted) {
+                    branches.put(root, branchesOf(root, list));
+                }
             }
         }
 
@@ -706,7 +722,7 @@ final class TaskTreeInputs implements AutoCloseable {
                 issues, jiraGroupListings, pullRequests, pullRequestDedupWorktrees, plugin.sharedProjects().problem(),
                 filter, List.of(), List.of(), Optional.empty(), resumable, sessionPullRequests,
                 Map.of(), Map.of(), pendingIssues, pendingJiraGroups, babysit, branches,
-                prGroupListings, pendingAllPullRequests, pendingPrGroups);
+                prGroupListings, pendingAllPullRequests, pendingPrGroups, worktreeSections);
     }
 
     /** Where a project's pull-request badges come from: its main checkout and its configured repository. */

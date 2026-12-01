@@ -804,7 +804,7 @@ class TaskTreePanelTargetTest {
     /** Runs the panel's restoration walk from the invisible root, collecting what it expands, in order. */
     private static List<TreePath> walk(DefaultMutableTreeNode root, ListingExpansionTracker tracker) {
         List<TreePath> collected = new ArrayList<>();
-        TaskTreePanel.restoreExpansions(root, new TreePath(root.getPath()), null, tracker, collected::add);
+        TaskTreePanel.restoreExpansions(root, new TreePath(root.getPath()), null, true, tracker, collected::add);
         return collected;
     }
 

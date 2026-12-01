@@ -2201,7 +2201,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // Restoration, not intent: every expansion in this span (and any a
         // selection could cause) records no user request.
         expansions.runProgrammatic(() -> {
-            restoreExpansions(root, new TreePath(root.getPath()), null, expansions, tree::expandPath);
+            restoreExpansions(root, new TreePath(root.getPath()), null, true, expansions, tree::expandPath);
             if (treeSelection != null) {
                 findPath(root, treeSelection::equals).ifPresent(tree::setSelectionPath);
             }
@@ -2296,15 +2296,24 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
 
     /**
      * The panel's restoration walk: expands, through {@code expand}, every
-     * eager node and every lazy section or Jira group the user's requests
-     * open — each node before its children, children in
-     * order. The project root of a node is its nearest project row's main
-     * root, carried down the walk; a section or group with none never
-     * expands, in any view. Static and panel-free (the side effect is the
-     * {@code expand} callback) so the tests can walk a model tree without a
-     * live project.
+     * lazy section or Jira group the user's requests open, and every eager
+     * node whose ancestor chain is already expanded — each node first,
+     * children in order. The project root of a node is its nearest project
+     * row's main root, carried down the walk; a section or group with none
+     * never expands, in any view. Static and panel-free (the side effect is
+     * the {@code expand} callback) so the tests can walk a model tree
+     * without a live project.
+     *
+     * <p>The always-eager nodes (the stale-worktrees and multi-task
+     * worktree groups) carry no record — ungated, restoring the stale group
+     * under a Worktrees section the user never opened forced that section
+     * open, so opening Branches appeared to open Worktrees too. A recorded
+     * node keeps the other contract: its expansion reopens its collapsed
+     * ancestors through {@code expandPath}, so a recorded Jira group under a
+     * collapsed section still comes back open.</p>
      */
     static void restoreExpansions(DefaultMutableTreeNode node, TreePath path, Path projectRoot,
+                                  boolean ancestorsExpanded,
                                   ListingExpansionTracker expansions, Consumer<TreePath> expand) {
         Object value = node.getUserObject();
         Path root = value instanceof ProjectRow row ? row.project().root() : projectRoot;
@@ -2338,12 +2347,18 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                     && expansions.requestedAllPullRequests().contains(root);
             default -> false;
         };
-        if (expanded) {
+        // The always-eager nodes carry no user record: they may fill an
+        // already-open chain, never force a collapsed one open. Everything
+        // else expands on a record, whose expansion reopens its ancestors.
+        boolean eager = value instanceof WorktreeGroup || value instanceof StaleWorktrees;
+        boolean visibleBelow = (expanded && !eager) || (expanded && ancestorsExpanded)
+                || (value == null && ancestorsExpanded);
+        if (expanded && visibleBelow) {
             expand.accept(path);
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(i);
-            restoreExpansions(child, path.pathByAddingChild(child), root, expansions, expand);
+            restoreExpansions(child, path.pathByAddingChild(child), root, visibleBelow, expansions, expand);
         }
     }
 
