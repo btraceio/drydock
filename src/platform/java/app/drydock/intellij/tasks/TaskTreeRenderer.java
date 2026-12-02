@@ -901,7 +901,7 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
      */
     record SecondaryParts(String before, String agent, String after) {
 
-        /** The parts as one line, the tooltip's and the row's one truth. */
+        /** The parts as one line: the tooltip's text, and a stopped row's meta line. */
         String joined() {
             return before + agent + after;
         }
@@ -919,17 +919,32 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
                 .orElse("");
         String meta = task.placement().meta();
         if (!meta.isEmpty()) {
-            return new SecondaryParts(task.branch().map(branch -> branch + " · ").orElse("") + meta + " · ", named, "");
+            return new SecondaryParts(branchPrefix(task) + meta + " · ", named, "");
         }
         if (task.isThisWindow()) {
-            return new SecondaryParts(task.branch().map(branch -> branch + " · ").orElse("") + "this window · ",
-                    named, "");
+            return new SecondaryParts(branchPrefix(task) + "this window · ", named, "");
         }
-        return new SecondaryParts(task.branch().map(branch -> "⑂ " + branch + " · ").orElse(""),
-                named, " · " + AgentStripText.relativeAge(age));
+        return new SecondaryParts(branchPrefix(task), named, " · " + AgentStripText.relativeAge(age));
     }
 
-    /** Pure. {@link #secondaryParts} as one string; the row meta line and its tooltip agree by construction. */
+    /**
+     * Pure. The meta line's branch lead, shared by {@link #secondaryParts}
+     * and the inbox row that paints a running session's where as a glyph:
+     * {@code <branch> · } for a row that says where it is shown (or that it
+     * is this window's), {@code ⑂ <branch> · } for an idle row elsewhere;
+     * empty without a branch.
+     */
+    static String branchPrefix(TaskRow task) {
+        String mark = task.placement().meta().isEmpty() && !task.isThisWindow() ? "⑂ " : "";
+        return task.branch().map(branch -> mark + branch + " · ").orElse("");
+    }
+
+    /**
+     * Pure. {@link #secondaryParts} as one string, the row tooltip's lead.
+     * A stopped row's meta line paints the same words; a running inbox row
+     * paints its where as a glyph instead, so these words stay only in the
+     * tooltip.
+     */
     static String secondary(TaskRow task, String agent, Optional<String> model, Duration age) {
         return secondaryParts(task, agent, model, age).joined();
     }

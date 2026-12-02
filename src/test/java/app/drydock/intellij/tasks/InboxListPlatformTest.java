@@ -50,12 +50,15 @@ import com.intellij.icons.AllIcons;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.icons.RowIcon;
+import com.intellij.util.ui.JBUI;
 
 import javax.swing.JLabel;
 import javax.swing.Icon;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
@@ -192,10 +195,15 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
 
     /** Every hit kind met walking the row at {@code index} left to right, in order, without repeats. */
     private List<Hit> hitsAcross(int index) {
+        return hitsAcross(index, 0.5);
+    }
+
+    /** The distinct hits sweeping the row at the given height fraction (0.5: the title's line). */
+    private List<Hit> hitsAcross(int index, double yFraction) {
         Rectangle cell = list.getCellBounds(index, index);
         List<Hit> hits = new ArrayList<>();
         for (int x = cell.x; x < cell.x + cell.width; x++) {
-            Hit hit = list.hit(index, new Point(x, cell.y + cell.height / 2));
+            Hit hit = list.hit(index, new Point(x, cell.y + (int) (cell.height * yFraction)));
             if (hits.isEmpty() || hits.getLast() != hit) {
                 hits.add(hit);
             }
@@ -373,7 +381,7 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 "<br><br>Fix the parser.<br><br>## Session notes<br>The first pass cached too eagerly.</html>"));
     }
 
-    public void testARunningSessionInAnotherWindowWearsTheWindowChip() throws Exception {
+    public void testARunningSessionHostedElsewhereWearsTheWhereGlyphOnItsMetaLine() throws Exception {
         DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
         ManagedAgentSession session = new ManagedAgentSession(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Windowed", AgentBinding.unlaunched(AgentKind.CLAUDE),
@@ -385,32 +393,38 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 Optional.of("beta"), session.workingDirectory(), Optional.of(ALPHA));
         TaskPlacement other = TaskPlacement.of(true, Optional.of(Path.of("/repos/gamma").toAbsolutePath()),
                 Optional.of("gamma"), session.workingDirectory(), Optional.of(ALPHA));
-        assertEquals("the placements the chip is about", new TaskPlacement.OwnWindow(), own);
+        assertEquals("the placements the glyph is about", new TaskPlacement.OwnWindow(), own);
         assertEquals("in gamma window", new TaskPlacement.OtherWindow("gamma").meta(), other.meta());
         TaskRow placed = null;
         for (TaskPlacement placement : List.of(here, own, other)) {
             placed = new TaskRow(session, Optional.of(SessionActivity.BUSY), true, Optional.empty(), placement,
                     false, false);
             list.show(inboxOf(placed), false);
-            List<String> labels = renderedLabels(indexOf("Windowed"));
+            int index = indexOf("Windowed");
             if (placement == here) {
-                assertEquals("shown here is not running in a different window",
-                        List.of("Windowed", "here · ", "Claude", "alpha"), labels);
-            } else if (placement == own) {
-                assertEquals(List.of("Windowed", "in its own window · ", "Claude", "alpha",
-                        "in its own window"), labels);
+                assertEquals("shown here wears no where-mark: no glyph is the shown-here state",
+                        List.of("Windowed", "Claude", "alpha"), renderedLabels(index));
+                assertFalse("shown here wears no where-mark",
+                        renderedIcons(index).contains(AllIcons.Actions.MoveTo2));
             } else {
-                assertEquals(List.of("Windowed", "in gamma window · ", "Claude", "alpha",
-                        "in gamma window"), labels);
+                assertEquals("the where-words leave the row; the tooltip keeps them",
+                        List.of("Windowed", "Claude", "alpha"), renderedLabels(index));
+                assertTrue("a hosted-elsewhere session wears the where glyph",
+                        renderedIcons(index).contains(AllIcons.Actions.MoveTo2));
+                assertTrue("the glyph's tooltip names the window: " + renderedTooltips(index),
+                        renderedTooltips(index).contains(placement.meta()));
             }
         }
-        // A running session no window shows (NotShown) does not run in a window either.
+        // A running session no window shows (NotShown) wears the not-open glyph.
         placed = new TaskRow(placed.session(), Optional.of(SessionActivity.BUSY), true, Optional.empty(),
                 TaskPlacement.of(true, Optional.empty(), Optional.empty(), session.workingDirectory(),
                         Optional.of(ALPHA)), false, false);
         list.show(inboxOf(placed), false);
-        assertEquals(List.of("Windowed", "not shown · ", "Claude", "alpha"),
-                renderedLabels(indexOf("Windowed")));
+        int index = indexOf("Windowed");
+        assertEquals(List.of("Windowed", "Claude", "alpha"), renderedLabels(index));
+        assertTrue(renderedIcons(index).contains(AllIcons.Actions.Pause));
+        assertTrue("the not-open glyph's tooltip keeps the placement words: " + renderedTooltips(index),
+                renderedTooltips(index).contains("not shown"));
     }
 
     private Inbox inboxOf(TaskRow session) {
@@ -537,8 +551,12 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
     }
 
     private void click(int index, Hit target, int clicks) {
+        click(index, target, clicks, 0.5);
+    }
+
+    private void click(int index, Hit target, int clicks, double yFraction) {
         Rectangle cell = list.getCellBounds(index, index);
-        int y = cell.y + cell.height / 2;
+        int y = cell.y + (int) (cell.height * yFraction);
         for (int x = cell.x; x < cell.x + cell.width; x++) {
             if (list.hit(index, new Point(x, y)) == target) {
                 list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, InputEvent.BUTTON1_DOWN_MASK,
@@ -589,9 +607,19 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                             tooltip.startsWith("<html>" + baseInner) && tooltip.endsWith("</html>"));
 
                     int index = indexOf(title);
-                    assertEquals(combo + " " + title, List.of(Hit.ELSEWHERE, Hit.PULL_REQUEST, Hit.ELSEWHERE,
-                            Hit.TAG, Hit.ELSEWHERE), hitsAcross(index));
-                    click(index, Hit.PULL_REQUEST, 1);
+                    if (item instanceof SessionItem) {
+                        // The session's PR chip rides the meta line's right edge; the tag stays on the title's line.
+                        assertEquals(combo + " " + title, List.of(Hit.ELSEWHERE, Hit.TAG, Hit.ELSEWHERE),
+                                hitsAcross(index, 0.5));
+                        assertEquals(combo + " " + title,
+                                List.of(Hit.ELSEWHERE, Hit.PULL_REQUEST, Hit.ELSEWHERE),
+                                hitsAcross(index, 0.75));
+                        click(index, Hit.PULL_REQUEST, 1, 0.75);
+                    } else {
+                        assertEquals(combo + " " + title, List.of(Hit.ELSEWHERE, Hit.PULL_REQUEST, Hit.ELSEWHERE,
+                                Hit.TAG, Hit.ELSEWHERE), hitsAcross(index));
+                        click(index, Hit.PULL_REQUEST, 1);
+                    }
                     click(index, Hit.TAG, 1);
                     click(index, Hit.ELSEWHERE, 2);
                 }
@@ -666,12 +694,12 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         assertEquals("the babysitter renders as the watched session's indented child, not an entry of its own",
                 List.of("v Needs you", "  Watched", "    babysit PR #12", "v Running", "  Plain"),
                 describe(list.entries()));
-        assertEquals("the engagement chip comes last, after the project tag",
-                List.of("babysit PR #12", "not shown · ", "Claude", "alpha", "escalated #12"),
+        assertEquals("the engagement chip rides the meta line's right edge",
+                List.of("babysit PR #12", "Claude", "escalated #12", "alpha"),
                 renderedLabels(indexOf("babysit PR #12")));
-        assertEquals(List.of("Watched", "not shown · ", "Claude", "alpha", "babysat · escalated"),
+        assertEquals(List.of("Watched", "Claude", "babysat · escalated", "alpha"),
                 renderedLabels(indexOf("Watched")));
-        assertEquals("a plain row has no chip", List.of("Plain", "not shown · ", "Claude", "alpha"),
+        assertEquals("a plain row has no chip", List.of("Plain", "Claude", "alpha"),
                 renderedLabels(indexOf("Plain")));
 
         Icon dot = SessionDots.dotIcon(SessionStatus.RUNNING, Optional.of(SessionActivity.BUSY));
@@ -706,8 +734,8 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
 
         assertEquals(List.of("v Flagged", "  Flagged stopped", "v Running", "  Flagged run", "  Plain"),
                 describe(list.entries()));
-        assertEquals("the flag icon follows the project tag on the Running row",
-                List.of("Flagged run", "not shown · ", "Claude", "alpha"), renderedLabels(indexOf("Flagged run")));
+        assertEquals("the pennant rides the meta line",
+                List.of("Flagged run", "Claude", "alpha"), renderedLabels(indexOf("Flagged run")));
         assertTrue("a running flagged row wears the follow-up pennant",
                 renderedIcons(indexOf("Flagged run")).contains(TaskTreeRenderer.FLAGGED_ICON));
         assertEquals("the Flagged section's header already says it",
@@ -715,7 +743,7 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 renderedLabels(indexOf("Flagged stopped")));
         assertFalse("a stopped flagged row wears no pennant",
                 renderedIcons(indexOf("Flagged stopped")).contains(TaskTreeRenderer.FLAGGED_ICON));
-        assertEquals("a plain running row has no pennant", List.of("Plain", "not shown · ", "Claude", "alpha"),
+        assertEquals("a plain running row has no pennant", List.of("Plain", "Claude", "alpha"),
                 renderedLabels(indexOf("Plain")));
         assertFalse(renderedIcons(indexOf("Plain")).contains(TaskTreeRenderer.FLAGGED_ICON));
     }
@@ -726,8 +754,8 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         list.models(() -> Map.of(session.session().id(), Optional.of("anthropic/claude-sonnet-4-6-20251022")));
         list.show(inboxOf(session), false);
 
-        assertEquals("the meta line names where it runs, the harness, and the transcript's last model",
-                List.of("Model run", "not shown · ", "Claude · claude-sonnet-4-6", "alpha"),
+        assertEquals("the meta line names the harness and the transcript's last model",
+                List.of("Model run", "Claude · claude-sonnet-4-6", "alpha"),
                 renderedLabels(indexOf("Model run")));
         assertTrue("the harness mark rides the meta line between the where text and the agent name",
                 renderedIcons(indexOf("Model run")).contains(TaskTreeRenderer.CLAUDE_ICON));
@@ -736,8 +764,53 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
         // no token, never a guess.
         TaskRow unknown = running("Unknown model", NOW);
         list.show(inboxOf(unknown), false);
-        assertEquals(List.of("Unknown model", "not shown · ", "Claude", "alpha"),
+        assertEquals(List.of("Unknown model", "Claude", "alpha"),
                 renderedLabels(indexOf("Unknown model")));
+    }
+
+    public void testARunningSessionsMetaLineLeadsWithItsBranchWhileItsWhereRidesAsAGlyph() throws Exception {
+        DrydockPluginService.getInstance().initialization().get(60, TimeUnit.SECONDS);
+        TaskRow base = running("Branched run", NOW);
+        TaskRow branched = new TaskRow(base.session(), base.activity(), base.running(), Optional.of("fix/meta"),
+                base.placement(), base.readOnly(), base.folderMissing(), base.resumable());
+        list.show(inboxOf(branched), false);
+
+        int index = indexOf("Branched run");
+        assertEquals("the branch and its separator lead the meta line; the where-words leave it",
+                List.of("Branched run", "fix/meta · ", "Claude", "alpha"), renderedLabels(index));
+        assertTrue("the where rides as the not-shown glyph", renderedIcons(index).contains(AllIcons.Actions.Pause));
+        assertTrue("the tooltip keeps the branch and the where-words: " + InboxList.tooltip(itemOf("Branched run"), NOW),
+                InboxList.tooltip(itemOf("Branched run"), NOW).contains("fix/meta · not shown · "));
+    }
+
+    public void testATaskRowsPrChipKeepsItsTitleLineInsetAfterASessionRowBorrowsIt() {
+        sessions.set(5, withPullRequest((TaskRow) sessions.get(5), 77, false, Set.of()));
+        list.show(inbox(Query.NONE), false);
+        int session = indexOf("Run 5");
+        int task = indexOf("Ready one");
+        // The renderer is shared: each session row moves the PR chip onto its
+        // meta line, and the next task row moves it back to the title's line.
+        for (int round = 0; round < 2; round++) {
+            list.getCellRenderer().getListCellRendererComponent(list, list.entries().get(session), session, false,
+                    false);
+            Component cell = list.getCellRenderer().getListCellRendererComponent(list, list.entries().get(task), task,
+                    false, false);
+            JBLabel chip = findLabel(cell, "#943");
+            assertNotNull("the task row paints its PR number", chip);
+            Container line = chip.getParent();
+            assertTrue("the task row's PR number sits on the title's line", line.getLayout() instanceof GridBagLayout);
+            GridBagConstraints constraints = ((GridBagLayout) line.getLayout()).getConstraints(chip);
+            assertEquals("round " + round + ": the PR number keeps its left inset", JBUI.scale(6),
+                    constraints.insets.left);
+        }
+    }
+
+    public void testOnlyARunningSessionRowWearsAWhereGlyph() {
+        list.show(inbox(Query.NONE), false);
+        assertEquals("a running session no window shows wears the pause glyph",
+                Optional.of(AllIcons.Actions.Pause), InboxList.placementGlyph(itemOf("Run 5")));
+        assertEquals("a task row never wears a where glyph", Optional.empty(),
+                InboxList.placementGlyph(itemOf("Ready one")));
     }
 
     public void testAnEvalSessionRowWearsTheFlaskOnItsMetaLineAndItsTooltipNamesIt() throws Exception {
