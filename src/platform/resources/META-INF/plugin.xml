@@ -435,6 +435,13 @@
                 text="Previous Session">
             <add-to-group group-id="Drydock.SessionHost.Toolbar"/>
         </action>
+        <!-- Find Text in Session: opens the terminal's built-in find bar over the
+             focused session console. Host toolbar and Find Action; no default
+             shortcut. -->
+        <action id="Drydock.SessionHost.FindText" class="app.drydock.intellij.agent.SessionFindAction"
+                text="Find Text in Session">
+            <add-to-group group-id="Drydock.SessionHost.Toolbar"/>
+        </action>
         <!-- All Sessions…: the whole-catalog picker; host toolbar, tool window title (set by
              DrydockToolWindowFactory) and Find Action. No default shortcut. -->
         <action id="Drydock.AllSessions" class="app.drydock.intellij.tasks.AllSessionsAction"
