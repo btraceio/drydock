@@ -141,6 +141,21 @@ class TaskTreeRendererTest {
     }
 
     @Test
+    void theBranchPrefixIsTheSecondaryTextsLeadInEveryVariant() {
+        assertEquals("fix/chunk_memory · ", TaskTreeRenderer.branchPrefix(row(true, new TaskPlacement.NotShown())),
+                "a running row leads with its branch and the separator");
+        assertEquals("fix/chunk_memory · ", TaskTreeRenderer.branchPrefix(row(false, new TaskPlacement.Idle(true))));
+        assertEquals("⑂ fix/chunk_memory · ",
+                TaskTreeRenderer.branchPrefix(row(false, new TaskPlacement.Idle(false))),
+                "an idle row elsewhere wears the worktree mark");
+        for (TaskRow row : List.of(row(true, new TaskPlacement.NotShown()), row(false, new TaskPlacement.Idle(true)),
+                row(false, new TaskPlacement.Idle(false)))) {
+            assertTrue(TaskTreeRenderer.secondary(row, "Pi", Optional.empty(), Duration.ZERO)
+                    .startsWith(TaskTreeRenderer.branchPrefix(row)), "the tooltip text leads with the same prefix");
+        }
+    }
+
+    @Test
     void anIdleRowElsewhereKeepsItsMvpMeta() {
         assertEquals("⑂ fix/chunk_memory · Pi · 5m",
                 TaskTreeRenderer.secondary(row(false, new TaskPlacement.Idle(false)), "Pi", Optional.empty(),

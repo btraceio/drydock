@@ -72,15 +72,18 @@ import java.util.function.Supplier;
  * rows, and a "+N more" / "Show less" toggle where the group truncates.
  * Clicking a header (or Enter on it) collapses or expands the group; the
  * collapsed and show-all sets live here, seeded from each group's default.
- * A row is {@code [icon] title … [#PR] [project] [window] [flag] [babysit]}
- * over its meta line {@code branch · where · <harness mark> Agent · <model token>}:
- * the PR number opens the pull request, the project tag reports the project
- * to the owner, the window tag names a running session's other window, the
- * flag pennant marks a flagged row the Running section shows, and the meta
- * line carries the harness glyph and the model the transcript's tail last
- * named. A session routed to the eval account wears the flask mark between
- * its where-text and its harness glyph, and its tooltip names "eval mode".
- * A double-click or Enter activates the row. EDT only.
+ * A row is {@code [icon] title … [project]} over its meta line
+ * {@code branch · <where-mark> <harness mark> Agent · <model token> … [#PR] [flag] [babysit]}:
+ * the project tag reports the project to the owner and is the only chip on
+ * the title's line of a session row; the where-mark is a running session's
+ * glyph for hosted-elsewhere or shown-nowhere (the tooltip names the
+ * window), and the PR number, the flag pennant and the babysit chip ride
+ * the meta line's right edge — the PR number opens the pull request. A
+ * task row keeps its single line with its PR number beside the title. The
+ * meta line carries the harness glyph and the
+ * model the transcript's tail last named. A session routed to the eval
+ * account wears the flask mark before its harness glyph, and its tooltip
+ * names "eval mode". A double-click or Enter activates the row. EDT only.
  */
 final class InboxList extends JBList<InboxList.Entry> {
 
@@ -659,19 +662,23 @@ final class InboxList extends JBList<InboxList.Entry> {
     }
 
     /**
-     * A running session's window chip: where its console is shown, when that
-     * is not this window — "in its own window" or "in {@code <repo>}" +
-     * " window" ({@link TaskPlacement} is the vocabulary; the words are its
-     * own). Empty for a session shown here and for one no window shows —
-     * neither runs in a different window — and for task rows.
+     * A running session's where-mark, painted on the meta line in place of
+     * the placement words: a hosted-elsewhere session wears the move-to-window
+     * glyph (its home window — its own or another project's — is named by the
+     * row tooltip), one no window shows wears the pause glyph. Empty for a
+     * session shown here — no where-marker is the shown-here state — and for
+     * stopped sessions and for every item that is not a session row.
      */
-    static Optional<String> windowTag(Item item) {
-        if (item instanceof SessionItem session) {
-            TaskPlacement placement = session.row().placement();
-            if (placement instanceof TaskPlacement.OwnWindow
-                    || placement instanceof TaskPlacement.OtherWindow) {
-                return Optional.of(placement.meta());
-            }
+    static Optional<Icon> placementGlyph(Item item) {
+        if (!(item instanceof SessionItem session) || !session.row().running()) {
+            return Optional.empty();
+        }
+        TaskPlacement placement = session.row().placement();
+        if (placement instanceof TaskPlacement.OwnWindow || placement instanceof TaskPlacement.OtherWindow) {
+            return Optional.of(AllIcons.Actions.MoveTo2);
+        }
+        if (placement instanceof TaskPlacement.NotShown) {
+            return Optional.of(AllIcons.Actions.Pause);
         }
         return Optional.empty();
     }
@@ -809,20 +816,30 @@ final class InboxList extends JBList<InboxList.Entry> {
         /** A row's title: a label, so a title wider than the cell ends in an ellipsis. */
         private final JBLabel rowTitle = new JBLabel();
         private final JPanel center = new JPanel(new BorderLayout());
-        /** GridBag centres the PR number and the tags vertically on the title's line. */
+        /** GridBag centres a task row's PR number and tags vertically on the title's line. */
         private final JPanel trailing = new JPanel(new GridBagLayout());
+        /**
+         * The title line's chip spacing. Kept so the PR number, which moves
+         * between the meta line and {@link #trailing} per render, re-enters
+         * the title's line with its left inset instead of GridBag defaults.
+         */
+        private final GridBagConstraints spaced = new GridBagConstraints();
         private final JBLabel pullRequest = new JBLabel();
         private final JBLabel tag = new JBLabel();
-        private final JBLabel windowTag = new JBLabel();
         /** The flagged session's follow-up mark, for a row the Running section shows. */
         private final JBLabel flagTag = new JBLabel();
         /**
          * A session row's meta line, under its title: the branch/where text,
-         * the harness mark, then the agent with its model token — the same
-         * parts the row's tooltip joins into one line.
+         * the harness mark, then the agent with its model token — the parts
+         * the row's tooltip joins into one line, save that a running row
+         * paints its where as a glyph and leaves the words to the tooltip.
          */
         private final Box meta = Box.createHorizontalBox();
         private final JBLabel metaBefore = new JBLabel();
+        /** A running session's where-mark: hosted in another window, or shown nowhere. */
+        private final JBLabel placeGlyph = new JBLabel();
+        /** The chips a session row carries at the right edge of its meta line. */
+        private final Box metaTrailing = Box.createHorizontalBox();
         /** The eval mark: a session on the eval account wears the flask before its harness mark. */
         private final JBLabel metaEval = new JBLabel();
         private final JBLabel metaMark = new JBLabel();
@@ -841,22 +858,21 @@ final class InboxList extends JBList<InboxList.Entry> {
             rowTitle.setIconTextGap(JBUI.scale(6));
             center.setOpaque(false);
             trailing.setOpaque(false);
-            GridBagConstraints spaced = new GridBagConstraints();
             spaced.insets = JBUI.insetsLeft(6);
             trailing.add(pullRequest, spaced);
             trailing.add(tag, spaced);
-            trailing.add(windowTag, spaced);
-            trailing.add(flagTag, spaced);
-            trailing.add(babysitTag, spaced);
             trailing.add(graphChip, spaced);
             trailing.add(startGraph, spaced);
             graphChip.setFont(JBUI.Fonts.smallFont());
             startGraph.setFont(JBUI.Fonts.smallFont());
             tag.setFont(JBUI.Fonts.smallFont());
-            windowTag.setFont(JBUI.Fonts.smallFont());
             flagTag.setFont(JBUI.Fonts.smallFont());
             meta.setOpaque(false);
             metaBefore.setFont(JBUI.Fonts.smallFont());
+            placeGlyph.setFont(JBUI.Fonts.smallFont());
+            // An icon-only mark: its text must stay null, or it renders as an
+            // empty text label beside the glyph.
+            placeGlyph.setText(null);
             metaEval.setFont(JBUI.Fonts.smallFont());
             metaMark.setFont(JBUI.Fonts.smallFont());
             // An icon-only mark: its text must stay null, or it renders as an
@@ -868,9 +884,21 @@ final class InboxList extends JBList<InboxList.Entry> {
             // the row's leading status dot and the title's icon-text gap.
             meta.setBorder(BorderFactory.createEmptyBorder(0, 16 + JBUI.scale(6), 0, 0));
             meta.add(metaBefore);
+            meta.add(placeGlyph);
             meta.add(metaEval);
             meta.add(metaMark);
             meta.add(metaAgent);
+            // The session's chips sit at the meta line's right edge, clear of
+            // the where-mark and the agent token. The PR number moves between
+            // here and the trailing panel per render: task rows have no meta
+            // line, and their chips stay on the title's line.
+            meta.add(Box.createHorizontalGlue());
+            meta.add(metaTrailing);
+            metaTrailing.add(pullRequest);
+            metaTrailing.add(Box.createHorizontalStrut(JBUI.scale(6)));
+            metaTrailing.add(flagTag);
+            metaTrailing.add(Box.createHorizontalStrut(JBUI.scale(6)));
+            metaTrailing.add(babysitTag);
             // The small font's size is already scaled; only the family changes.
             babysitTag.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.smallFont().getSize()));
             panel.add(center, BorderLayout.CENTER);
@@ -924,7 +952,6 @@ final class InboxList extends JBList<InboxList.Entry> {
                                 JBUI.Borders.customLine(TAG_BORDER, 1), JBUI.Borders.empty(0, 4)));
                     });
                     pullRequest.setVisible(false);
-                    windowTag.setVisible(false);
                     babysitTag.setVisible(false);
                     trailing.setVisible(startGraph.isVisible() || tag.isVisible());
                     panel.setBorder(JBUI.Borders.empty(6, 30, 0, 12));
@@ -979,15 +1006,6 @@ final class InboxList extends JBList<InboxList.Entry> {
                                 JBUI.Borders.customLine(needs ? NEEDS_TAG_BORDER : TAG_BORDER, 1),
                                 JBUI.Borders.empty(0, 4)));
                     });
-                    Optional<String> window = windowTag(item);
-                    windowTag.setVisible(window.isPresent());
-                    window.ifPresent(text -> {
-                        windowTag.setText(text);
-                        windowTag.setForeground(selected ? foreground : NamedColorUtil.getInactiveTextColor());
-                        windowTag.setBorder(BorderFactory.createCompoundBorder(
-                                JBUI.Borders.customLine(needs ? NEEDS_TAG_BORDER : TAG_BORDER, 1),
-                                JBUI.Borders.empty(0, 4)));
-                    });
                     boolean flag = row.group() != null && flagged(item, row.group().kind());
                     flagTag.setVisible(flag);
                     // The follow-up mark is an icon, not a text chip: the row's
@@ -1019,12 +1037,24 @@ final class InboxList extends JBList<InboxList.Entry> {
                                 ? JBUI.CurrentTheme.Link.Foreground.ENABLED : NamedColorUtil.getInactiveTextColor());
                     });
                     // A session row carries the meta line under its title:
-                    // branch and where, the harness mark, the agent and the
-                    // model its transcript last named. A task row keeps its
-                    // single line — the meta is a session fact, and a task's
-                    // state words already ride its title and chips.
+                    // the branch, the where-mark, the harness mark, the agent
+                    // and the model its transcript last named. A task row
+                    // keeps its single line — the meta is a session fact, and
+                    // a task's state words already ride its title and chips.
                     Optional<SessionItem> sessionRow = item instanceof SessionItem session
                             ? Optional.of(session) : Optional.empty();
+                    // Task rows have no meta line: their PR chip stays on the
+                    // title's line; a session row's rides the meta line's
+                    // right edge. The move back passes the spaced
+                    // constraints again: a bare add would reset the chip to
+                    // GridBag defaults and drop its left inset.
+                    if (sessionRow.isPresent()) {
+                        if (pullRequest.getParent() != metaTrailing) {
+                            metaTrailing.add(pullRequest, 0);
+                        }
+                    } else if (pullRequest.getParent() != trailing) {
+                        trailing.add(pullRequest, spaced, 0);
+                    }
                     meta.setVisible(sessionRow.isPresent());
                     sessionRow.ifPresent(session -> {
                         TaskRow task = session.row();
@@ -1033,8 +1063,19 @@ final class InboxList extends JBList<InboxList.Entry> {
                         Optional<String> model = models.get().getOrDefault(task.session().id(), Optional.empty());
                         TaskTreeRenderer.SecondaryParts parts = TaskTreeRenderer.secondaryParts(task, agent, model,
                                 Duration.between(task.session().lastOpenedAt(), clock.get()));
-                        metaBefore.setVisible(!parts.before().isEmpty());
-                        metaBefore.setText(parts.before());
+                        // A running session's where rides as a glyph, the
+                        // words staying in the row's tooltip; a stopped row
+                        // keeps the words on the line.
+                        String before = task.running() ? TaskTreeRenderer.branchPrefix(task) : parts.before();
+                        metaBefore.setVisible(!before.isEmpty());
+                        metaBefore.setText(before);
+                        Optional<Icon> glyph = placementGlyph(session);
+                        placeGlyph.setVisible(glyph.isPresent());
+                        // An absent mark clears both icon and tooltip — one
+                        // shared renderer paints every row, and a stale
+                        // tooltip would leak onto the next row hovered.
+                        placeGlyph.setIcon(glyph.orElse(null));
+                        placeGlyph.setToolTipText(glyph.map(mark -> task.placement().meta()).orElse(null));
                         boolean eval = task.session().evalMode();
                         metaEval.setVisible(eval);
                         // An absent mark clears both icon and tooltip — one
@@ -1053,8 +1094,8 @@ final class InboxList extends JBList<InboxList.Entry> {
                         height = JBUI.scale(44);
                     }
                     center.add(meta, BorderLayout.SOUTH);
-                    trailing.setVisible(pr.isPresent() || project.isPresent() || window.isPresent()
-                            || flag || babysit.isPresent() || chip.isPresent());
+                    trailing.setVisible(sessionRow.isPresent() ? project.isPresent()
+                            : pr.isPresent() || project.isPresent() || chip.isPresent());
                     panel.setBorder(JBUI.Borders.empty(0,
                             row.node() == null ? 30 + 14 * row.depth() : 48 + 14 * row.node().depth(),
                             0, 12));
