@@ -210,6 +210,26 @@ public class SessionPanePlatformTest extends BasePlatformTestCase {
         assertNotSame("a real transition builds the new placeholder", label, bodyComponent(pane));
     }
 
+    /** The live console mounts through a relayout wrapper the width wiggle can squeeze. */
+    public void testLiveConsoleMountsThroughTheRelayoutWrapper() throws Exception {
+        TerminalExecutionConsole console = start().console().orElseThrow();
+        SessionPane pane = pane();
+
+        assertEquals(SessionPane.Body.LIVE, pane.show(known(), false));
+        Component mounted = bodyComponent(pane);
+        assertTrue("the live body is the relayout wrapper", mounted instanceof JPanel);
+        assertTrue(UIUtil.isAncestor(pane.root(), console.getComponent()));
+        assertEquals(SessionPane.Body.LIVE, pane.show(known(), false));
+        assertSame("same console, same wrapper: not remounted", mounted, bodyComponent(pane));
+
+        JPanel wrapper = (JPanel) mounted;
+        assertNull("at rest the wrapper gives back the console's own width", wrapper.getBorder());
+        pane.wiggleConsoleWidth();
+        assertNotNull("one pixel off during the wiggle", wrapper.getBorder());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertNull("and back after the queued relayout has run", wrapper.getBorder());
+    }
+
     /** The host hears about real console mounts (live and stopped), never about placeholder rounds. */
     public void testConsoleMountedFiresOnRealMountsOnly() throws Exception {
         AgentExecution execution = start();

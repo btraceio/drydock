@@ -23,6 +23,7 @@ import javax.swing.SwingUtilities;
 
 import java.awt.BorderLayout;
 import java.awt.Container;
+import java.awt.event.HierarchyEvent;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -102,6 +103,12 @@ final class SessionPane {
     /** The component mounted for LIVE (the console's) or a placeholder, to tell an unchanged refresh. */
     private JComponent mounted;
     private TerminalExecutionConsole mountedConsole;
+    /** The live console's relayout wrapper: {@code mounted} while a LIVE body is shown. */
+    private JPanel consoleWrap;
+    /** The console component the wrapper currently holds, to tell an unchanged LIVE refresh. */
+    private JComponent liveConsole;
+    /** One width wiggle in flight; a request landing mid-wiggle is coalesced away. */
+    private boolean nudging;
     private boolean disposed;
     private final Host host;
     /** The last facts a keyed result delivered; the fallback when the host has nothing cached. */
@@ -128,6 +135,18 @@ final class SessionPane {
         this.strip = new AgentConsoleStrip(action -> host.onStripAction(this, action));
         root.add(strip, BorderLayout.NORTH);
         root.add(body, BorderLayout.CENTER);
+        // The agent TUI's terminal holds its column/row size until the terminal
+        // panel's pixel size actually CHANGES: a re-layout to the size it already
+        // had pushes no new winsize to the PTY, so after a session-tab switch the
+        // agent (Pi, verbatim repro) keeps rendering with stale geometry — squeezed
+        // or cut text — until a divider is dragged by hand. Every transition into
+        // view therefore wiggles the console's width by one pixel and back, which
+        // is a real size change twice and re-fires the whole resize chain.
+        root.addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && root.isShowing()) {
+                nudgeConsoleWidth();
+            }
+        });
         show(SessionPaneFacts.loading(), false);
     }
 
@@ -239,9 +258,10 @@ final class SessionPane {
         switch (next) {
             case LIVE -> {
                 JComponent component = console.orElseThrow().getComponent();
-                if (shown != Body.LIVE || mounted != component) {
-                    mount(component, null);
+                if (shown != Body.LIVE || mounted != consoleWrap || liveConsole != component) {
+                    mountConsole(component);
                     host.consoleMounted(sessionId);
+                    nudgeConsoleWidth();
                 }
             }
             case STOPPED -> {
@@ -269,12 +289,62 @@ final class SessionPane {
     private void mount(JComponent component, TerminalExecutionConsole stoppedFor) {
         if (stoppedFor == null) {
             releaseStopped();
+            liveConsole = null;
         }
         body.removeAll();
         body.add(component, BorderLayout.CENTER);
         mounted = component;
         mountedConsole = stoppedFor;
         body.revalidate();
+    }
+
+    /**
+     * Mounts the live console through a wrapper panel the width wiggle can
+     * squeeze: the console component itself is laid out by whatever holds the
+     * pane and gives no size hook of its own, while a wrapper's border insets
+     * reach the same layout. Only LIVE mounts go through it — a placeholder or
+     * the dimmed stopped view renders nothing the agent would re-layout.
+     */
+    private void mountConsole(JComponent consoleComponent) {
+        if (consoleWrap == null) {
+            consoleWrap = new JPanel(new BorderLayout());
+            consoleWrap.setOpaque(false);
+        }
+        consoleWrap.removeAll();
+        consoleWrap.add(consoleComponent, BorderLayout.CENTER);
+        mount(consoleWrap, null);
+        liveConsole = consoleComponent;
+    }
+
+    /**
+     * One guarded wiggle: nothing happens while the pane is hidden (a nudged
+     * hidden layout would push a stale winsize of its own), while a wiggle is
+     * already in flight, or when there is no live console to squeeze. EDT.
+     */
+    private void nudgeConsoleWidth() {
+        if (disposed || project.isDisposed() || nudging || consoleWrap == null || !root.isShowing()) {
+            return;
+        }
+        wiggleConsoleWidth();
+    }
+
+    /**
+     * The wiggle itself, guard-free for tests: one pixel off the wrapper's
+     * content area now, the pixel back after the queued relayout has run —
+     * two real size changes of the terminal panel, two winsize pushes. EDT.
+     */
+    void wiggleConsoleWidth() {
+        nudging = true;
+        JPanel wrap = consoleWrap;
+        wrap.setBorder(JBUI.Borders.empty(0, 0, 0, 1));
+        wrap.revalidate();
+        ApplicationManager.getApplication().invokeLater(() -> {
+            // Restore the wrapper and the flag even when the pane went away
+            // meanwhile, so a squeezed border never outlives the wiggle.
+            nudging = false;
+            wrap.setBorder(null);
+            wrap.revalidate();
+        }, ModalityState.any(), project.getDisposed());
     }
 
     static Body choose(SessionPaneFacts facts, boolean hasConsole, boolean running, boolean runningElsewhere) {
@@ -403,6 +473,8 @@ final class SessionPane {
         sideView = null;
         mounted = null;
         mountedConsole = null;
+        consoleWrap = null;
+        liveConsole = null;
         detachRoot();
     }
 
