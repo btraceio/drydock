@@ -11,6 +11,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.terminal.JBTerminalWidget;
 import com.intellij.terminal.TerminalExecutionConsole;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.JBUI;
@@ -213,13 +214,29 @@ final class SessionPane {
      * never back on the bare pane root.
      */
     Optional<JComponent> focusTarget() {
+        return displayedLiveConsole().map(AgentConsoles::focusTarget);
+    }
+
+    /**
+     * The live console's terminal widget, the one target Find Text in Session
+     * can open a search bar over. Same guards as {@link #focusTarget()} — a
+     * placeholder takes no search, and the stopped view's console is unusable
+     * for one: the dimming layer swallows the keys the search field would
+     * type, so a bar over it looks working while it is not.
+     */
+    Optional<JBTerminalWidget> searchTarget() {
+        return displayedLiveConsole()
+                .map(TerminalExecutionConsole::getTerminalWidget)
+                .filter(Objects::nonNull);
+    }
+
+    private Optional<TerminalExecutionConsole> displayedLiveConsole() {
         if (disposed || shown != Body.LIVE) {
             return Optional.empty();
         }
         return AgentExecutionService.getInstance(project).execution(sessionId)
                 .flatMap(AgentExecution::console)
-                .filter(this::displays)
-                .map(AgentConsoles::focusTarget);
+                .filter(this::displays);
     }
 
     /**
