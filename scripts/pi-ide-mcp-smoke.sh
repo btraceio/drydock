@@ -50,6 +50,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         text: "mock says no" }] } });
       return;
     }
+    if (rpc.params.arguments?.q === "NOPROJECT") {
+      // The wording the real IDE server returns when the routed worktree has
+      // no open project window -- the callIdeTool enrichment keys on it.
+      send({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text",
+        text: "projectPath doesn't correspond to any open project. Currently open projects: {}" }] } });
+      return;
+    }
+    if (rpc.params.arguments?.q === "NOPROJECT2") {
+      // The second wording of the same condition (no project resolvable for
+      // the routed worktree) -- isProjectUnavailable must recognise it too.
+      send({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text",
+        text: "Unable to determine the target project for this request" }] } });
+      return;
+    }
     send({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text",
       text: JSON.stringify({ ok: true, tool: rpc.params.name }) }] } });
   }
@@ -149,13 +163,35 @@ CHECK
 grep -q '"tool":"search_symbol"' "$CALLS" \
   || { echo "FAIL: the proxy never reached the IDE mock (executeTool -> adapter -> stdio broken)";
        cat "$CALLS" 2>/dev/null; cat "$WORK/out.txt"; exit 1; }
-echo "PASS: ide_search_symbol call travelled proxy -> adapter -> IDE mock, env values literal"
+# The success text must reach the MODEL too, not only the mock: callIdeTool
+# returns the AgentToolResult it got from executeTool, and a shape slip there
+# (returning the whole AgentToolCallOutcome, whose .content is nested under
+# .result) empties the model-visible result while every transport assertion
+# still passes.
+python3 - "$TRANSCRIPT" <<'CHECK'
+import json, sys
+seen = False
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    m = e.get("message") or {}
+    if m.get("role") == "toolResult" and str(m.get("toolName", "")).startswith("ide_"):
+        seen = True
+        text = "".join(b.get("text", "") for b in (m.get("content") or [])
+                       if isinstance(b, dict) and b.get("type") == "text")
+        payload = json.loads(text) if text.strip().startswith("{") else {}
+        assert payload.get("ok") is True, f"the success text never reached the model: {text!r}"
+assert seen, "no ide_* toolResult in the transcript"
+CHECK
+echo "PASS: ide_search_symbol call travelled proxy -> adapter -> IDE mock, env values literal, success text model-visible"
 
-# The nested isError must reach the model as an ERROR, not as a success
-# payload: the mock answers q=BOOM with isError and a known text, and the
-# model is asked to relay what the tool said. If callIdeTool stopped throwing
-# on isError, the model would see the success shape and the text would never
-# appear. Same INCONCLUSIVE contract as above.
+# The nested isError must reach the model as an ERROR carrying the IDE's own
+# words. Grep the MODEL-VISIBLE toolResult content, not the transcript as a
+# whole: pi records nested calls on the calling tool's result as nestedCalls,
+# whose .error kept the mock's text even while the model saw only the bare
+# "<tool> failed" fallback -- a whole-transcript grep passed for months while
+# every real call was muted. If callIdeTool stopped throwing on isError, the
+# model would see the success shape and the text would never appear. Same
+# INCONCLUSIVE contract as above.
 run_pi sessions_err "Call the ide_search_symbol tool with q set to 'BOOM'. Then tell me exactly what the tool said."
 T_ERR="$(find "$WORK/sessions_err" -name '*.jsonl' | head -1)"
 [ -n "$T_ERR" ] || { echo "FAIL: no transcript written for the error run"; cat "$WORK/out.txt"; exit 1; }
@@ -163,8 +199,53 @@ grep -q '"toolCall"' "$T_ERR" || {
   echo "INCONCLUSIVE: the model emitted no tool call at all. Re-run once."
   cat "$T_ERR"; exit 3
 }
-grep -q 'mock says no' "$T_ERR" \
-  || { echo "FAIL: the IDE tool's isError never reached the model as an error"; cat "$T_ERR"; exit 1; }
-grep -q '"isError":true' "$T_ERR" \
-  || { echo "FAIL: pi never recorded the call as an error (deleting the isError throw would go unnoticed)"; cat "$T_ERR"; exit 1; }
-echo "PASS: isError from the IDE tool surfaces as a thrown error"
+python3 - "$T_ERR" <<'CHECK'
+import json, sys
+seen = False
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    m = e.get("message") or {}
+    if m.get("role") == "toolResult" and str(m.get("toolName", "")).startswith("ide_"):
+        seen = True
+        text = "".join(b.get("text", "") for b in (m.get("content") or [])
+                       if isinstance(b, dict) and b.get("type") == "text")
+        assert "mock says no" in text, f"the IDE error text never reached the model: {text!r}"
+        assert text.strip() != "ide_search_symbol failed", "the model saw only the muted fallback"
+        assert m.get("isError") is True, "the IDE error was not recorded as isError:true"
+assert seen, "no ide_* toolResult in the transcript"
+CHECK
+echo "PASS: isError from the IDE tool surfaces as a thrown error carrying the IDE's words"
+
+# The project-unavailable family must reach the model ENRICHED: the IDE serves
+# only open projects and routes every call to this session's worktree, so while
+# the worktree has no project window no retry can help -- the model must be
+# told to hand the problem to the user, and the bare relay is not enough. Both
+# wordings the IDE uses for the condition are exercised, one run each.
+check_noproject() {
+  label="$1"; query="$2"; ide_text="$3"
+  run_pi "sessions_$label" "Call the ide_search_symbol tool with q set to '$query'. Then tell me exactly what the tool said."
+  T_NP="$(find "$WORK/sessions_$label" -name '*.jsonl' | head -1)"
+  [ -n "$T_NP" ] || { echo "FAIL: no transcript written for the $label run"; cat "$WORK/out.txt"; exit 1; }
+  grep -q '"toolCall"' "$T_NP" || {
+    echo "INCONCLUSIVE: the model emitted no tool call at all. Re-run once."
+    cat "$T_NP"; exit 3
+  }
+  python3 - "$T_NP" "$ide_text" <<'CHECK'
+import json, sys
+seen = False
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    m = e.get("message") or {}
+    if m.get("role") == "toolResult" and str(m.get("toolName", "")).startswith("ide_"):
+        seen = True
+        text = "".join(b.get("text", "") for b in (m.get("content") or [])
+                       if isinstance(b, dict) and b.get("type") == "text")
+        assert sys.argv[2] in text, f"the IDE text was not relayed: {text!r}"
+        assert "no retry will change this" in text, f"the enrichment never reached the model: {text!r}"
+        assert m.get("isError") is True, "the project-unavailable failure was not recorded as an error"
+assert seen, "no ide_* toolResult in the transcript"
+CHECK
+  echo "PASS: the project-unavailable failure ($label) reaches the model enriched with the open-the-project instruction"
+}
+check_noproject noproject NOPROJECT "doesn't correspond to any open project"
+check_noproject noproject2 NOPROJECT2 "Unable to determine the target project"

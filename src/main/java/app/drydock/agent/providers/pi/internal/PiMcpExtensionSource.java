@@ -496,14 +496,92 @@ public final class PiMcpExtensionSource {
                 }
                 // codemode/deferred tools are callable whenever registered, at
                 // any exposure, through executeTool.
-                const result = await call({ signal }, target, params ?? {});
-                // An error must read as an error: AgentToolResult has no isError
-                // field, so a failed nested call is signalled by throwing.
-                if (result?.isError) {
-                  const text = (result?.content ?? []).map((c: any) => String(c?.text ?? "")).join("\\n");
-                  throw new Error(text || `${spec.name} failed`);
+                const outcome = await call({ signal }, target, params ?? {});
+                // ctx.executeTool resolves to AgentToolCallOutcome: isError sits
+                // at the TOP level and the AgentToolResult under .result
+                // (pi-agent-core types.d.ts). isError at the top is why errors
+                // were detected at all, but .content off the outcome itself is
+                // always undefined -- every IDE error text was discarded here and
+                // the model saw only the bare "<tool> failed" fallback below, so
+                // it fell back to grep after a try or two. Returning the whole
+                // outcome on success was equally wrong: the model-visible
+                // AgentToolResult needs .content at ITS top level.
+                const payload = outcome?.result ?? outcome;
+                if (outcome?.isError === true || payload?.isError === true) {
+                  throw ideFailure(spec, errorText(outcome), ctx);
                 }
-                return result;
+                return payload;
+              }
+
+              // The human-readable detail of a failed outcome, from every place
+              // the adapter or the IDE server plausibly puts it: the result's
+              // content blocks, content on the outcome itself, then an error
+              // message. Empty only when the outcome carries no text at all.
+              function errorText(outcome: any): string {
+                const blocks = outcome?.result?.content ?? outcome?.content ?? [];
+                const fromBlocks = (Array.isArray(blocks) ? blocks : [blocks])
+                  .map((c: any) => String(c?.text ?? ""))
+                  .filter(Boolean)
+                  .join("\\n");
+                if (fromBlocks) return fromBlocks;
+                const err = outcome?.error ?? outcome?.result?.error;
+                if (err == null) return "";
+                if (typeof err === "string") return err;
+                if (typeof err?.message === "string") return err.message;
+                try { return JSON.stringify(err); } catch { return String(err); }
+              }
+
+              // The IDE serves only projects the running IDE has OPEN, and routes
+              // every call to this session's worktree
+              // (IJ_MCP_SERVER_PROJECT_PATH): while that worktree has no project
+              // window, every IDE tool call fails with one of these two messages
+              // and no retry can change the outcome -- only a human opening the
+              // project can. Every other failure stays a plain relay.
+              function isProjectUnavailable(text: string): boolean {
+                return text.includes("doesn't correspond to any open project") ||
+                  text.includes("Unable to determine the target project");
+              }
+
+              // Set only once a notify call actually went through without
+              // throwing, so a UI that lacked notify (or failed it) is retried on
+              // the next failure; a session that calls ide_* tools in a loop
+              // must not raise one toast per call.
+              let projectUnavailableNotified = false;
+
+              // The text match above is the only signal the IDE gives, so a
+              // reworded message would silently disable the enrichment. Say so
+              // once when a failure mentions a project but matches neither
+              // known wording.
+              let unmatchedProjectWarned = false;
+
+              function ideFailure(spec: any, text: string, ctx: any): Error {
+                if (!text) return new Error(`${spec.name} failed`);
+                if (!isProjectUnavailable(text)) {
+                  if (!unmatchedProjectWarned && /project/i.test(text)) {
+                    unmatchedProjectWarned = true;
+                    console.warn(`drydock: ${spec.name} failed with a project-related message that isProjectUnavailable does not recognise; the IDE's wording may have changed: ${text.slice(0, 300)}`);
+                  }
+                  return new Error(`${spec.name}: ${text}`);
+                }
+                if (!projectUnavailableNotified) {
+                  const notify = ctx?.ui?.notify;
+                  if (typeof notify === "function") {
+                    try {
+                      notify.call(
+                        ctx.ui,
+                        "IDE tools are unavailable: this session's worktree is not open as a project in the running IntelliJ. Open it there to enable the ide_* tools.",
+                        "warning",
+                      );
+                      projectUnavailableNotified = true;
+                    } catch {
+                      // A UI without a working notify must not mask the error itself.
+                    }
+                  }
+                }
+                return new Error(
+                  `${spec.name}: ${text}\\n\\n` +
+                  "The IDE's MCP server serves only projects the running IntelliJ has open and routes each call to this session's worktree, which is not open there, so no retry will change this. Tell the user to open the worktree in IntelliJ.",
+                );
               }
 
               /** The registered jetbrains tool for one IDE tool name, or null. */
