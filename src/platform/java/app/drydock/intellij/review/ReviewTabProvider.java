@@ -72,6 +72,7 @@ import java.io.UncheckedIOException;
 import java.lang.System.Logger.Level;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -157,6 +158,14 @@ final class ReviewTabProvider {
     /** Q15: the pinned window name — the opener (T8) and the descriptor must use this exact string. */
     static final String TAB_NAME = "Drydock Review";
 
+    /**
+     * How long a scope's freshly resolved base stands before the next reload
+     * re-reads the PR and re-fetches its base branch. Bounds the gh call a
+     * burst of reloads costs to one per minute; the git fetch itself is
+     * further governed by GitStatusService's own per-branch throttle.
+     */
+    private static final Duration BASE_REFRESH_TTL = Duration.ofSeconds(60);
+
     /** The window's button into the review workbench. */
     static final String OPEN_WORKBENCH = "Open Workbench";
 
@@ -205,6 +214,10 @@ final class ReviewTabProvider {
     private volatile ReviewTriageActions triage;
     /** Volatile: the file/activity listeners and the Changes link read it from any thread. */
     private volatile ReviewTabRefresher refresher;
+    /** Re-resolves the base at reload time; built in {@link #wire} against the backend's gh service. */
+    private volatile ReviewBaseRefresher baseRefresher;
+    /** Bumped by every {@link #reloadFresh}; only the latest one's base-refresh completion may reload. */
+    private final AtomicLong baseRefreshGeneration = new AtomicLong();
     private final AtomicBoolean wired = new AtomicBoolean();
     /** Remote scopes: loading/selection/lifecycle belong to the controller (INV-60); disposed with the content. */
     private volatile RemoteReviewWorkbenchController remote;
@@ -459,10 +472,14 @@ final class ReviewTabProvider {
                             ReviewTabProvider::realPathOrNull);
                     ReviewTabProvider.this.scope = scope;
                     onEdt(() -> nameWorkbench(scope));
-                    // reload reports LOADING synchronously before any
+                    // reloadFresh reports LOADING synchronously before any
                     // background work starts, and every outcome of it is
-                    // terminal (T11) — the placeholder always clears.
-                    refresher.reload(scope);
+                    // terminal (T11) — the placeholder always clears. The
+                    // base is re-resolved even though the scope may have just
+                    // been minted: a returning checkout's scope comes from
+                    // the registry unchanged (AC19), with a base as old as
+                    // the registry entry.
+                    reloadFresh(scope);
                 });
     }
 
@@ -505,6 +522,9 @@ final class ReviewTabProvider {
         Supplier<List<ManagedAgentSession>> sessions =
                 () -> ReviewTabVisibility.sessions(plugin);
         scopes = new ReviewTabScopes(worktrees, git, backend.scopeRegistry(), sessions);
+        baseRefresher = new ReviewBaseRefresher(git,
+                (root, number) -> backend.pullRequests().pullRequestDetail(root, Optional.empty(), number),
+                backend.scopeRegistry(), BASE_REFRESH_TTL);
         ReviewTabRefresher refresher = new ReviewTabRefresher(
                 plugin.executor(),
                 debounce,
@@ -1492,7 +1512,7 @@ final class ReviewTabProvider {
         for (VFileEvent event : events) {
             if (underCheckout(root, event.getPath())) {
                 mismatchMemo.reset(); // a genuine change: a mismatch may again mean new content
-                refresher.reload(scope);
+                reloadFresh(scope);
                 return;
             }
         }
@@ -1586,7 +1606,7 @@ final class ReviewTabProvider {
             if (session.id().equals(sessionId)
                     && session.workingDirectory().toAbsolutePath().normalize().equals(root)) {
                 mismatchMemo.reset(); // the turn's edits are done: a mismatch may again mean new content
-                refresher.reload(scope);
+                reloadFresh(scope);
                 return;
             }
         }
@@ -2325,7 +2345,73 @@ final class ReviewTabProvider {
             return;
         }
         mismatchMemo.reset(); // manual Refresh always reloads, and a mismatch after it may again mean a change
-        refresher.reload(scope);
+        reloadFresh(scope);
+    }
+
+    /**
+     * Re-resolves the scope's base (fresh PR read and throttled fetch included)
+     * and reloads with it. The rebind lands in the registry -- same scope id,
+     * base updated in place -- so the registry change listener adopts it into
+     * {@code this.scope} for the reloads after this one. A failed refresh
+     * reloads with the scope as it stands: the diff re-runs against the
+     * previously resolved base, whose provenance the header already reports.
+     *
+     * <p>A burst of reloads (a file-save burst, an agent turn's edits) shares
+     * one in-flight refresh per scope id inside {@link ReviewBaseRefresher},
+     * and only the latest call's completion reloads -- so completions can
+     * neither multiply the diff runs nor rebind the tab out of order.</p>
+     */
+    private void reloadFresh(ReviewScope scope) {
+        ReviewTabRefresher reloads = this.refresher;
+        if (reloads == null) {
+            // Nothing can reload (not wired yet, or torn down): degrade to no
+            // reload, but release any workbench Refresh waiting on one.
+            onEdt(this::finishRefreshes);
+            return;
+        }
+        long generation = baseRefreshGeneration.incrementAndGet();
+        ReviewBaseRefresher refresher = this.baseRefresher;
+        if (refresher == null) {
+            reloads.reload(scope);
+            return;
+        }
+        // The refresh runs before reload can report it: show the progress now,
+        // so a slow base refresh still visibly does something (AGENTS: every
+        // user-triggered async op shows progress immediately).
+        onEdt(() -> refreshStatus(ReviewTabStatus.LOADING, ReviewTabStatus.LOADING.message()));
+        refresher.refresh(scope).whenComplete((fresh, error) -> {
+            ReviewTabRefresher target = this.refresher;
+            if (target == null || disposed.get()) {
+                return; // dispose already released the waiting Refreshes
+            }
+            if (generation != baseRefreshGeneration.get()) {
+                // A later reload owns the tab's next load -- and the terminal
+                // state that ends this one's progress. Reloading here could
+                // only rebind out of order.
+                return;
+            }
+            ReviewScope shown = this.scope;
+            if (appliesBaseRefresh(scope, shown)) {
+                target.reload(error == null && fresh != null ? fresh : shown);
+            } else if (shown != null) {
+                // The tab moved to another scope with no reload of its own
+                // after this one: never switch back to the scope it left, but
+                // still end the progress shown above with a load of what it shows.
+                target.reload(shown);
+            } else {
+                onEdt(this::finishRefreshes);
+            }
+        });
+    }
+
+    /**
+     * Whether a base refresh of {@code refreshed} may reload the tab: only
+     * while the tab still shows that scope (by id -- the registry's adopted
+     * copy of the same scope counts). A refresh completing after the user
+     * moved on must not switch the tab back.
+     */
+    static boolean appliesBaseRefresh(ReviewScope refreshed, ReviewScope shown) {
+        return refreshed != null && shown != null && shown.id().equals(refreshed.id());
     }
 
     // ---- helpers ------------------------------------------------------------

@@ -1027,6 +1027,39 @@ public final class GitStatusService implements AutoCloseable {
                 : chosen;
     }
 
+    /**
+     * Refreshes {@code origin/<branch>} -- the remote-tracking ref a review
+     * base resolved without a pull request names -- so a review re-run does
+     * not keep diffing against whatever that ref held at its last fetch.
+     * {@link #reviewBase}'s fork heuristic reads local refs only; a caller
+     * that re-resolves a base at review time uses this to make the chosen
+     * ref fresh. Shares the pull-request path's per-repository lock and its
+     * per-branch throttle (one refresh per five minutes, thirty seconds after
+     * a failure), so a burst of review reloads costs at most one fetch.
+     *
+     * <p>Best-effort: the future completes with git's diagnostic when the
+     * fetch failed, and empty when it succeeded or there is no {@code origin}
+     * remote to refresh from. {@code repositoryRoot} must be the main
+     * checkout -- it is the fetch lock's key.</p>
+     */
+    public CompletableFuture<Optional<String>> refreshReviewBaseBranch(Path repositoryRoot, String branch) {
+        if (branch == null || !isRefComponent(branch)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("Not a plain branch name: " + branch));
+        }
+        return CompletableFuture.supplyAsync(() -> refreshReviewBaseBranchBlocking(repositoryRoot, branch), executor);
+    }
+
+    /** Synchronous form of {@link #refreshReviewBaseBranch}, package-private for tests. */
+    Optional<String> refreshReviewBaseBranchBlocking(Path repositoryRoot, String branch) {
+        Path git = locator.locate()
+                .orElseThrow(() -> new GitExecutableNotFoundException(locator.describeSearched()));
+        if (!runLinesAllowingFailure(git, repositoryRoot, List.of("remote")).contains("origin")) {
+            return Optional.empty();
+        }
+        return fetchBaseBranchThrottled(git, repositoryRoot, branch, Optional.empty());
+    }
+
     private Optional<ReviewBase> resolvePullRequestBase(Path git, Path repositoryRoot, Path checkoutRoot,
                                                        String name, Optional<String> pullRequestBaseOid) {
         boolean hasOrigin = runLinesAllowingFailure(git, repositoryRoot, List.of("remote")).contains("origin");

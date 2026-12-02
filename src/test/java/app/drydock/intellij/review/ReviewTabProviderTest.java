@@ -187,6 +187,22 @@ class ReviewTabProviderTest {
     }
 
     @Test
+    void aBaseRefreshReloadsOnlyWhileTheTabStillShowsTheScopeItRefreshed() {
+        ReviewScope refreshed = scope(Optional.empty());
+        ReviewScope adopted = scope(Optional.of(ManagedSessionId.newId()));
+        ReviewScope other = new ReviewScope("rs_b", ReviewScope.Kind.WORKTREE, Path.of("/repo"),
+                Optional.of(Path.of("/repo/.wt/b")), "base0", "head0",
+                Optional.empty(), Optional.empty(), Optional.empty());
+
+        assertTrue(ReviewTabProvider.appliesBaseRefresh(refreshed, refreshed));
+        assertTrue(ReviewTabProvider.appliesBaseRefresh(refreshed, adopted),
+                "the registry's adopted copy of the same scope is still that scope");
+        assertFalse(ReviewTabProvider.appliesBaseRefresh(refreshed, other),
+                "a refresh completing after the user moved on must not switch the tab back");
+        assertFalse(ReviewTabProvider.appliesBaseRefresh(refreshed, null), "nothing shown, nothing to reload");
+    }
+
+    @Test
     void aBackToReviewTargetNamesItsFileAtItsLineAndAGoneFileNothing() {
         UnifiedDiff.FileDiff file = file("src/A.java", hunk(ctx(1, 1, "one"), add(2, "two")));
         ReviewTabModel.Snapshot rows = ReviewTabModel.snapshot(new ReviewTabModel.Inputs(diff(file), List.of(),
