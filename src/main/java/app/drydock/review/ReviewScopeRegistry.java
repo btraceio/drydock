@@ -210,6 +210,43 @@ public final class ReviewScopeRegistry {
     }
 
     /**
+     * Replaces only the base of the live scope {@code id} -- its ref and how
+     * it was chosen -- leaving every other field exactly as the registry
+     * holds it now.
+     *
+     * <p>The mirror of {@link #rebind} for the base. A base re-resolution
+     * runs asynchronously from a snapshot of the scope; re-minting from that
+     * snapshot would write back whatever session, head or worktree it held
+     * when the resolution started, undoing a session rebind or a rescan that
+     * landed in between. Updating in place on the live entry cannot.</p>
+     *
+     * @return the live scope after the update -- unchanged when it already
+     *         had this base -- or empty when {@code id} is not (or no longer)
+     *         registered: a revoked scope is never resurrected by a late
+     *         base refresh
+     */
+    public Optional<ReviewScope> retargetBase(String id, String base, Optional<ReviewBase.Origin> baseOrigin) {
+        Objects.requireNonNull(base, "base");
+        Objects.requireNonNull(baseOrigin, "baseOrigin");
+        if (id == null) {
+            return Optional.empty();
+        }
+        boolean[] changed = new boolean[1];
+        ReviewScope updated = byId.computeIfPresent(id, (key, live) -> {
+            if (live.base().equals(base) && live.baseOrigin().equals(baseOrigin)) {
+                return live;
+            }
+            changed[0] = true;
+            return new ReviewScope(live.id(), live.kind(), live.repoRoot(), live.worktree(), base,
+                    live.head(), live.pr(), live.sessionId(), baseOrigin);
+        });
+        if (changed[0]) {
+            notifyChanged(id);
+        }
+        return Optional.ofNullable(updated);
+    }
+
+    /**
      * Whether {@code sessionId} may address {@code scopeId}: only when the
      * scope is bound to that session. An unknown scope is never addressable
      * -- the MCP router turns that into a tool error rather than a silent

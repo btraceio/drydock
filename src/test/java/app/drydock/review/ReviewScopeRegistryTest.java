@@ -1,6 +1,7 @@
 package app.drydock.review;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.git.ReviewBase;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -11,6 +12,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -255,5 +257,47 @@ class ReviewScopeRegistryTest {
     void rebindIgnoresNullsRatherThanThrowingIntoAHandoff() {
         registry.rebind(null, ManagedSessionId.newId());
         registry.rebind(owner, null);
+    }
+
+    @Test
+    void retargetBaseChangesOnlyTheBaseOfTheLiveEntry() {
+        ReviewScope snapshot = registry.mint(worktreeSpec("feat/a", Optional.of(owner)));
+        ManagedSessionId successor = ManagedSessionId.newId();
+        registry.rebind(owner, successor); // lands after the snapshot was taken
+        List<String> changed = new ArrayList<>();
+        registry.addChangeListener(changed::add);
+
+        ReviewScope updated = registry.retargetBase(snapshot.id(), "origin/develop",
+                Optional.of(ReviewBase.Origin.FORKED_FROM)).orElseThrow();
+
+        assertEquals(snapshot.id(), updated.id());
+        assertEquals("origin/develop", updated.base());
+        assertEquals(Optional.of(ReviewBase.Origin.FORKED_FROM), updated.baseOrigin());
+        assertEquals(Optional.of(successor), updated.sessionId(), "the rebind is not undone");
+        assertEquals(updated, registry.byId(snapshot.id()).orElseThrow());
+        assertEquals(List.of(snapshot.id()), changed);
+    }
+
+    @Test
+    void retargetBaseToTheSameBaseKeepsTheEntryAndNotifiesNobody() {
+        ReviewScope scope = registry.mint(worktreeSpec("feat/a", Optional.empty()));
+        List<String> changed = new ArrayList<>();
+        registry.addChangeListener(changed::add);
+
+        ReviewScope same = registry.retargetBase(scope.id(), scope.base(), scope.baseOrigin()).orElseThrow();
+
+        assertSame(scope, same);
+        assertEquals(List.of(), changed);
+    }
+
+    @Test
+    void retargetBaseNeverResurrectsARevokedScope() {
+        ReviewScope scope = registry.mint(worktreeSpec("feat/a", Optional.empty()));
+        registry.revoke(scope.id());
+
+        assertEquals(Optional.empty(), registry.retargetBase(scope.id(), "origin/main",
+                Optional.of(ReviewBase.Origin.PULL_REQUEST)));
+        assertEquals(Optional.empty(), registry.byId(scope.id()));
+        assertEquals(Optional.empty(), registry.retargetBase(null, "origin/main", Optional.empty()));
     }
 }
