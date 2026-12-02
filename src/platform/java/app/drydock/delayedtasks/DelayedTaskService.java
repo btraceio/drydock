@@ -62,6 +62,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -140,6 +141,12 @@ public final class DelayedTaskService implements TaskToolContext, AutoCloseable 
     /** The drivers this service owns, one per continued plan (T36a): each is subscribed to the
       * store watcher's snapshots and stopped on close before the stores flush. */
     private final Map<TaskId, Subscription> drivers = new ConcurrentHashMap<>();
+    /** The snapshot-publication observers (T17a): every listener runs off the EDT, on the
+      * watcher's coalescing thread, after a snapshot lands. The task tree subscribes here
+      * rather than to the store's VFS events: a publication is caused by the events that
+      * precede it, so a VFS-driven pass races the very publication it is meant to show, and
+      * a fast gather loses it until some unrelated event arrives. */
+    private final CopyOnWriteArrayList<Runnable> snapshotObservers = new CopyOnWriteArrayList<>();
 
     /** The T39a task balloons over this service's transitions: built only inside a
       * running IDE application (a headless run constructs none), fed every published
@@ -353,6 +360,14 @@ public final class DelayedTaskService implements TaskToolContext, AutoCloseable 
         watchedSnapshot = snapshot;
         if (closed || snapshot.snapshot() == null) {
             return;
+        }
+        for (Runnable observer : snapshotObservers) {
+            try {
+                observer.run();
+            } catch (RuntimeException | LinkageError e) {
+                // One bad subscriber must not skip the others or the rest of the fan-out.
+                LOG.log(Level.WARNING, "A snapshot observer failed on " + root, e);
+            }
         }
         refreshRecovery(snapshot.snapshot());
         for (Subscription subscription : drivers.values()) {
@@ -668,6 +683,17 @@ public final class DelayedTaskService implements TaskToolContext, AutoCloseable 
      * the save conflicts that refused a reload, and the root-level error. */
     public TaskStoreWatcher.WatchedSnapshot watchedSnapshot() {
         return watchedSnapshot;
+    }
+
+    /** Subscribes to every snapshot publication — unchanged republications
+     * included, so an observer that only cares about changes dedupes on its own
+     * side; answers the unsubscribe. The observer runs off the EDT, on the
+     * watcher's coalescing thread — it must not touch Swing — and is never
+     * called again once this service closes or the unsubscribe has run. */
+    public Runnable onWatchedSnapshot(Runnable observer) {
+        Objects.requireNonNull(observer, "observer");
+        snapshotObservers.add(observer);
+        return () -> snapshotObservers.remove(observer);
     }
 
     /** One manual Refresh's store effects: requested when the watcher took the
