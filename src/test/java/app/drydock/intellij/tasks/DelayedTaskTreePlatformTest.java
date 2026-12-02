@@ -463,8 +463,23 @@ public class DelayedTaskTreePlatformTest extends BasePlatformTestCase {
         return new Task(title, id, FileDocumentManager.getInstance().getDocument(virtual));
     }
 
-    /** One IDE save of the whole file: the platform's own write path and its events. */
+    /**
+     * One IDE save of the whole file: the platform's own write path and its events.
+     * The still-clean document is first reconciled with the disk -- a synchronous
+     * refresh of its file, then a reload if it lags -- so the save's own
+     * out-of-sync refresh never meets an edited document over a newer disk stamp
+     * (the test framework fails that as a memory-disk conflict).
+     */
     private void save(Task task, String status, List<String> sessions, String body) {
+        FileDocumentManager documents = FileDocumentManager.getInstance();
+        VirtualFile file = documents.getFile(task.document());
+        assertNotNull("the task document has its file", file);
+        if (!documents.isDocumentUnsaved(task.document())) {
+            file.refresh(false, false);
+            if (task.document().getModificationStamp() != file.getModificationStamp()) {
+                documents.reloadFromDisk(task.document());
+            }
+        }
         ApplicationManager.getApplication().runWriteAction(
                 () -> task.document().setText(taskFile(task.title(), status, sessions, body)));
         FileDocumentManager.getInstance().saveDocument(task.document());
