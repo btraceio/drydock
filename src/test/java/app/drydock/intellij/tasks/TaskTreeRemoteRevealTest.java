@@ -99,11 +99,12 @@ class TaskTreeRemoteRevealTest {
 
         // The panel is a reviewability budget (per-source cap discipline): every
         // feature that grows it bumps this baseline deliberately, never silently.
-        // 3,026 / 149,796: the Projects header's stale-worktrees quick drop (this
-        // commit) on top of the Branches/Worktrees decoupling from the previous
-        // commit, the plugin-version footer hook, the bulk-mirror menu (#183)
-        // and the backlog rows (#180).
-        assertTrue(Files.readAllLines(panel).size() <= 3_026, "line baseline 3,026");
-        assertTrue(Files.size(panel) <= 149_796, "byte baseline 149,796");
+        // 3,080 / 152,900: the rebuild pass log (event→apply reaction/queue and
+        // the gather's phase split, the sluggishness investigation's standing
+        // diagnostic) on top of the Projects header's stale-worktrees quick
+        // drop, the Branches/Worktrees decoupling, the plugin-version footer
+        // hook, the bulk-mirror menu (#183) and the backlog rows (#180).
+        assertTrue(Files.readAllLines(panel).size() <= 3_080, "line baseline 3,080");
+        assertTrue(Files.size(panel) <= 152_900, "byte baseline 152,900");
     }
 }

@@ -2039,6 +2039,9 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             return;
         }
         long requestedVersion = requested.get().version();
+        long passStartNanos = System.nanoTime();
+        long oldestRequestNanos = requested.get().oldestRequestNanos();
+        long[] phases = {-1, -1}; // gather, build
         String requestedFilter = filter;
         Focus requestedFocus = focus;
         DrydockPluginService plugin = DrydockPluginService.getInstance();
@@ -2054,6 +2057,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
             repositoryIdsByRoot = repositoryIdsByRoot(plugin);
             SearchTerms<InboxModel.GroupKind> terms = SearchTerms.parse(requestedFilter, InboxModel::kindOf);
+            long gatherStartNanos = System.nanoTime();
             // One gather, two builds: the inbox, menus and jumps read every
             // row; the Projects tree reads them narrowed by the scope — the
             // plain search text (its is:<group> words are the inbox's
@@ -2068,6 +2072,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                     Set.copyOf(expansions.requested(SectionKind.BRANCHES)),
                     new TaskTreeInputs.ListingSearch(terms.pullRequestSearchQuery(), terms.issueSearchQuery(),
                             terms.pullRequestNumbers()));
+            phases[0] = System.nanoTime() - gatherStartNanos;
+            long buildStartNanos = System.nanoTime();
             // Only a completed gather knows which groups still exist: a deleted
             // group, an unregistered project or a disabled connection stops being
             // remembered as open. A failed gather never gets here and forgets nothing.
@@ -2093,6 +2099,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                             .orElse(Map.of()));
             InboxModel.Inbox builtInbox = InboxModel.build(inboxInputs,
                     new InboxModel.Query(Optional.ofNullable(requestedFocus).map(Focus::root), requestedFilter));
+            phases[1] = System.nanoTime() - buildStartNanos;
+            PassTiming timing = new PassTiming(oldestRequestNanos, passStartNanos, phases[0], phases[1]);
 
             Map<ManagedSessionId, SearchRefs.ItemRefs> sessionRefs = new LinkedHashMap<>();
             Map<Path, List<SearchRefs.LooseTaskRefs>> looseRefsByRoot = new LinkedHashMap<>();
@@ -2134,14 +2142,15 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             ApplicationManager.getApplication().invokeLater(
                     () -> {
                         finishRebuild(requestedVersion, requestedFilter, nodes, treeNodes, tasks, builtInbox,
-                                gathered.currentWorkingRoot(), null);
+                                gathered.currentWorkingRoot(), null, timing);
                         doneOffers.forEach(offer -> PullRequestDoneOffers.notify(project, offer));
                     },
                     ModalityState.any(), project.getDisposed());
         }, plugin.executor()).exceptionally(failure -> {
             ApplicationManager.getApplication().invokeLater(
                     () -> finishRebuild(requestedVersion, requestedFilter, List.of(), List.of(), TaskLayer.EMPTY,
-                            null, Optional.empty(), failure),
+                            null, Optional.empty(), failure,
+                            new PassTiming(oldestRequestNanos, passStartNanos, phases[0], phases[1])),
                     ModalityState.any(), project.getDisposed());
             return null;
         });
@@ -2150,8 +2159,10 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
     /** EDT: applies only the newest requested view, then schedules any request coalesced behind it. */
     private void finishRebuild(long requestedVersion, String requestedFilter,
                                List<TaskNode> nodes, List<TaskNode> treeNodes, TaskLayer tasks,
-                               InboxModel.Inbox builtInbox, Optional<Path> workingRoot, Throwable failure) {
+                               InboxModel.Inbox builtInbox, Optional<Path> workingRoot, Throwable failure,
+                               PassTiming timing) {
         boolean newerPassPending = requestedVersion != refreshRequests.version();
+        long applyStartNanos = System.nanoTime();
         if (failure != null) {
             // Never silent: an empty tree with no reason given is the worst
             // outcome this panel can have.
@@ -2174,10 +2185,51 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             appliedWorkingRoot = workingRoot;
             apply(nodes, treeNodes, tasks, builtInbox, requestedFilter);
         }
+        long applyNanos = System.nanoTime() - applyStartNanos;
+        logPass(requestedVersion, newerPassPending, timing, applyNanos);
         refreshRequests.finishPass();
         if (!disposed && !project.isDisposed() && newerPassPending) {
             scheduleRebuild();
         }
+    }
+
+    /**
+     * One pass's wall-clock split, for the DEBUG pass log. Nanos on
+     * {@link System#nanoTime}'s arbitrary origin; {@code gatherNanos}/
+     * {@code buildNanos} are {@code -1} when the pass failed before them.
+     * @param oldestRequestNanos when the oldest request this pass serves was
+     *        made; {@code 0} when unrecorded, and the log then skips reaction
+     */
+    private record PassTiming(long oldestRequestNanos, long passStartNanos, long gatherNanos, long buildNanos) { }
+
+    /**
+     * DEBUG pass log, one line per finished pass: how long the user waited
+     * from the first queued request to the pass leaving the EDT ({@code
+     * reaction}), how much of that was queueing behind the previous pass
+     * ({@code queue}), and how the pass itself split between gather, model
+     * build and EDT apply — with the gather's own phase split and the scale
+     * factors the pass ran against. Enable with Debug Log Settings, category
+     * {@code app.drydock.intellij.tasks}.
+     */
+    private static final Logger PASS_LOG = System.getLogger(TaskTreePanel.class.getName() + ".pass");
+
+    private void logPass(long version, boolean superseded, PassTiming timing, long applyNanos) {
+        if (!PASS_LOG.isLoggable(Level.DEBUG)) {
+            return;
+        }
+        boolean recorded = timing.oldestRequestNanos() != 0;
+        String line = "pass v=" + version + (superseded ? " superseded" : " applied")
+                + " reaction=" + (recorded ? ms(System.nanoTime() - timing.oldestRequestNanos()) : "-")
+                + " queue=" + (recorded ? ms(timing.passStartNanos() - timing.oldestRequestNanos()) : "-")
+                + " gather=" + (timing.gatherNanos() < 0 ? "-" : ms(timing.gatherNanos()))
+                + " build=" + (timing.buildNanos() < 0 ? "-" : ms(timing.buildNanos()))
+                + " apply=" + ms(applyNanos)
+                + " | " + inputs.lastTimings();
+        PASS_LOG.log(Level.DEBUG, line);
+    }
+
+    private static String ms(long nanos) {
+        return (nanos / 1_000_000) + "ms";
     }
 
     /** EDT: swaps in the new rows, keeping the selected task selected. */
