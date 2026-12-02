@@ -38,18 +38,8 @@ import app.drydock.process.ProcessRunner;
 import app.drydock.process.ProcessTimeoutException;
 import app.drydock.projects.SharedProject;
 
-import com.intellij.openapi.application.Application;
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
-import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.vfs.VirtualFileManager;
-import com.intellij.openapi.vfs.VfsUtilCore;
-import com.intellij.openapi.vfs.newvfs.BulkFileListener;
-import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
-import com.intellij.util.messages.MessageBusConnection;
-
-import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.lang.System.Logger;
@@ -72,9 +62,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -86,13 +78,25 @@ import java.util.function.Supplier;
  *
  * <p>Worktree lists are cached per main checkout for one minute and cleared
  * by {@link #invalidateWorktrees()}: activity changes arrive every second or
- * so and must not each cost one {@code git worktree list} per project, while
- * a branch switch in a session worktree must surface on the badge within a
- * bounded time. A listing git cannot produce is never cached: the pass
- * answers empty and the next gather re-lists. The Worktrees-section listing
- * ({@code byMain} / {@code requestedWorktrees}) is served from the same
- * cache, so an opened section may show up to one minute of staleness — the
- * bound the TTL accepts.</p>
+ * so and must not each cost one {@code git worktree list} per project. A
+ * listing git cannot produce is never cached: the gathers keep serving the
+ * last answer, and the next pass that finds the root stale retries. The
+ * Worktrees-section listing ({@code byMain} / {@code requestedWorktrees})
+ * and the pull-request dedup are served from the same cache, so an opened
+ * section may show up to one minute of staleness — the bound the TTL
+ * accepts.</p>
+ *
+ * <p>No {@code git worktree list}, activity stamp or branch catalog probe
+ * runs on the gather's thread — neither for the Worktrees and Branches
+ * sections nor for the pull-request dedup. The gather serves the freshest
+ * cached answer — stale entries included, and the last completed refresh's
+ * answer when the cache holds nothing — and staleness schedules one async
+ * refresh per root ({@link #scheduleWorktreeRefresh}), whose completion
+ * requests one more rebuild when the answer changed: the same late-arrival
+ * shape the badge join and the listings use. The block
+ * used to probe synchronously, and against repositories with ten live agents
+ * that made a single invalidated pass cost 13–19 s — every session mutation
+ * queued behind one.</p>
  */
 final class TaskTreeInputs implements AutoCloseable {
 
@@ -125,6 +129,33 @@ final class TaskTreeInputs implements AutoCloseable {
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("drydock-badge-join-", 0).factory());
     /** One badge join at a time; a request arriving mid-join is dropped (the join's completion rebuilds). */
     private final AtomicBoolean badgeJoinInFlight = new AtomicBoolean();
+    /** Runs the worktree sections' async refreshes off the gather's thread; owned and shut down by close(). */
+    private final ExecutorService worktreeRefreshExecutor =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("drydock-worktree-refresh-", 0).factory());
+    /** One refresh per root at a time; a request arriving mid-refresh parks its scope in {@link #worktreeRefreshPending}. */
+    private final Set<Path> worktreeRefreshInFlight = ConcurrentHashMap.newKeySet();
+    /**
+     * The union of the scopes requested per root while that root's refresh
+     * was running: the completion re-runs the refresh with it, so a wider
+     * request (the Worktrees section's activity, the Branches section's
+     * catalog) that arrived mid-refresh is not lost until some unrelated pass.
+     */
+    private final ConcurrentHashMap<Path, RefreshScope> worktreeRefreshPending = new ConcurrentHashMap<>();
+    /**
+     * The last completed refresh's listing per root, served by gathers when
+     * the cache holds no entry ({@link #invalidateWorktrees()} cleared it, or
+     * this is the first pass with the root wanted): the section keeps its
+     * rows instead of blanking for the refresh's duration.
+     */
+    private final ConcurrentHashMap<Path, List<Worktree>> publishedWorktrees = new ConcurrentHashMap<>();
+    /** The listing a refresh performs; the seam the refresh tests replace with a fake. */
+    private WorktreeLister refreshLister = this::listWorktrees;
+
+    /** Test seam: replaces the listing the worktree refresh performs. */
+    void refreshListerForTests(WorktreeLister lister) {
+        this.refreshLister = lister;
+    }
+
     /** The last completed badge join's answer, served by gathers while the next join runs. */
     private volatile Map<ManagedSessionId, BranchPullRequest> publishedSessionPullRequests = Map.of();
     private final GhCliService github = new GhCliService();
@@ -156,6 +187,58 @@ final class TaskTreeInputs implements AutoCloseable {
     private final Map<ExactPullRequestKey, CachedExactPullRequest> exactPullRequestCache = new ConcurrentHashMap<>();
     /** Runs when a badge lookup or listing this gather did not wait for completes; the panel rebuilds. */
     private volatile Runnable lateData = () -> { };
+
+    /**
+     * The last gather's phase durations and scale counts, for the pass log.
+     * Written only by the gather thread (one pass at a time) and published
+     * through this volatile field for the EDT's pass log; a reader between
+     * publishes may see a mid-gather snapshot, which is fine for diagnostics.
+     */
+    private volatile Timings lastTimings = new Timings();
+
+    /** The last gather's phase durations and scale counts, for the pass log. */
+    Timings lastTimings() {
+        return lastTimings;
+    }
+
+    /**
+     * One gather's phase durations and scale counts, for the DEBUG pass log.
+     * The phases are the gather's known blocking sections; {@code projectLoop}
+     * spans the whole per-project loop and {@code worktreeBlock} its worktree
+     * part (cache reads and the refresh scheduling — the listing itself runs
+     * on the refresh's thread, never here).
+     */
+    static final class Timings {
+        long totalNanos;
+        long projectLoopNanos;
+        long worktreeBlockNanos;
+        long sessionsNanos;
+        long probesNanos;
+        long restNanos;
+        int projects;
+        int worktrees;
+        int sessions;
+        int running;
+        int tasks;
+
+        private static String ms(long nanos) {
+            return (nanos / 1_000_000) + "ms";
+        }
+
+        @Override
+        public String toString() {
+            return "total=" + ms(totalNanos)
+                    + " projectLoop=" + ms(projectLoopNanos)
+                    + " (worktreeBlock=" + ms(worktreeBlockNanos) + ")"
+                    + " sessions=" + ms(sessionsNanos)
+                    + " probes=" + ms(probesNanos)
+                    + " rest=" + ms(restNanos)
+                    + " [projects=" + projects + " worktrees=" + worktrees
+                    + " sessions=" + sessions + " running=" + running
+                    + " tasks=" + tasks + "]";
+        }
+    }
+
     /** What each GitHub and Jira listing shows now; a gather never waits for one. */
     private final ListingAnswers listingAnswers = new ListingAnswers(() -> lateData.run());
     private final ResumabilityCache resumability = new ResumabilityCache();
@@ -177,12 +260,12 @@ final class TaskTreeInputs implements AutoCloseable {
     private volatile boolean closedInputs;
 
     /**
-     * Task-change notifications (T17a): production observes the platform's
-     * VFS events under the task store root (P5's "VFS listener on the
-     * store") -- the same events the T13a watcher debounces into a fresh
-     * scan and a snapshot publication, so file changes (IDE saves and,
-     * after any refresh, external edits) rebuild the tree; fakes deliver
-     * publications directly, which is the seam the artifact smoke drives.
+     * Task-change notifications (T17a): production subscribes to the task
+     * service's snapshot publications — the watcher debounces every store
+     * change (IDE saves and, after any refresh, external edits) into a fresh
+     * scan and one publication, so every changed publication is the
+     * authoritative signal the tree rebuilds on; fakes deliver publications directly,
+     * which is the seam the artifact smoke drives.
      */
     @FunctionalInterface
     interface TaskChanges {
@@ -318,14 +401,26 @@ final class TaskTreeInputs implements AutoCloseable {
                 TimeoutException, InterruptedException;
     }
 
+    /**
+     * Forgets the worktree listings and checkouts, so the next refresh
+     * re-lists them, and expires the branch catalogs: a worktree-affecting
+     * event is most often a worktree created on a new branch (or a branch
+     * deleted with its worktree), which the Branches section must show
+     * within one refresh, not after the catalog's TTL. An expired catalog is
+     * still served until the async refresh replaces it, so the section never
+     * blanks, and the recompute costs the gather nothing. Deliberately NOT
+     * the activity stamps or the session probe caches: a worktree-affecting
+     * event says nothing about them, they are TTL-bounded (one minute), and
+     * clearing them here re-cost every mutation pass the per-worktree
+     * {@code git ls-files} walks that made these passes take 13–19 s. The
+     * {@code publishedSessionPullRequests} map goes with it so the badge
+     * join republishes once — the semantic the join tests pin.
+     */
     void invalidateWorktrees() {
         worktreeCache.clear();
         checkoutCache.clear();
-        activityCache.clear();
-        branchCache.clear();
-        resumability.clear();
-        modelCache.clear();
-        sessionModels = Map.of();
+        long expired = System.nanoTime() - 1;
+        branchCache.replaceAll((root, cached) -> new CachedBranches(expired, cached.listed()));
         publishedSessionPullRequests = Map.of();
     }
 
@@ -455,6 +550,10 @@ final class TaskTreeInputs implements AutoCloseable {
         Map<Path, BranchCatalog> branches = new HashMap<>();
         Map<Path, BadgeSource> badgeSources = new HashMap<>();
         Set<Path> missing = new HashSet<>();
+        Timings timings = new Timings();
+        lastTimings = timings;
+        long totalStart = System.nanoTime();
+        long phaseStart = System.nanoTime();
         // Resolved once per pass, not once per project: remote detection reuses it.
         Optional<Path> git = gitLocator.locate();
         for (SharedProject project : plugin.sharedProjects().projects()) {
@@ -542,8 +641,9 @@ final class TaskTreeInputs implements AutoCloseable {
                         // Dedup needs the worktree list even when the user has never
                         // opened the Worktrees section (byMain is filled lazily), but
                         // only once pull requests themselves have been requested.
+                        // Served like the sections: cached now, refreshed async.
                         if (!byMain.containsKey(root)) {
-                            pullRequestDedupWorktrees.put(root, worktreesOf(root));
+                            pullRequestDedupWorktrees.put(root, dedupWorktrees(root));
                         }
                     }
                 } else {
@@ -555,7 +655,7 @@ final class TaskTreeInputs implements AutoCloseable {
                     Map<String, BranchPullRequest> badges = allWanted || anyGroupWanted
                             ? branchPullRequestsNow(root, githubSettings.repository()) : Map.of();
                     if ((allWanted || anyGroupWanted) && !byMain.containsKey(root)) {
-                        pullRequestDedupWorktrees.put(root, worktreesOf(root));
+                        pullRequestDedupWorktrees.put(root, dedupWorktrees(root));
                     }
                     if (allWanted) {
                         listingAnswers.now(root, new PullRequestKey(root, githubSettings.repository()),
@@ -602,18 +702,26 @@ final class TaskTreeInputs implements AutoCloseable {
             boolean worktreesWanted = requestedWorktrees.contains(root);
             boolean branchesWanted = requestedBranches.contains(root);
             if (worktreesWanted || branchesWanted) {
-                List<Worktree> list = worktreesOf(root);
+                long worktreeStart = System.nanoTime();
+                // Never a git call here: the freshest cached answer is served
+                // now — stale entries included, and the last refresh's answer
+                // when the cache holds nothing — and staleness schedules one
+                // async refresh whose completion requests one more rebuild.
+                List<Worktree> list = cachedWorktrees(root);
                 list.forEach(worktree -> mainRootOf.put(worktree.path(), root));
                 byMain.put(root, list);
                 if (worktreesWanted) {
-                    fillActivity(list);
                     worktreeSections.add(root);
                 }
                 if (branchesWanted) {
-                    branches.put(root, branchesOf(root, list));
+                    branches.put(root, cachedBranches(root));
                 }
+                scheduleWorktreeRefresh(root, worktreesWanted, branchesWanted);
+                timings.worktreeBlockNanos += System.nanoTime() - worktreeStart;
             }
         }
+        timings.projectLoopNanos = System.nanoTime() - phaseStart;
+        phaseStart = System.nanoTime();
 
         Optional<Path> currentWorking = Optional.ofNullable(here.getBasePath())
                 .map(base -> RepositoryCatalog.canonicalize(Path.of(base)));
@@ -655,6 +763,8 @@ final class TaskTreeInputs implements AutoCloseable {
         // Which stopped sessions still have a conversation to resume into —
         // a blocking provider probe, cached (and pruned to the stopped
         // catalog) by ResumabilityCache so a gather does not re-ask for it.
+        timings.sessionsNanos = System.nanoTime() - phaseStart;
+        phaseStart = System.nanoTime();
         Map<ManagedSessionId, Boolean> resumable =
                 resumability.refresh(sessions, running, AgentConsoles::hasConversation);
         // Each session's last transcript model — a bounded tail read per
@@ -663,6 +773,8 @@ final class TaskTreeInputs implements AutoCloseable {
         // does not re-read a stopped session's unchanged transcript.
         sessionModels = modelCache.refresh(sessions, running,
                 session -> SessionModels.probe(plugin.registry(), session));
+        timings.probesNanos = System.nanoTime() - phaseStart;
+        phaseStart = System.nanoTime();
         Map<ManagedSessionId, BranchPullRequest> sessionPullRequests =
                 targets.resolve(sessions, publishedSessionPullRequests);
         // The badge join itself runs off this pass: a per-session git probe
@@ -715,6 +827,14 @@ final class TaskTreeInputs implements AutoCloseable {
         // fresh scan and never the render thread); a missing one degrades
         // the tree to session-only input.
         watchedTasks = cachedTasks(plugin.taskService());
+        timings.restNanos = System.nanoTime() - phaseStart;
+        timings.totalNanos = System.nanoTime() - totalStart;
+        timings.projects = projects.size();
+        timings.worktrees = byMain.values().stream().mapToInt(List::size).sum();
+        timings.sessions = sessions.size();
+        timings.running = running.size();
+        timings.tasks = watchedTasks.map(snapshot -> snapshot.snapshot().byId().size()).orElse(-1);
+        lastTimings = timings;
         return new TaskTreeModel.Inputs(projects, sessions, byMain, mainRootOf, currentMain, currentWorking,
                 activity, running, hosts, missing, recordedRoots, worktreeContainers,
                 pullRequestContainers, githubIssueRoots, githubGhostRoots, jiraRoots, jiraGhostRoots,
@@ -1425,19 +1545,25 @@ final class TaskTreeInputs implements AutoCloseable {
     }
 
     /**
-     * {@code root}'s worktrees, canonical paths; empty when git cannot list
-     * them (for this pass only — a failed listing is never cached). Never
-     * computes activity stamps: those belong to the Worktrees section's
-     * display pass alone (see {@link #fillActivity}), never to a listing a
-     * badge join or a PR dedup happens to trigger.
+     * The worktree listing the pull-request dedup reads for {@code root},
+     * without any git call: the cached answer now, and one async listing-only
+     * refresh when it is stale, whose changed answer requests the rebuild that
+     * dedups against it. Never computes activity stamps: those belong to the
+     * Worktrees section's display pass alone (see {@link #fillActivity}).
      */
-    private List<Worktree> worktreesOf(Path root) {
-        return worktreesOf(worktreeCache, root, key ->
-                worktrees.list(key).get(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).stream()
-                        .map(worktree -> new Worktree(RepositoryCatalog.canonicalize(worktree.path()),
-                                worktree.branch(), worktree.mainCheckout(), worktree.detached(), worktree.prunable(),
-                                worktree.locked(), worktree.lockReason(), worktree.merged()))
-                        .toList());
+    private List<Worktree> dedupWorktrees(Path root) {
+        List<Worktree> listed = cachedWorktrees(root);
+        scheduleWorktreeRefresh(root, false, false);
+        return listed;
+    }
+
+    /** One blocking {@code git worktree list}, canonicalized: what the refresh's lister runs. */
+    private List<Worktree> listWorktrees(Path root) throws ExecutionException, TimeoutException, InterruptedException {
+        return worktrees.list(root).get(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).stream()
+                .map(worktree -> new Worktree(RepositoryCatalog.canonicalize(worktree.path()),
+                        worktree.branch(), worktree.mainCheckout(), worktree.detached(), worktree.prunable(),
+                        worktree.locked(), worktree.lockReason(), worktree.merged()))
+                .toList();
     }
 
     /**
@@ -1505,6 +1631,186 @@ final class TaskTreeInputs implements AutoCloseable {
             return BranchCatalog.EMPTY;
         }
     }
+
+    /**
+     * The worktree listing this pass shows for {@code root} without any git
+     * call: the cached listing — stale entries included — or, when the cache
+     * holds nothing ({@link #invalidateWorktrees()} cleared it, or this is
+     * the first pass with the root wanted), the last completed refresh's
+     * answer, or nothing on the very first pass.
+     */
+    private List<Worktree> cachedWorktrees(Path root) {
+        CachedWorktrees cached = worktreeCache.get(root);
+        if (cached != null) {
+            return cached.listed();
+        }
+        List<Worktree> published = publishedWorktrees.get(root);
+        return published != null ? published : List.of();
+    }
+
+    /** The branch catalog this pass shows for {@code root} without any git call; nothing cached is the empty stand-in. */
+    private BranchCatalog cachedBranches(Path root) {
+        CachedBranches cached = branchCache.get(root);
+        return cached != null ? cached.listed() : BranchCatalog.EMPTY;
+    }
+
+    /**
+     * Schedules {@code root}'s async refresh when any part this pass serves
+     * is stale — the listing (missing or past its TTL), the section's
+     * activity stamps, or the branch catalog — at most one per root at a
+     * time. A request arriving while the root's refresh runs parks its scope
+     * and the completion re-runs the refresh with the union of every parked
+     * scope (a re-run with nothing stale left costs nothing). The refresh
+     * runs the same cached probes the gather used to run inline ({@code git
+     * worktree list}, the per-worktree activity stamps, the branch catalog),
+     * updates the caches, publishes its listing for the next gathers, and
+     * requests one rebuild only when the answers the gathers were serving
+     * changed: an unchanged refresh must not schedule the next one, or every
+     * completion would loop gathers forever. A failed listing is no answer
+     * at all — the gathers keep serving the published rows, nothing is
+     * rebuilt, and the next pass that finds the root stale retries — so a
+     * persistently failing {@code git worktree list} cannot drive a rebuild
+     * loop. After {@link #close()} nothing is scheduled, and a submission
+     * racing the close is dropped, never thrown into the gather.
+     */
+    private void scheduleWorktreeRefresh(Path root, boolean activityWanted, boolean branchesWanted) {
+        if (closedInputs) {
+            return;
+        }
+        List<Worktree> served = cachedWorktrees(root);
+        boolean listingStale = expired(worktreeCache.get(root));
+        boolean activityStale = activityWanted && anyActivityExpired(served);
+        boolean branchesStale = branchesWanted && expired(branchCache.get(root));
+        if (!listingStale && !activityStale && !branchesStale) {
+            return;
+        }
+        if (!worktreeRefreshInFlight.add(root)) {
+            // This root's refresh is already running: park the scope for its
+            // completion to re-run with. Should the completion have released
+            // the root in between, it may have missed the parked scope, so
+            // whoever removes it first re-runs it.
+            worktreeRefreshPending.merge(root, new RefreshScope(activityWanted, branchesWanted), RefreshScope::union);
+            if (!worktreeRefreshInFlight.contains(root)) {
+                rerunPendingRefresh(root);
+            }
+            return;
+        }
+        // What the gathers are serving right now: the completion compares
+        // against it, so a refresh that changed nothing schedules nothing.
+        BranchCatalog servedBranches = cachedBranches(root);
+        Map<Path, Instant> servedActivity = activityStamps(served);
+        long refreshStart = System.nanoTime();
+        try {
+            CompletableFuture
+                    .supplyAsync(() -> {
+                        List<Worktree> listed = worktreesOf(worktreeCache, root, refreshLister);
+                        // A failed listing is never cached (the static's
+                        // contract): the cache holding an entry now is what
+                        // distinguishes a git answer — empty or not — from a
+                        // failure. A failure is no answer: nothing below runs
+                        // against it, and it must leave the rows alone.
+                        boolean listedCached = worktreeCache.get(root) != null;
+                        if (!listedCached || closedInputs) {
+                            return new WorktreeRefresh(listed, false, null, Map.of());
+                        }
+                        if (activityWanted) {
+                            fillActivity(listed);
+                        }
+                        // Only what was stale is recomputed: a fresh branch
+                        // catalog must not cost its git spawns every refresh.
+                        BranchCatalog catalog = branchesStale && !closedInputs ? branchesOf(root, listed) : null;
+                        return new WorktreeRefresh(listed, true, catalog, activityStamps(listed));
+                    }, worktreeRefreshExecutor)
+                    .thenAccept(fresh -> {
+                        if (!fresh.listingCached() || closedInputs) {
+                            LOG.log(Level.DEBUG, "Worktree refresh for " + root + " got no listing;"
+                                    + " the served rows stay and the next stale pass retries");
+                            return;
+                        }
+                        publishedWorktrees.put(root, fresh.listed());
+                        boolean changed = !fresh.listed().equals(served)
+                                || (fresh.catalog() != null && !fresh.catalog().equals(servedBranches))
+                                || (activityWanted && !fresh.activity().equals(servedActivity));
+                        if (changed) {
+                            lateData.run();
+                        }
+                        LOG.log(Level.DEBUG, "Worktree refresh for " + root + " took "
+                                + ((System.nanoTime() - refreshStart) / 1_000_000) + "ms, changed=" + changed);
+                    })
+                    .whenComplete((ignored, failure) -> {
+                        worktreeRefreshInFlight.remove(root);
+                        if (failure != null) {
+                            // The probes degrade internally (a failed listing is
+                            // an empty answer, never a throw); reaching here is a
+                            // framework failure, not a git answer.
+                            LOG.log(Level.WARNING, "The worktree refresh failed for " + root, failure);
+                        }
+                        rerunPendingRefresh(root);
+                    });
+        } catch (RejectedExecutionException closedWhileSubmitting) {
+            // close() shut the executor down between the guard above and the
+            // submission: the refresh is dropped, never thrown into the gather.
+            worktreeRefreshInFlight.remove(root);
+            worktreeRefreshPending.remove(root);
+        }
+    }
+
+    /** Re-runs {@code root}'s refresh with the scope parked while it ran, if any; at most one taker. */
+    private void rerunPendingRefresh(Path root) {
+        RefreshScope pending = worktreeRefreshPending.remove(root);
+        if (pending != null) {
+            scheduleWorktreeRefresh(root, pending.activityWanted(), pending.branchesWanted());
+        }
+    }
+
+    /** The parts of one root's refresh a request wanted beyond the listing itself. */
+    private record RefreshScope(boolean activityWanted, boolean branchesWanted) {
+        RefreshScope union(RefreshScope other) {
+            return new RefreshScope(activityWanted || other.activityWanted, branchesWanted || other.branchesWanted);
+        }
+    }
+
+    private static boolean expired(CachedWorktrees cached) {
+        return cached == null || cached.expiresAt() <= System.nanoTime();
+    }
+
+    private static boolean expired(CachedBranches cached) {
+        return cached == null || cached.expiresAt() <= System.nanoTime();
+    }
+
+    /** Whether any listed non-main worktree has no activity stamp yet. */
+    private boolean anyActivityExpired(List<Worktree> listed) {
+        long now = System.nanoTime();
+        for (Worktree worktree : listed) {
+            if (worktree.mainCheckout() || worktree.prunable()) {
+                continue;
+            }
+            CachedActivity cached = activityCache.get(worktree.path());
+            if (cached == null || cached.expiresAt() <= now) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The stamps {@code listed}'s worktrees currently carry, stale entries included. */
+    private Map<Path, Instant> activityStamps(List<Worktree> listed) {
+        Map<Path, Instant> stamps = new HashMap<>();
+        for (Worktree worktree : listed) {
+            if (worktree.mainCheckout() || worktree.prunable()) {
+                continue;
+            }
+            CachedActivity cached = activityCache.get(worktree.path());
+            if (cached != null) {
+                stamps.put(worktree.path(), cached.activity());
+            }
+        }
+        return Map.copyOf(stamps);
+    }
+
+    /** One refresh's fresh answers, for the changed check against what the gathers served. */
+    private record WorktreeRefresh(List<Worktree> listed, boolean listingCached,
+                                   BranchCatalog catalog, Map<Path, Instant> activity) { }
 
     /** The fresh activity stamps, for the model's staleness display. */
     private Map<Path, Instant> freshActivity() {
@@ -1589,55 +1895,50 @@ final class TaskTreeInputs implements AutoCloseable {
     }
 
     /**
-     * Production task changes (T17a, P5): the platform's VFS events under
-     * the plugin's task store root -- the input side of the service's
-     * snapshot publication. One notification per event batch that touches
-     * the store, delivered on the EDT; the unsubscribe disconnects the
-     * bus connection. Without a running IDE application there is nothing
-     * to observe, and the no-op unsubscribe keeps a headless
-     * construction session-only.
+     * Production task changes (T17a, P5): the task service's snapshot
+     * publications. The watcher debounces every store change (IDE saves
+     * and, after any refresh, external edits) into one fresh re-read and
+     * publishes it on its own coalescing thread -- never the EDT, so
+     * {@code onChange} must not touch Swing (the panel's handler only
+     * requests a coalesced rebuild). A publication equal to the last one
+     * this subscription passed on is dropped here, on the tree's side: the
+     * watcher republishes every cycle (its save echo and its periodic
+     * refresh), and an unchanged snapshot rebuilds nothing. The unsubscribe
+     * removes the observer from the service. Without a running IDE
+     * application there is no service to observe, and the no-op
+     * unsubscribe keeps a headless construction session-only.
      */
     static Runnable subscribeStoreChanges(Runnable onChange) {
-        Application application;
+        DelayedTaskService service;
         try {
-            application = ApplicationManager.getApplication();
+            service = DrydockPluginService.getInstance().taskService();
         } catch (RuntimeException | LinkageError noIde) {
-            application = null;
-        }
-        if (application == null) {
             return () -> { };
         }
-        Path root;
-        try {
-            root = DrydockPluginService.getInstance().taskService().root();
-        } catch (RuntimeException noService) {
-            return () -> { };
-        }
-        MessageBusConnection connection = application.getMessageBus().connect();
-        connection.subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
-            @Override
-            public void after(@NotNull List<? extends VFileEvent> events) {
-                for (VFileEvent event : events) {
-                    if (underRoot(event, root)) {
-                        onChange.run();
-                        return;
-                    }
-                }
-            }
-        });
-        return connection::disconnect;
+        // The publication, not the events that precede it: the watcher
+        // debounces every save (IDE or external) into one fresh re-read and
+        // publishes it on its own thread, so the subscribers always see the
+        // snapshot that was actually published. The former VFS-event
+        // subscription fired on the same events the watcher consumes, which
+        // raced the publication those events cause — a fast gather answered
+        // before the snapshot existed, and with nothing scheduled behind it
+        // the task row waited for the next unrelated event.
+        return service.onWatchedSnapshot(onChangedSnapshot(service::watchedSnapshot, onChange));
     }
 
-    /** Whether one VFS event names a file under the store root; no disk access. */
-    private static boolean underRoot(VFileEvent event, Path root) {
-        try {
-            VirtualFile file = event.getFile();
-            Path path = file != null ? file.toNioPath()
-                    : Path.of(VfsUtilCore.urlToPath(event.getPath()));
-            return path.toAbsolutePath().normalize().startsWith(root);
-        } catch (RuntimeException notLocalOrUnparseable) {
-            return false;
-        }
+    /**
+     * {@code onChange}, run only when {@code current}'s snapshot differs from
+     * the one it last ran for: the tree's dedup of the watcher's unchanged
+     * republications. No snapshot yet is no change.
+     */
+    static Runnable onChangedSnapshot(Supplier<WatchedSnapshot> current, Runnable onChange) {
+        AtomicReference<WatchedSnapshot> seen = new AtomicReference<>();
+        return () -> {
+            WatchedSnapshot now = current.get();
+            if (now != null && !now.equals(seen.getAndSet(now))) {
+                onChange.run();
+            }
+        };
     }
 
     @Override
@@ -1649,6 +1950,15 @@ final class TaskTreeInputs implements AutoCloseable {
         unsubscribeTasks = () -> { };
         unsubscribe.run();
         badgeJoinExecutor.shutdown();
+        // Before the services it uses, and interrupting: a running refresh's
+        // git waits end now (an interrupted listing is never cached, and
+        // closedInputs stops it before its next probe) instead of probing
+        // the WorktreeService closed below. Never awaited -- close runs on
+        // the EDT; a probe already spawned fails against the closed service
+        // and is caught, and closedInputs keeps its completion from
+        // publishing or rebuilding.
+        worktreeRefreshExecutor.shutdownNow();
+        worktreeRefreshPending.clear();
         worktrees.close();
         gitStatus.close();
         github.close();

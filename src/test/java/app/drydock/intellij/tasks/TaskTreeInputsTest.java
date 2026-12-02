@@ -9,6 +9,8 @@ import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionWorkspace;
+import app.drydock.delayedtasks.TaskStoreWatcher.WatchedSnapshot;
+import app.drydock.git.BranchCatalog;
 import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.BranchPullRequest;
 import app.drydock.git.GhCliService.CiFailure;
@@ -17,6 +19,7 @@ import app.drydock.git.WorktreeService.Checkout;
 import app.drydock.git.WorktreeService.Worktree;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessTimeoutException;
+import app.drydock.tasks.TaskSnapshot;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,12 +34,14 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -48,6 +53,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -1049,5 +1056,343 @@ class TaskTreeInputsTest {
             assertEquals(Map.of(session.id(), failing), published(inputs));
             assertEquals(3, rebuilds.get());
         }
+    }
+
+    @Test
+    void aWorktreeInvalidationLeavesTheSessionProbeCachesAlone() throws Exception {
+        try (TaskTreeInputs inputs = inputs()) {
+            // A session with a bound conversation id: the model cache entries
+            // are keyed by it, and an unlaunched session is dropped outright.
+            ManagedAgentSession session = new ManagedAgentSession.Builder(
+                    ManagedSessionId.newId(), RepositoryId.newId(), "session",
+                    new AgentBinding(AgentKind.CLAUDE, Optional.of("conv-1"), Optional.empty()),
+                    SessionWorkspace.inRepository(tempDir.resolve("repo")), T).build();
+            ResumabilityCache resumability = (ResumabilityCache) field(inputs, "resumability");
+            SessionModelCache models = (SessionModelCache) field(inputs, "modelCache");
+            // Real cache refreshes with fake probes: no git, no transcript read.
+            resumability.refresh(List.of(session), Set.of(), s -> true);
+            models.refresh(List.of(session), Set.of(), s -> Optional.of("opus"));
+            assertEquals(1, resumability.size());
+            assertEquals(1, models.size());
+
+            inputs.invalidateWorktrees();
+
+            assertEquals(1, resumability.size(),
+                    "a worktree-affecting event says nothing about a session's resumability");
+            assertEquals(1, models.size(),
+                    "a worktree-affecting event says nothing about a session's model token");
+        }
+    }
+
+    @Test
+    void aStaleWorktreeListingServesTheLastAnswerAndRefreshesOffTheGather() throws Exception {
+        try (TaskTreeInputs inputs = inputs()) {
+            AtomicInteger rebuilds = new AtomicInteger();
+            inputs.onLateData(rebuilds::incrementAndGet);
+            Worktree a = worktree("a");
+            Worktree b = worktree("b");
+            AtomicInteger listings = new AtomicInteger();
+            inputs.refreshListerForTests(key -> {
+                listings.incrementAndGet();
+                return List.of(a, b);
+            });
+            // A stale cache entry (served as-is) and an older published answer
+            // (what the gathers showed before the cache was cleared).
+            seedWorktrees(inputs, List.of(a), List.of());
+
+            refresh(inputs, ROOT);
+            assertEquals(1, listings.get(), "the stale listing was refreshed, off the gather's thread");
+            assertEquals(1, rebuilds.get(), "a changed answer requests one rebuild");
+            assertEquals(List.of(a, b), publishedWorktrees(inputs), "the refresh published its answer");
+
+            // The refresh left the cache fresh, and the branches section is
+            // not part of this pass: nothing is stale, so nothing is scheduled.
+            refresh(inputs, ROOT);
+            assertEquals(1, listings.get(), "a fully fresh root costs no refresh");
+            assertEquals(1, rebuilds.get(), "and therefore no rebuild");
+        }
+    }
+
+    @Test
+    void anUnchangedWorktreeRefreshRequestsNoRebuildAndKeepsThePublishedRowsOnFailure() throws Exception {
+        try (TaskTreeInputs inputs = inputs()) {
+            AtomicInteger rebuilds = new AtomicInteger();
+            inputs.onLateData(rebuilds::incrementAndGet);
+            Worktree a = worktree("a");
+            Worktree b = worktree("b");
+            // A refresh whose listing fails: git gave no answer, so nothing is
+            // cached, the published rows survive untouched, and a failure is
+            // no answer at all — it changes nothing the gathers serve.
+            AtomicInteger failures = new AtomicInteger();
+            inputs.refreshListerForTests(key -> {
+                failures.incrementAndGet();
+                throw new ExecutionException("git worktree list exited 128", null);
+            });
+            seedWorktrees(inputs, List.of(a, b), List.of(a, b));
+
+            refresh(inputs, ROOT);
+            assertEquals(1, failures.get());
+            assertEquals(0, rebuilds.get(), "a failed listing requests no rebuild");
+            assertEquals(List.of(a, b), publishedWorktrees(inputs),
+                    "a failed listing never replaces the published rows with nothing");
+
+            // A persistently failing git: the next pass retries, and still no
+            // rebuild — a failure can never drive a self-sustaining loop.
+            refresh(inputs, ROOT);
+            assertEquals(2, failures.get(), "the next pass that finds the root stale retries");
+            assertEquals(0, rebuilds.get(), "a second consecutive failure requests no rebuild either");
+            assertEquals(List.of(a, b), publishedWorktrees(inputs));
+
+            // The retry: the same listing now succeeds and answers unchanged.
+            AtomicInteger listings = new AtomicInteger();
+            inputs.refreshListerForTests(key -> {
+                listings.incrementAndGet();
+                return List.of(a, b);
+            });
+            refresh(inputs, ROOT);
+            assertEquals(1, listings.get(), "the retry ran once");
+            assertEquals(0, rebuilds.get(), "an unchanged refresh requests no rebuild: no self-sustaining loop");
+        }
+    }
+
+    @Test
+    void aRefreshRequestedWhileOneRunsCollapsesIntoItAndReRunsItsWiderScope() throws Exception {
+        try (TaskTreeInputs inputs = inputs()) {
+            AtomicInteger rebuilds = new AtomicInteger();
+            inputs.onLateData(rebuilds::incrementAndGet);
+            Worktree a = worktree("a");
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicInteger listings = new AtomicInteger();
+            inputs.refreshListerForTests(key -> {
+                listings.incrementAndGet();
+                entered.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS), "the test never released the listing");
+                return List.of(a);
+            });
+
+            schedule(inputs, ROOT, false, false);
+            assertTrue(entered.await(10, TimeUnit.SECONDS), "the first refresh never started");
+            // A second request for the same root while the first still runs,
+            // asking for more (the Worktrees section's activity stamps).
+            schedule(inputs, ROOT, true, false);
+            assertEquals(1, listings.get(), "the in-flight guard collapsed the concurrent refresh");
+            assertEquals(new RefreshScopeView(true, false), pendingScope(inputs),
+                    "the wider scope is parked for the running refresh's completion");
+
+            release.countDown();
+            awaitRefreshes(inputs);
+            assertNull(pendingScope(inputs), "the completion consumed the parked scope by re-running it");
+            assertEquals(1, listings.get(),
+                    "the re-run found the listing fresh: one git worktree list for both requests");
+            assertEquals(1, rebuilds.get(), "the changed listing requested one rebuild");
+        }
+    }
+
+    @Test
+    void aClosedInputsSchedulesNoRefresh() throws Exception {
+        TaskTreeInputs inputs = inputs();
+        AtomicInteger listings = new AtomicInteger();
+        inputs.refreshListerForTests(key -> {
+            listings.incrementAndGet();
+            return List.of();
+        });
+        inputs.close();
+
+        refresh(inputs, ROOT);
+
+        assertEquals(0, listings.get(), "a pass racing the dispose submits nothing to the shut-down executor");
+    }
+
+    @Test
+    void theActivityAndBranchArmsRecomputeOnlyWhatIsStaleAndRebuildOnlyOnAChange() throws Exception {
+        Path main = Files.createDirectories(tempDir.toRealPath().resolve("repo"));
+        Path wt = main.getParent().resolve("wt-fix");
+        git(main, "init", "-q");
+        git(main, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                "commit", "-q", "--allow-empty", "-m", "init");
+        git(main, "branch", "-M", "main");
+        git(main, "worktree", "add", "-q", "-b", "fix/a", wt.toString());
+        try (TaskTreeInputs inputs = inputs()) {
+            AtomicInteger rebuilds = new AtomicInteger();
+            inputs.onLateData(rebuilds::incrementAndGet);
+            AtomicInteger listings = new AtomicInteger();
+            List<Worktree> listing = List.of(mainCheckout(main, "main"), linkedCheckout(wt, "fix/a"));
+            inputs.refreshListerForTests(key -> {
+                listings.incrementAndGet();
+                return listing;
+            });
+
+            // First pass with both sections open: the listing, the linked
+            // worktree's activity stamp and the branch catalog, all real probes.
+            refresh(inputs, main, true, true);
+            assertEquals(1, listings.get());
+            assertEquals(1, rebuilds.get(), "the fresh answers request one rebuild");
+            Instant stamp = activityOf(inputs, wt);
+            assertNotNull(stamp, "the activity arm stamped the linked worktree");
+            assertEquals(Set.of("main", "fix/a"), localBranches(inputs, main), "the branch arm listed the catalog");
+
+            // Everything fresh: nothing is scheduled, nothing rebuilt.
+            refresh(inputs, main, true, true);
+            assertEquals(1, listings.get());
+            assertEquals(1, rebuilds.get(), "a fully fresh root costs no refresh and no rebuild");
+
+            // A stale activity stamp alone: only the activity arm reruns (the
+            // listing is fresh), and a changed stamp is a change.
+            seedActivity(inputs, wt, Instant.EPOCH);
+            refresh(inputs, main, true, false);
+            assertEquals(1, listings.get(), "a fresh listing is not re-listed for a stale stamp");
+            assertEquals(stamp, activityOf(inputs, wt), "the activity arm recomputed the stamp");
+            assertEquals(2, rebuilds.get(), "a changed activity stamp requests one rebuild");
+
+            // Stale but unchanged: recomputed, and no rebuild.
+            seedActivity(inputs, wt, stamp);
+            refresh(inputs, main, true, false);
+            assertEquals(2, rebuilds.get(), "an unchanged recomputed stamp requests no rebuild");
+
+            // A worktree-affecting event expires the catalog but keeps serving
+            // it; the next refresh recomputes it with the new branch.
+            git(main, "branch", "feat/b");
+            inputs.invalidateWorktrees();
+            assertEquals(Set.of("main", "fix/a"), localBranches(inputs, main),
+                    "an expired catalog is still served until the refresh replaces it");
+            refresh(inputs, main, false, true);
+            assertEquals(2, listings.get(), "the invalidated listing was re-listed");
+            assertEquals(Set.of("main", "fix/a", "feat/b"), localBranches(inputs, main),
+                    "the branch arm recomputed the expired catalog");
+            assertEquals(3, rebuilds.get(), "a changed catalog requests one rebuild");
+
+            // Expired but unchanged: recomputed, and no rebuild.
+            inputs.invalidateWorktrees();
+            refresh(inputs, main, false, true);
+            assertEquals(3, listings.get());
+            assertEquals(3, rebuilds.get(), "an unchanged recomputed catalog requests no rebuild");
+        }
+    }
+
+    @Test
+    void theTreeObserverSkipsUnchangedRepublications() {
+        AtomicReference<WatchedSnapshot> current = new AtomicReference<>();
+        AtomicInteger changes = new AtomicInteger();
+        Runnable observer = TaskTreeInputs.onChangedSnapshot(current::get, changes::incrementAndGet);
+        TaskSnapshot empty = new TaskSnapshot(List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of());
+
+        observer.run();
+        assertEquals(0, changes.get(), "no snapshot yet is no change");
+
+        current.set(new WatchedSnapshot(empty, List.of(), null));
+        observer.run();
+        assertEquals(1, changes.get(), "the first snapshot is a change");
+
+        current.set(new WatchedSnapshot(empty, List.of(), null));
+        observer.run();
+        assertEquals(1, changes.get(), "an equal republication (the save echo, the periodic tick) rebuilds nothing");
+
+        current.set(new WatchedSnapshot(empty, List.of(), "scan failed"));
+        observer.run();
+        assertEquals(2, changes.get(), "a changed composition is a change");
+    }
+
+    /** Runs {@code git} in {@code cwd}; a non-zero exit fails the test. */
+    private static void git(Path cwd, String... args) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>();
+        command.add("git");
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(cwd.toFile()).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes());
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly();
+            throw new IllegalStateException("git " + List.of(args) + " failed in " + cwd + ": " + output);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Instant activityOf(TaskTreeInputs inputs, Path worktree) throws ReflectiveOperationException {
+        Object cached = ((Map<Path, Object>) field(inputs, "activityCache")).get(worktree);
+        return cached == null ? null : (Instant) recordComponent(cached, "activity");
+    }
+
+    /** Seeds an expired activity stamp, so the next refresh with the activity arm recomputes it. */
+    @SuppressWarnings("unchecked")
+    private static void seedActivity(TaskTreeInputs inputs, Path worktree, Instant activity)
+            throws ReflectiveOperationException {
+        ((Map<Path, Object>) field(inputs, "activityCache")).put(worktree,
+                record("CachedActivity", System.nanoTime() - 1, activity));
+    }
+
+    /** The local branch names of the catalog the gathers serve for {@code root}. */
+    @SuppressWarnings("unchecked")
+    private static Set<String> localBranches(TaskTreeInputs inputs, Path root) throws ReflectiveOperationException {
+        Object cached = ((Map<Path, Object>) field(inputs, "branchCache")).get(root);
+        assertNotNull(cached, "no catalog cached for " + root);
+        BranchCatalog catalog = (BranchCatalog) recordComponent(cached, "listed");
+        Set<String> names = new HashSet<>();
+        catalog.branches().stream().filter(branch -> !branch.remote()).forEach(branch -> names.add(branch.name()));
+        return names;
+    }
+
+    /** The parked scope's two flags, comparable without the private record type. */
+    private record RefreshScopeView(boolean activityWanted, boolean branchesWanted) { }
+
+    private static RefreshScopeView pendingScope(TaskTreeInputs inputs) throws ReflectiveOperationException {
+        Object scope = ((Map<?, ?>) field(inputs, "worktreeRefreshPending")).get(ROOT);
+        return scope == null ? null : new RefreshScopeView((Boolean) recordComponent(scope, "activityWanted"),
+                (Boolean) recordComponent(scope, "branchesWanted"));
+    }
+
+    /** Seeds one stale cache listing and the published answer the gathers serve while it is stale. */
+    @SuppressWarnings("unchecked")
+    private static void seedWorktrees(TaskTreeInputs inputs, List<Worktree> cached, List<Worktree> published)
+            throws ReflectiveOperationException {
+        ((Map<Path, Object>) field(inputs, "worktreeCache")).put(ROOT,
+                record("CachedWorktrees", System.nanoTime() - 1, cached));
+        ((ConcurrentHashMap<Path, List<Worktree>>) field(inputs, "publishedWorktrees")).put(ROOT, published);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Worktree> publishedWorktrees(TaskTreeInputs inputs) throws ReflectiveOperationException {
+        return ((ConcurrentHashMap<Path, List<Worktree>>) field(inputs, "publishedWorktrees")).get(ROOT);
+    }
+
+    /** Runs one listing-only worktree refresh through the production scheduler and waits for its completion. */
+    private static void refresh(TaskTreeInputs inputs, Path root) throws Exception {
+        refresh(inputs, root, false, false);
+    }
+
+    /** Runs one worktree refresh with the given arms through the production scheduler and waits for it. */
+    private static void refresh(TaskTreeInputs inputs, Path root, boolean activityWanted, boolean branchesWanted)
+            throws Exception {
+        schedule(inputs, root, activityWanted, branchesWanted);
+        awaitRefreshes(inputs);
+    }
+
+    /** Calls the production scheduler without waiting for the refresh it may start. */
+    private static void schedule(TaskTreeInputs inputs, Path root, boolean activityWanted, boolean branchesWanted)
+            throws Exception {
+        Method method = TaskTreeInputs.class.getDeclaredMethod("scheduleWorktreeRefresh", Path.class,
+                boolean.class, boolean.class);
+        method.setAccessible(true);
+        method.invoke(inputs, root, activityWanted, branchesWanted);
+    }
+
+    /** Waits until no refresh runs and none is parked for a re-run. */
+    private static void awaitRefreshes(TaskTreeInputs inputs) throws Exception {
+        @SuppressWarnings("unchecked")
+        Set<Path> inFlight = (Set<Path>) field(inputs, "worktreeRefreshInFlight");
+        Map<?, ?> pending = (Map<?, ?>) field(inputs, "worktreeRefreshPending");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        // Twice in a row: a completion releases the root just before it
+        // re-runs a parked scope, so one empty sighting can fall in between.
+        int quiet = 0;
+        while (quiet < 2) {
+            assertTrue(System.nanoTime() < deadline, "the worktree refresh did not complete");
+            quiet = inFlight.isEmpty() && pending.isEmpty() ? quiet + 1 : 0;
+            Thread.sleep(5);
+        }
+    }
+
+    private static Worktree worktree(String name) {
+        return new Worktree(Path.of("/wt/" + name), Optional.of("fix/" + name), false, false,
+                false, false, Optional.empty(), false);
     }
 }

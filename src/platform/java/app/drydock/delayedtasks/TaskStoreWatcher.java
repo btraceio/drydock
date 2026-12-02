@@ -184,7 +184,13 @@ public final class TaskStoreWatcher implements Disposable {
         }
     }
 
-    /** Publishes one composition (volatile, immutable); a disposed watcher publishes nothing. */
+    /** Publishes one immutable composition; a disposed watcher publishes nothing. Every
+     * cycle publishes, unchanged compositions included: the periodic refresh's republication
+     * is what re-drives the subscribers that probe state outside the store (the follow-up
+     * auto-start re-checks git on an unchanged store). A subscriber whose work only depends
+     * on the composition itself dedupes on its own side. {@code last} is confined to the
+     * watcher's single coalescing thread; the cross-thread handoff is the publisher's
+     * (the service's volatile {@code watchedSnapshot}). */
     private void publish(WatchedSnapshot snapshot) {
         if (disposed) {
             return;

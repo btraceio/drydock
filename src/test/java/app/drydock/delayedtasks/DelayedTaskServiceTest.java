@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -133,6 +135,69 @@ class DelayedTaskServiceTest {
             TaskDocument stored = await(reopened.snapshot()).byId().get(written);
             assertNotNull(stored, "the write committed before dispose survives a reopen");
             assertEquals("Flushed by dispose", stored.title());
+        }
+    }
+
+    // 3a. Snapshot observers see every publication, a failing one never skips the
+    // others, and the unsubscribe really removes the observer.
+    @Test
+    void snapshotObserversSeeEveryPublicationAndTheUnsubscribeRemovesThem(@TempDir Path root) throws Exception {
+        try (DelayedTaskService service = new DelayedTaskService(root, executor, List::of, List::of)) {
+            await(service.initialize());
+            TaskStoreWatcher.WatchedSnapshot published =
+                    new TaskStoreWatcher.WatchedSnapshot(await(service.snapshot()), List.of(), null);
+            AtomicInteger seen = new AtomicInteger();
+            Runnable unsubscribeBroken = service.onWatchedSnapshot(() -> {
+                throw new NoClassDefFoundError("a subscriber's missing class");
+            });
+            Runnable unsubscribe = service.onWatchedSnapshot(seen::incrementAndGet);
+
+            service.publishWatchedSnapshot(published);
+            assertEquals(1, seen.get(), "a LinkageError in one observer never skips the next");
+            service.publishWatchedSnapshot(new TaskStoreWatcher.WatchedSnapshot(published.snapshot(), List.of(), null));
+            assertEquals(2, seen.get(), "an unchanged republication still reaches the observers");
+
+            unsubscribe.run();
+            unsubscribeBroken.run();
+            service.publishWatchedSnapshot(published);
+            assertEquals(2, seen.get(), "an unsubscribed observer never runs again");
+        }
+    }
+
+    // 3b. The watcher publishes every cycle, unchanged compositions included: the
+    // periodic refresh's republication is what re-drives the follow-up auto-start.
+    @Test
+    void theWatcherRepublishesAnUnchangedComposition(@TempDir Path root) throws Exception {
+        TaskSnapshot unchanged = new TaskSnapshot(List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of());
+        BlockingQueue<TaskStoreWatcher.WatchedSnapshot> published = new LinkedBlockingQueue<>();
+        TaskStoreWatcher watcher = new TaskStoreWatcher(root, new TaskStoreWatcher.Environment() {
+            @Override
+            public void watch(Path watched, Consumer<Path> dirty) {
+            }
+
+            @Override
+            public void stopWatching() {
+            }
+
+            @Override
+            public void refresh(Path refreshed, Runnable whenDone) {
+                whenDone.run();
+            }
+
+            @Override
+            public List<Path> unsavedDocumentsUnder(Path under) {
+                return List.of();
+            }
+        }, () -> unchanged, published::add, 1, TimeUnit.MINUTES.toMillis(10));
+        try {
+            watcher.start();
+            TaskStoreWatcher.WatchedSnapshot first = published.poll(LIMIT.toSeconds(), TimeUnit.SECONDS);
+            assertNotNull(first, "the initial re-read publishes");
+            watcher.markDirty(root.resolve("task.md"));
+            TaskStoreWatcher.WatchedSnapshot second = published.poll(LIMIT.toSeconds(), TimeUnit.SECONDS);
+            assertEquals(first, second, "the cycle's unchanged composition is published again, never swallowed");
+        } finally {
+            watcher.dispose();
         }
     }
 
