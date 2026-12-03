@@ -458,17 +458,21 @@ class TaskMenuTest {
     @Test
     void addJiraGroupIsOfferedOnlyWhenTheFactsSayJiraIsEnabled() {
         TaskNode issues = new Section(SectionKind.ISSUES, List.of(issue(Optional.empty())));
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.ADD_JIRA_GROUP,
-                        TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 TaskMenu.sections(issues, List.of(), JIRA));
         // Disabled Jira: the old menu, Add would only ever fetch nothing.
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 sectionsOf(issues));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
-                List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS,
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS,
                         TaskMenu.Item.ADD_JIRA_GROUP),
+                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 TaskMenu.sections(project(), List.of(), JIRA));
     }
@@ -500,9 +504,13 @@ class TaskMenuTest {
 
     @Test
     void listingSectionsOfferRefreshAndSettingsOthersNothing() {
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 sectionsOf(new Section(SectionKind.ISSUES, List.of(issue(Optional.empty())))));
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 sectionsOf(new Section(SectionKind.PULL_REQUESTS, List.of(pullRequest(Optional.empty())))));
         assertEquals(List.of(List.of(TaskMenu.Item.CLEANUP_DONE_SESSIONS)),
                 sectionsOf(new Section(SectionKind.SESSIONS, List.of(
@@ -522,19 +530,22 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
-                List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_INACTIVE_WORKTREES, TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(false, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
-                List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(true, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
-                List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project()));
     }
@@ -844,10 +855,13 @@ class TaskMenuTest {
         TaskNode.AllPullRequestsRow allPrs = new TaskNode.AllPullRequestsRow(ROOT,
                 List.of(new TaskNode.Placeholder(TaskTreeModel.NOT_LOADED)));
 
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.ADD_PR_GROUP,
-                TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.ADD_PR_GROUP, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 TaskMenu.sections(prSection, List.of(prSection), prsEnabled));
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 TaskMenu.sections(prSection, List.of(prSection), NO_TRANSFER));
         assertTrue(TaskMenu.sections(project, List.of(project), prsEnabled).stream()
                 .anyMatch(section -> section.contains(TaskMenu.Item.ADD_PR_GROUP)));
@@ -858,7 +872,9 @@ class TaskMenuTest {
                 List.of(TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP),
                 List.of(TaskMenu.Item.REFRESH)),
                 TaskMenu.sections(prGroup, List.of(prGroup), NO_TRANSFER));
-        assertEquals(List.of(List.of(TaskMenu.Item.REFRESH, TaskMenu.Item.REPOSITORY_SETTINGS)),
+        assertEquals(List.of(
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.REFRESH)),
                 TaskMenu.sections(allPrs, List.of(allPrs), NO_TRANSFER));
     }
 }

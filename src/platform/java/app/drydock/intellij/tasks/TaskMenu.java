@@ -282,16 +282,19 @@ final class TaskMenu {
                     List.of(Item.EDIT_PR_GROUP, Item.DELETE_PR_GROUP),
                     List.of(Item.REFRESH)));
             case AllPullRequestsRow ignored -> List.of(
-                    List.of(Item.REFRESH, Item.REPOSITORY_SETTINGS));
+                    List.of(Item.REPOSITORY_SETTINGS),
+                    List.of(Item.REFRESH));
             case GitHubNode ignored -> List.of(
                     List.of(Item.PROCESS_BACKLOG, Item.CANCEL_BACKLOG),
                     List.of(Item.TRIAGE_ALL, Item.CANCEL_TRIAGE, Item.RESUME_TRIAGE),
-                    List.of(Item.REFRESH, Item.REPOSITORY_SETTINGS));
+                    List.of(Item.REPOSITORY_SETTINGS),
+                    List.of(Item.REFRESH));
             // The Jira node is where its groups are added; its refresh loads
             // every group it shows.
             case JiraNode ignored -> List.of(
                     List.of(Item.TRIAGE_ALL, Item.CANCEL_TRIAGE, Item.RESUME_TRIAGE),
-                    List.of(Item.REFRESH, Item.ADD_JIRA_GROUP, Item.REPOSITORY_SETTINGS));
+                    section(Item.ADD_JIRA_GROUP, Item.REPOSITORY_SETTINGS),
+                    List.of(Item.REFRESH));
             case Ghost ghost -> List.of(List.of(Item.REPOSITORY_SETTINGS));
             case IdleWorktree idleWorktree -> nonEmpty(List.of(
                     List.of(Item.NEW_TASK, Item.QUICK_REVIEW, Item.REVIEW, Item.REVIEW_IN_SPHINX),
@@ -315,12 +318,14 @@ final class TaskMenu {
             case Section section when section.kind() == SectionKind.ISSUES
                     || section.kind() == SectionKind.PULL_REQUESTS ->
                     section.kind() == SectionKind.ISSUES
-                            ? nonEmpty(List.of(section(Item.REFRESH,
-                                    facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
-                                    Item.REPOSITORY_SETTINGS)))
-                            : nonEmpty(List.of(section(Item.REFRESH,
-                                    facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null,
-                                    Item.REPOSITORY_SETTINGS)));
+                            ? nonEmpty(List.of(
+                                    section(facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
+                                            Item.REPOSITORY_SETTINGS),
+                                    List.of(Item.REFRESH)))
+                            : nonEmpty(List.of(
+                                    section(facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null,
+                                            Item.REPOSITORY_SETTINGS),
+                                    List.of(Item.REFRESH)));
             case ProjectRow project -> project(project, facts);
             default -> List.of();
         };
@@ -401,14 +406,15 @@ final class TaskMenu {
                 List.of(Item.DONE_WITH_TASK)));
     }
 
-    /** A project: new tasks, its main checkout's window, the listings' refresh and settings, then cleanup. */
+    /** A project: new tasks, its main checkout's window, settings, refresh, then cleanup. */
     private static List<List<Item>> project(ProjectRow row, MenuFacts facts) {
         return nonEmpty(List.of(
                 List.of(Item.NEW_TASK, Item.NEW_TASK_IN_MAIN),
                 List.of(Item.OPEN_MAIN_CHECKOUT, Item.FOCUS_PROJECT),
-                section(Item.REFRESH, Item.REPOSITORY_SETTINGS,
+                section(Item.REPOSITORY_SETTINGS,
                         facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
                         facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null),
+                List.of(Item.REFRESH),
                 section(TaskActions.removable(row).isEmpty() ? null : Item.REMOVE_INACTIVE_WORKTREES,
                         Item.REMOVE_FROM_DRYDOCK)));
     }
