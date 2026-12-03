@@ -85,7 +85,7 @@ public final class SessionDots {
             return ERROR_RED;
         }
         if (facet == SessionStatusFacet.RUNNING
-                && activity.orElse(SessionActivity.UNKNOWN) == SessionActivity.NEEDS_ATTENTION) {
+                && activity.orElse(SessionActivity.UNKNOWN).needsHumanAttention()) {
             return ATTENTION_AMBER;
         }
         return facet == SessionStatusFacet.RUNNING ? RUNNING_BLUE : IDLE_GRAY;
@@ -114,7 +114,7 @@ public final class SessionDots {
         return switch (activity.orElse(SessionActivity.UNKNOWN)) {
             case BUSY -> "Working";
             case IDLE -> "At prompt";
-            case NEEDS_ATTENTION -> "Needs you";
+            case IDLE_ATTENTION, NEEDS_ATTENTION -> "Needs you";
             case UNKNOWN -> "Running";
         };
     }
@@ -125,7 +125,7 @@ public final class SessionDots {
             case STARTING, RUNNING -> "The agent's console is live"
                     + switch (activity.orElse(SessionActivity.UNKNOWN)) {
                         case BUSY -> ": the agent is working";
-                        case NEEDS_ATTENTION -> ": waiting for you (permission prompt or notification)";
+                        case IDLE_ATTENTION, NEEDS_ATTENTION -> ": waiting for you (permission prompt or notification)";
                         case IDLE -> ": waiting at the prompt";
                         case UNKNOWN -> "";
                     };

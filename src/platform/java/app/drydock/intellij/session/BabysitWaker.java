@@ -236,9 +236,9 @@ public final class BabysitWaker {
                     new WakeOutcome.Failed(Optional.empty(), "The babysitter session " + babysitterId + " is gone"));
         }
         Optional<SessionActivity> current = activity.apply(babysitterId);
-        if (current.isPresent() && current.get() != SessionActivity.IDLE) {
-            // The agent has reported a turn (or a prompt) since the last wake:
-            // its next IDLE is a real one.
+        if (current.isPresent() && !current.get().readyForPrompt()) {
+            // The agent has reported a turn (or a blocking prompt) since the last wake:
+            // its next idle sample is a real one.
             wokenAt.remove(babysitterId);
         }
         Decision decision = BabysitWakePolicy.decide(running.test(babysitterId),

@@ -84,7 +84,7 @@ public final class PiActivityExtensionSource {
                 if (timer) clearTimeout(timer);
                 const at = ++generation;
                 timer = setTimeout(() => {
-                  if (at === generation) write(ctx, "attention");
+                  if (at === generation) write(ctx, "idle_attention");
                 }, IDLE_ATTENTION_MS);
                 // Never hold pi alive just for the badge.
                 timer.unref?.();
