@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GhCliBranchPullRequestsTest {
 
     @Test
-    void parsesEveryFieldABadgeShowsAndSkipsForks() {
+    void parsesEveryFieldABadgeShowsAndIncludesForks() {
         String stdout = """
                 [{"number":42,"state":"OPEN","isDraft":true,"headRefName":"fix/tabs",
                   "title":"Teach the parser about tabs","url":"https://github.com/o/r/pull/42",
@@ -44,8 +44,11 @@ class GhCliBranchPullRequestsTest {
 
         List<BranchPullRequest> parsed = GhCliService.parseBranchPullRequests(stdout);
 
-        assertEquals(List.of(new BranchPullRequest(42, PrLifecycle.OPEN, true, "fix/tabs",
-                "Teach the parser about tabs", Optional.of("https://github.com/o/r/pull/42"))), parsed);
+        assertEquals(List.of(
+                new BranchPullRequest(42, PrLifecycle.OPEN, true, "fix/tabs",
+                        "Teach the parser about tabs", Optional.of("https://github.com/o/r/pull/42")),
+                new BranchPullRequest(43, PrLifecycle.OPEN, false, "main",
+                        "From a fork", Optional.of("https://github.com/f/r/pull/43"))), parsed);
     }
 
     @Test
@@ -74,7 +77,7 @@ class GhCliBranchPullRequestsTest {
     }
 
     @Test
-    void carriesConflictAndCiFailuresIndependentlyAndStillSkipsForks() {
+    void carriesConflictAndCiFailuresIndependentlyAndIncludesForks() {
         String stdout = """
                 [{"number":1,"state":"OPEN","headRefName":"a","title":"a","mergeable":"CONFLICTING",
                   "statusCheckRollup":[{"__typename":"StatusContext","state":"ERROR"},
@@ -99,8 +102,28 @@ class GhCliBranchPullRequestsTest {
                 new BranchPullRequest(2, PrLifecycle.MERGED, false, "b", "b", Optional.empty(),
                         false, Set.of(CiFailure.FAILURE)),
                 new BranchPullRequest(3, PrLifecycle.OPEN, false, "c", "c", Optional.empty(), false, Set.of()),
-                new BranchPullRequest(4, PrLifecycle.OPEN, false, "d", "d", Optional.empty(), false, Set.of())),
-                parsed, "fork PRs stay excluded whatever their health");
+                new BranchPullRequest(4, PrLifecycle.OPEN, false, "d", "d", Optional.empty(), false, Set.of()),
+                new BranchPullRequest(5, PrLifecycle.OPEN, false, "main", "fork", Optional.empty(),
+                        true, Set.of(CiFailure.FAILURE))),
+                parsed);
+    }
+
+    @Test
+    void ownerPrefixedBranchResolvesByBothFullHeadAndShortName() {
+        BranchPullRequest forkPr = pr(12, PrLifecycle.OPEN, "owner:feature-branch");
+        Map<String, BranchPullRequest> byBranch = GhCliService.byHeadBranch(List.of(forkPr));
+
+        assertEquals(forkPr, byBranch.get("owner:feature-branch"));
+        assertEquals(forkPr, byBranch.get("feature-branch"));
+    }
+
+    @Test
+    void ownerPrefixedTrunkBranchDoesNotIndexByShortName() {
+        BranchPullRequest forkPr = pr(13, PrLifecycle.OPEN, "owner:main");
+        Map<String, BranchPullRequest> byBranch = GhCliService.byHeadBranch(List.of(forkPr));
+
+        assertEquals(forkPr, byBranch.get("owner:main"));
+        assertEquals(null, byBranch.get("main"));
     }
 
     @Test
