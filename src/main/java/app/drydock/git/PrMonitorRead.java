@@ -10,6 +10,7 @@ import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonArray;
 import app.drydock.state.json.JsonValue.JsonBoolean;
+import app.drydock.state.json.JsonValue.JsonNumber;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
 
@@ -24,6 +25,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -43,7 +46,7 @@ import java.util.regex.Pattern;
  * full query cost landed on the 5,000 points/hour GraphQL budget every
  * poll, for every engagement, around the clock).
  *
- * <p>One read is four endpoints, all conditional, all keyed by the same
+ * <p>One read is six endpoints, all conditional, all keyed by the same
  * repository and PR:</p>
  *
  * <ol>
@@ -56,6 +59,11 @@ import java.util.regex.Pattern;
  * <li>{@code commits/{sha}/status} -- the legacy status contexts of the
  * same rollup.</li>
  * <li>{@code pulls/{n}/reviews} (paged) -- the actionable reviews.</li>
+ * <li>{@code pulls/{n}/comments} (paged) -- inline review comments on diff
+ * lines (where reviewers and bots often place findings when a review's own
+ * top-level body is empty).</li>
+ * <li>{@code issues/{n}/comments} (paged) -- top-level PR conversation
+ * comments.</li>
  * </ol>
  *
  * <p>Each endpoint keeps its own ETag and body: CI advancing, reviews
@@ -95,6 +103,12 @@ public final class PrMonitorRead implements AutoCloseable {
 
     /** How many reviews one read keeps (the latest). */
     static final int MAX_REVIEWS = 50;
+
+    /** How many inline review comments one read keeps (the latest). */
+    static final int MAX_INLINE_COMMENTS = 100;
+
+    /** How many top-level conversation comments one read keeps (the latest). */
+    static final int MAX_CONVERSATION_COMMENTS = 50;
 
     /** Check-run and review pages read {@code per_page=100}. */
     static final int PER_PAGE = 100;
@@ -175,12 +189,75 @@ public final class PrMonitorRead implements AutoCloseable {
      * reported) and the body, flattened by no one: the monitor's rules quote
      * a capped one-line excerpt of it. Strings the API left null are empty.
      */
-    public record Review(String author, String state, String submittedAt, String body) {
+    public record Review(String author, String state, String submittedAt, String body,
+                         String authorAssociation) {
         public Review {
             Objects.requireNonNull(author, "author");
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(submittedAt, "submittedAt");
             Objects.requireNonNull(body, "body");
+            Objects.requireNonNull(authorAssociation, "authorAssociation");
+        }
+
+        /** A review whose author association GitHub did not report: never trusted. */
+        public Review(String author, String state, String submittedAt, String body) {
+            this(author, state, submittedAt, body, "");
+        }
+
+        /** Whether the author is a repository collaborator; see {@link #isCollaborator}. */
+        public boolean trustedAuthor() {
+            return isCollaborator(authorAssociation);
+        }
+    }
+
+    /**
+     * Whether a GitHub {@code author_association} marks a repository
+     * collaborator ({@code OWNER}, {@code MEMBER}, {@code COLLABORATOR}).
+     * Anything else, including a missing value, is an outsider: the
+     * babysitter never receives an outsider's text.
+     */
+    public static boolean isCollaborator(String authorAssociation) {
+        return "OWNER".equals(authorAssociation) || "MEMBER".equals(authorAssociation)
+                || "COLLABORATOR".equals(authorAssociation);
+    }
+
+    /**
+     * One comment on a pull request: either an inline diff review comment
+     * ({@code pulls/{n}/comments}) or a top-level PR conversation comment
+     * ({@code issues/{n}/comments}). {@code id} is GitHub's positive comment
+     * id (used both to diff comments across polls without waking on in-place
+     * bot edits, and to address replies to inline comments); {@code path},
+     * {@code line} and {@code inReplyToId} are present only for inline
+     * comments when GitHub reports them.
+     */
+    public record PrComment(Kind kind, long id, String author, String createdAt, String body,
+                            Optional<String> path, OptionalInt line, OptionalLong inReplyToId,
+                            String authorAssociation) {
+        public enum Kind { INLINE, CONVERSATION }
+
+        /** A comment whose author association GitHub did not report: never trusted. */
+        public PrComment(Kind kind, long id, String author, String createdAt, String body,
+                         Optional<String> path, OptionalInt line, OptionalLong inReplyToId) {
+            this(kind, id, author, createdAt, body, path, line, inReplyToId, "");
+        }
+
+        /** Whether the author is a repository collaborator; see {@link PrMonitorRead#isCollaborator}. */
+        public boolean trustedAuthor() {
+            return isCollaborator(authorAssociation);
+        }
+
+        public PrComment {
+            Objects.requireNonNull(kind, "kind");
+            if (id <= 0) {
+                throw new IllegalArgumentException("id must be positive: " + id);
+            }
+            Objects.requireNonNull(author, "author");
+            Objects.requireNonNull(createdAt, "createdAt");
+            Objects.requireNonNull(body, "body");
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(line, "line");
+            Objects.requireNonNull(inReplyToId, "inReplyToId");
+            Objects.requireNonNull(authorAssociation, "authorAssociation");
         }
     }
 
@@ -195,7 +272,7 @@ public final class PrMonitorRead implements AutoCloseable {
          */
         record Snapshot(int prNumber, PrLifecycle lifecycle, boolean draft, String baseRefName,
                         String headRefName, String headRefOid, Mergeable mergeable, String mergeStateStatus,
-                        List<Check> checks, List<Review> reviews) implements PrSnapshot {
+                        List<Check> checks, List<Review> reviews, List<PrComment> comments) implements PrSnapshot {
             public Snapshot {
                 if (prNumber <= 0) {
                     throw new IllegalArgumentException("prNumber must be positive");
@@ -210,6 +287,15 @@ public final class PrMonitorRead implements AutoCloseable {
                 }
                 checks = List.copyOf(checks);
                 reviews = List.copyOf(reviews);
+                comments = List.copyOf(comments);
+            }
+
+            /** Convenience constructor with no comments. */
+            public Snapshot(int prNumber, PrLifecycle lifecycle, boolean draft, String baseRefName,
+                            String headRefName, String headRefOid, Mergeable mergeable, String mergeStateStatus,
+                            List<Check> checks, List<Review> reviews) {
+                this(prNumber, lifecycle, draft, baseRefName, headRefName, headRefOid, mergeable, mergeStateStatus,
+                        checks, reviews, List.of());
             }
         }
 
@@ -254,9 +340,9 @@ public final class PrMonitorRead implements AutoCloseable {
 
         static RepoSpec of(Optional<String> repository) {
             if (repository.isEmpty()) {
-                // No repository configured: gh resolves the base repository
-                // from the cwd's git remote, exactly as gh pr view did.
-                return new RepoSpec("", Optional.empty());
+                // No repository configured: gh api expands {owner}/{repo} from
+                // the cwd's git remote (a bare "pulls/N" hits /pulls/N -> 404).
+                return new RepoSpec("repos/{owner}/{repo}", Optional.empty());
             }
             String[] parts = repository.get().split("/", -1);
             return parts.length == 3
@@ -264,9 +350,9 @@ public final class PrMonitorRead implements AutoCloseable {
                     : new RepoSpec("repos/" + parts[0] + "/" + parts[1], Optional.empty());
         }
 
-        /** {@code tail} under this repository: {@code repos/o/r/…}, or a relative path gh resolves from the cwd. */
+        /** {@code tail} under this repository: {@code repos/o/r/…} or {@code repos/{owner}/{repo}/…}. */
         String resolve(String tail) {
-            return prefix.isEmpty() ? tail : prefix + "/" + tail;
+            return prefix + "/" + tail;
         }
     }
 
@@ -336,9 +422,13 @@ public final class PrMonitorRead implements AutoCloseable {
                     etags).body()));
             List<Review> reviews = parseReviewEntries(pagedEntries(gh, root, repo,
                     repo.resolve("pulls/" + prNumber + "/reviews"), timeout, Optional.empty(), etags));
+            List<PrComment> comments = new ArrayList<>(parseInlineCommentEntries(pagedEntries(gh, root, repo,
+                    repo.resolve("pulls/" + prNumber + "/comments"), timeout, Optional.empty(), etags)));
+            comments.addAll(parseConversationCommentEntries(pagedEntries(gh, root, repo,
+                    repo.resolve("issues/" + prNumber + "/comments"), timeout, Optional.empty(), etags)));
             return new PrSnapshot.Snapshot(prNumber, core.lifecycle(), core.draft(), core.baseRefName(),
                     core.headRefName(), core.headRefOid(), core.mergeable(), core.mergeStateStatus(),
-                    checks, reviews);
+                    checks, reviews, comments);
         } catch (Unusable e) {
             return failed(prNumber, e.getMessage());
         }
@@ -633,10 +723,89 @@ public final class PrMonitorRead implements AutoCloseable {
                 continue;
             }
             String author = review.get("user") instanceof JsonObject who ? string(who.get("login")) : "";
-            reviews.add(new Review(author, state, string(review.get("submitted_at")), string(review.get("body"))));
+            reviews.add(new Review(author, state, string(review.get("submitted_at")), string(review.get("body")),
+                    string(review.get("author_association"))));
         }
         return reviews.size() > MAX_REVIEWS ? List.copyOf(reviews.subList(reviews.size() - MAX_REVIEWS,
                 reviews.size())) : List.copyOf(reviews);
+    }
+
+    /** The pure half of a {@code pulls/{n}/comments} body: inline diff review comments, capped at latest. */
+    static List<PrComment> parseInlineComments(String body) {
+        return parseInlineCommentEntries(arrayEntries(body, Optional.empty()));
+    }
+
+    /** The entries half of {@link #parseInlineComments}, oldest order kept, capped at {@link #MAX_INLINE_COMMENTS}. */
+    static List<PrComment> parseInlineCommentEntries(List<JsonValue> entries) {
+        List<PrComment> comments = new ArrayList<>();
+        for (JsonValue entry : entries) {
+            if (!(entry instanceof JsonObject obj)) {
+                continue;
+            }
+            OptionalLong id = positiveLong(obj.get("id"));
+            if (id.isEmpty()) {
+                continue;
+            }
+            String author = obj.get("user") instanceof JsonObject who ? string(who.get("login")) : "";
+            OptionalInt line = positiveInt(obj.get("line"));
+            if (line.isEmpty()) {
+                line = positiveInt(obj.get("original_line"));
+            }
+            comments.add(new PrComment(PrComment.Kind.INLINE, id.getAsLong(), author,
+                    string(obj.get("created_at")), string(obj.get("body")),
+                    nonBlank(obj.get("path")), line, positiveLong(obj.get("in_reply_to_id")),
+                    string(obj.get("author_association"))));
+        }
+        return comments.size() > MAX_INLINE_COMMENTS
+                ? List.copyOf(comments.subList(comments.size() - MAX_INLINE_COMMENTS, comments.size()))
+                : List.copyOf(comments);
+    }
+
+    /** The pure half of an {@code issues/{n}/comments} body: PR conversation comments, capped at latest. */
+    static List<PrComment> parseConversationComments(String body) {
+        return parseConversationCommentEntries(arrayEntries(body, Optional.empty()));
+    }
+
+    /** The entries half of {@link #parseConversationComments}, oldest order kept, capped at {@link #MAX_CONVERSATION_COMMENTS}. */
+    static List<PrComment> parseConversationCommentEntries(List<JsonValue> entries) {
+        List<PrComment> comments = new ArrayList<>();
+        for (JsonValue entry : entries) {
+            if (!(entry instanceof JsonObject obj)) {
+                continue;
+            }
+            OptionalLong id = positiveLong(obj.get("id"));
+            if (id.isEmpty()) {
+                continue;
+            }
+            String author = obj.get("user") instanceof JsonObject who ? string(who.get("login")) : "";
+            comments.add(new PrComment(PrComment.Kind.CONVERSATION, id.getAsLong(), author,
+                    string(obj.get("created_at")), string(obj.get("body")),
+                    Optional.empty(), OptionalInt.empty(), OptionalLong.empty(),
+                    string(obj.get("author_association"))));
+        }
+        return comments.size() > MAX_CONVERSATION_COMMENTS
+                ? List.copyOf(comments.subList(comments.size() - MAX_CONVERSATION_COMMENTS, comments.size()))
+                : List.copyOf(comments);
+    }
+
+    private static OptionalLong positiveLong(JsonValue value) {
+        if (!(value instanceof JsonNumber num)) {
+            return OptionalLong.empty();
+        }
+        try {
+            long parsed = Long.parseLong(num.literal());
+            return parsed > 0 ? OptionalLong.of(parsed) : OptionalLong.empty();
+        } catch (NumberFormatException e) {
+            return OptionalLong.empty();
+        }
+    }
+
+    private static OptionalInt positiveInt(JsonValue value) {
+        OptionalLong parsed = positiveLong(value);
+        if (parsed.isEmpty() || parsed.getAsLong() > Integer.MAX_VALUE) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of((int) parsed.getAsLong());
     }
 
     /**
