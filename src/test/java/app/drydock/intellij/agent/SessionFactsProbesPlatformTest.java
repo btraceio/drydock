@@ -134,10 +134,16 @@ public class SessionFactsProbesPlatformTest extends BasePlatformTestCase {
             settled.countDown();
         });
         try {
-            assertEquals(SessionPaneFacts.State.LOADING, loader.select(id).facts().state());
+            // LOADING while the load is pending; the cached answer itself when
+            // the executor finished the probe before select() re-read the cache
+            // (readiness is already complete here, and the temp dir probes fast).
+            SessionFactsLoader.Result first = loader.select(id);
             assertTrue(settled.await(30, TimeUnit.SECONDS));
             assertFalse("the probes ran on the executor, not the EDT", onEdt.get());
             assertEquals(SessionPaneFacts.State.KNOWN, results.get(0).facts().state());
+            if (first.facts().state() != SessionPaneFacts.State.LOADING) {
+                assertSame("a select after the load settled is that load's answer", results.get(0), first);
+            }
             assertSame("a repeated selection is the cached answer", results.get(0), loader.select(id));
             assertEquals("and adds no probe", 1, results.size());
         } finally {
