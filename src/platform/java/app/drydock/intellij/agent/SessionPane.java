@@ -27,6 +27,7 @@ import java.awt.Container;
 import java.awt.event.HierarchyEvent;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -433,7 +434,9 @@ final class SessionPane {
         title = AgentConsoleTabPresentation.tabTitle(session);
         DrydockPluginService plugin = DrydockPluginService.getInstance();
         // Memory-only read, like AgentTabCommands.babysitOf: the engagement chip rides the same repaint as the strip.
-        strip.showBabysit(SessionBabysit.of(plugin.stateStore().state(), sessionId));
+        var monitor = DrydockPluginService.babysitMonitorOrNull();
+        strip.showBabysit(SessionBabysit.of(plugin.stateStore().state(), sessionId,
+                monitor == null ? Map.of() : monitor.problems()));
         // Activity is a local process's; a remote row shows the box's liveness, never a local working/idle.
         Optional<SessionActivity> activity = running && session.workspaceBox().isEmpty()
                 ? plugin.activityMonitor().current(sessionId) : Optional.empty();

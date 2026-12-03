@@ -76,13 +76,12 @@ import java.util.function.Predicate;
  * <p>Every path in {@link Inputs} is expected to be canonical already;
  * this class does no I/O.</p>
  *
- * <p>A session whose engagement is active as the babysitter is never a row
- * of its own: it nests beneath the watched session's row, wherever that
- * row sits (a worktree group, the Inactive band, the unregistered current
- * project's rows). A babysitter whose watched row is built nowhere — the
- * watched session is unplaced or under an unregistered project — is
- * hidden: an engagement is shown through its watched session or not at
- * all. A stopped pairing's babysitter, when its row still exists (expiry
+ * <p>A session whose engagement is active as the babysitter is hidden from
+ * the tree and inbox by default (the engagement shows through its watched
+ * session's chip and escalations, and the babysitter's console is reachable
+ * on demand via Go to Babysitter); hidden babysitters still reserve their
+ * detached worktrees and contribute to the project's running count. A
+ * stopped pairing's babysitter, when its row still exists (expiry
  * has not removed it yet), places like any ordinary session.</p>
  */
 public final class TaskTreeModel {
@@ -413,28 +412,25 @@ public final class TaskTreeModel {
             local = local.stream().filter(project -> project.root().equals(focused)).toList();
         }
         Map<Path, List<TaskRow>> tasksByMain = new LinkedHashMap<>();
-        Map<ManagedSessionId, List<TaskRow>> babysittersByWatched = new LinkedHashMap<>();
-        Map<Path, List<TaskRow>> babysittersByMain = new LinkedHashMap<>();
+        Map<Path, List<TaskRow>> hiddenBabysittersByMain = new LinkedHashMap<>();
         for (ManagedAgentSession session : in.sessions()) {
             if (session.agentKind() == AgentKind.TERMINAL) {
                 continue;
             }
             SessionBabysit part = in.babysitBySession().get(session.id());
             if (part != null && part.role() == SessionBabysit.Role.BABYSITTER && part.active()) {
-                placement(in, local, session).ifPresent(main -> {
-                    TaskRow babysitter = row(in, main, session);
-                    babysittersByWatched.computeIfAbsent(part.pairing().watchedId(), ignored -> new ArrayList<>())
-                            .add(babysitter);
-                    babysittersByMain.computeIfAbsent(main, ignored -> new ArrayList<>()).add(babysitter);
-                });
+                // Active babysitters are hidden from the tree and inbox by default
+                // (inspectable on demand via Go to Babysitter on the watched session),
+                // while still reserving their detached worktrees and contributing to
+                // the owning project's running count.
+                placement(in, local, session).ifPresent(main ->
+                        hiddenBabysittersByMain.computeIfAbsent(main, ignored -> new ArrayList<>())
+                                .add(row(in, main, session)));
                 continue;
             }
             placement(in, local, session).ifPresent(main ->
                     tasksByMain.computeIfAbsent(main, ignored -> new ArrayList<>()).add(row(in, main, session)));
         }
-        List<TaskRow> hiddenBabysitters = nestBabysitters(tasksByMain, babysittersByWatched);
-        Set<ManagedSessionId> hiddenBabysitterIds = new LinkedHashSet<>();
-        hiddenBabysitters.forEach(babysitter -> hiddenBabysitterIds.add(babysitter.session().id()));
 
         List<TaskNode> nodes = new ArrayList<>();
         in.listProblem().ifPresent(message -> nodes.add(new TaskNode.ListProblem(message)));
@@ -462,9 +458,7 @@ public final class TaskTreeModel {
             boolean thisWindow = project.root().equals(current.orElse(null));
             boolean nameMatch = nameMatch(in.filter(), project.displayName());
             String itemFilter = itemFilter(in.filter(), nameMatch);
-            List<TaskRow> hiddenForProject = babysittersByMain.getOrDefault(project.root(), List.of()).stream()
-                    .filter(babysitter -> hiddenBabysitterIds.contains(babysitter.session().id()))
-                    .toList();
+            List<TaskRow> hiddenForProject = hiddenBabysittersByMain.getOrDefault(project.root(), List.of());
             Children classified = children(in, project.root(),
                     tasksByMain.getOrDefault(project.root(), List.of()), hiddenForProject, itemFilter,
                     !in.filter().isEmpty() || termsConstrain);
@@ -637,41 +631,6 @@ public final class TaskTreeModel {
                 running && in.missingFolders().contains(directory), resumable,
                 Optional.ofNullable(in.pullRequestsBySession().get(session.id())),
                 Optional.ofNullable(in.babysitBySession().get(session.id())));
-    }
-
-    /**
-     * Nests every active babysitter row beneath its watched session's row,
-     * wherever that row landed in {@code tasksByMain}; a babysitter whose
-     * watched row was built nowhere stays unbuilt — hidden. Mutates the
-     * map's lists in place, before the per-project children pass runs.
-     */
-    private static List<TaskRow> nestBabysitters(Map<Path, List<TaskRow>> tasksByMain,
-                                                 Map<ManagedSessionId, List<TaskRow>> babysittersByWatched) {
-        if (babysittersByWatched.isEmpty()) {
-            return List.of();
-        }
-        Map<ManagedSessionId, List<TaskRow>> pending = new LinkedHashMap<>(babysittersByWatched);
-        for (Map.Entry<Path, List<TaskRow>> byMain : tasksByMain.entrySet()) {
-            List<TaskRow> rows = byMain.getValue();
-            List<TaskRow> rebuilt = null;
-            for (int i = 0; i < rows.size(); i++) {
-                TaskRow row = rows.get(i);
-                List<TaskRow> children = pending.remove(row.session().id());
-                if (children != null) {
-                    if (rebuilt == null) {
-                        rebuilt = new ArrayList<>(rows);
-                    }
-                    rebuilt.set(i, row.withBabysitters(children));
-                }
-            }
-            if (rebuilt != null) {
-                byMain.setValue(rebuilt);
-            }
-        }
-        // Entries left in `pending` have no visible watched session, so the
-        // babysitter rows are hidden but still reserve their worktrees and
-        // contribute to the owning project's running count.
-        return pending.values().stream().flatMap(List::stream).toList();
     }
 
     private record Children(List<TaskNode> visible, List<IdleWorktree> inactive, boolean termsMatched) {
@@ -1159,7 +1118,7 @@ public final class TaskTreeModel {
 
     /** Needs you, then running, then the rest. */
     private static int rank(TaskRow task) {
-        if (task.running() && task.activity().equals(Optional.of(SessionActivity.NEEDS_ATTENTION))) {
+        if (task.running() && task.activity().filter(SessionActivity::needsHumanAttention).isPresent()) {
             return 0;
         }
         return task.running() ? 1 : 2;

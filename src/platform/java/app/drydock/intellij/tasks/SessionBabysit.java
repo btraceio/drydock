@@ -1,6 +1,7 @@
 package app.drydock.intellij.tasks;
 
 import app.drydock.babysit.BabysitPairing;
+import app.drydock.babysit.BabysitProblem;
 import app.drydock.babysit.BabysitState;
 import app.drydock.babysit.Escalation;
 import app.drydock.domain.ApplicationState;
@@ -32,7 +33,8 @@ import java.util.Optional;
  * for its watched session; none once the engagement stops, so ending an
  * engagement clears its badge without rewriting the escalation history.</p>
  */
-public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalation> escalation) {
+public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalation> escalation,
+                             Optional<BabysitProblem> problem) {
 
     /** How long an escalation's message may run in a tooltip, a strip chip or a balloon. */
     public static final int SUMMARY_LIMIT = 120;
@@ -44,14 +46,25 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(pairing, "pairing");
         Objects.requireNonNull(escalation, "escalation");
+        Objects.requireNonNull(problem, "problem");
         if (role == Role.WATCHED && pairing.state() == BabysitState.STOPPED) {
             throw new IllegalArgumentException("a watched session carries only an active pairing");
         }
     }
 
+    /** Convenience constructor with no live monitor problem. */
+    public SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalation> escalation) {
+        this(role, pairing, escalation, Optional.empty());
+    }
+
     /** Whether the engagement is still on (not {@link BabysitState#STOPPED}). */
     public boolean active() {
         return pairing.state() != BabysitState.STOPPED;
+    }
+
+    /** Whether the active engagement currently has a live poll or delivery problem. */
+    public boolean hasProblem() {
+        return active() && problem.isPresent();
     }
 
     /** The session on the other side: the watched session of a babysitter, the babysitter of a watched one. */
@@ -77,6 +90,13 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
      */
     public static Map<ManagedSessionId, SessionBabysit> join(List<BabysitPairing> pairings,
                                                              List<Escalation> escalations) {
+        return join(pairings, escalations, Map.of());
+    }
+
+    /** Pure. As {@link #join(List, List)}, also joining live monitor {@code problems} keyed by babysitter id. */
+    public static Map<ManagedSessionId, SessionBabysit> join(List<BabysitPairing> pairings,
+                                                             List<Escalation> escalations,
+                                                             Map<ManagedSessionId, BabysitProblem> problems) {
         if (pairings.isEmpty()) {
             return Map.of();
         }
@@ -94,14 +114,22 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
         }
         Map<ManagedSessionId, SessionBabysit> out = new HashMap<>();
         byWatched.forEach((watched, pairing) ->
-                out.put(watched, new SessionBabysit(Role.WATCHED, pairing, latestOpen(pairing, escalations))));
+                out.put(watched, new SessionBabysit(Role.WATCHED, pairing, latestOpen(pairing, escalations),
+                        liveProblem(pairing, problems))));
         byBabysitter.forEach((babysitter, pairing) ->
-                out.put(babysitter, new SessionBabysit(Role.BABYSITTER, pairing, latestOpen(pairing, escalations))));
+                out.put(babysitter, new SessionBabysit(Role.BABYSITTER, pairing, latestOpen(pairing, escalations),
+                        liveProblem(pairing, problems))));
         return Map.copyOf(out);
     }
 
     /** Pure. {@code sessionId}'s part in {@code state}, the same answer {@link #join} gives for it. */
     public static Optional<SessionBabysit> of(ApplicationState state, ManagedSessionId sessionId) {
+        return of(state, sessionId, Map.of());
+    }
+
+    /** Pure. As {@link #of(ApplicationState, ManagedSessionId)}, also carrying live monitor {@code problems}. */
+    public static Optional<SessionBabysit> of(ApplicationState state, ManagedSessionId sessionId,
+                                              Map<ManagedSessionId, BabysitProblem> problems) {
         Objects.requireNonNull(sessionId, "sessionId");
         BabysitPairing asBabysitter = null;
         BabysitPairing asWatched = null;
@@ -117,10 +145,19 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
         }
         if (asBabysitter != null) {
             return Optional.of(new SessionBabysit(Role.BABYSITTER, asBabysitter,
-                    latestOpen(asBabysitter, state.escalations())));
+                    latestOpen(asBabysitter, state.escalations()), liveProblem(asBabysitter, problems)));
         }
         return asWatched == null ? Optional.empty()
-                : Optional.of(new SessionBabysit(Role.WATCHED, asWatched, latestOpen(asWatched, state.escalations())));
+                : Optional.of(new SessionBabysit(Role.WATCHED, asWatched,
+                        latestOpen(asWatched, state.escalations()), liveProblem(asWatched, problems)));
+    }
+
+    private static Optional<BabysitProblem> liveProblem(BabysitPairing pairing,
+                                                        Map<ManagedSessionId, BabysitProblem> problems) {
+        if (pairing.state() == BabysitState.STOPPED || problems == null || problems.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(problems.get(pairing.babysitterId()));
     }
 
     /**
@@ -156,26 +193,29 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
 
     /**
      * Pure. The row's (and the strip's) engagement chip: a babysitter's
-     * {@code watching #12}, a watched session's {@code babysat · watching}.
-     * The rerun count is not shown: the persisted counter is keyed by
-     * workflow run only ({@code BabysitStateFile}), not by engagement, so no
-     * per-engagement count exists to show.
+     * {@code watching #12}, a watched session's {@code babysat · watching},
+     * or {@code babysat · error}/{@code babysat · paused} when monitoring or
+     * delivery is currently failing.
      */
     public String chipText() {
-        String word = stateWord(pairing.state());
+        String word = hasProblem() ? problem.get().stateWord() : stateWord(pairing.state());
         return role == Role.BABYSITTER ? word + " #" + pairing.prNumber() : "babysat · " + word;
     }
 
     /**
-     * Pure. The hover sentence: which side, which PR, the engagement state
-     * and, when one stands, the latest unresolved escalation's message
-     * (one line, capped).
+     * Pure. The hover sentence: which side, which PR, the engagement state,
+     * any live poll/delivery problem, and, when one stands, the latest
+     * unresolved escalation's message (one line, capped).
      */
     public String tooltipText() {
-        String word = stateWord(pairing.state());
+        String word = hasProblem() ? problem.get().stateWord() : stateWord(pairing.state());
         StringBuilder text = new StringBuilder(role == Role.BABYSITTER
                 ? "Babysitter of PR #" + pairing.prNumber() + " (" + word + ")"
                 : "PR #" + pairing.prNumber() + " is babysat (" + word + ")");
+        if (hasProblem()) {
+            text.append(" · ").append(problem.get().stateWord()).append(": ")
+                    .append(summary(problem.get().message()));
+        }
         escalation.ifPresent(found -> text.append(" · escalated: ").append(summary(found.message())));
         return text.toString();
     }

@@ -731,7 +731,9 @@ final class TaskTreeInputs implements AutoCloseable {
         // One snapshot for the rows and their babysitting part, so a row and
         // its pairing can never come from two different states.
         ApplicationState state = plugin.stateStore().state();
-        Map<ManagedSessionId, SessionBabysit> babysit = SessionBabysit.join(state.pairings(), state.escalations());
+        var babysitMonitor = DrydockPluginService.babysitMonitorOrNull();
+        Map<ManagedSessionId, SessionBabysit> babysit = SessionBabysit.join(state.pairings(), state.escalations(),
+                babysitMonitor == null ? Map.of() : babysitMonitor.problems());
         for (ManagedAgentSession session : state.sessions()) {
             sessions.add(session.withWorkingDirectory(RepositoryCatalog.canonicalize(session.workingDirectory())));
             activity.put(session.id(), plugin.activityMonitor().current(session.id()));
