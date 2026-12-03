@@ -150,7 +150,16 @@ class DelayedTaskServiceTest {
             Runnable unsubscribeBroken = service.onWatchedSnapshot(() -> {
                 throw new NoClassDefFoundError("a subscriber's missing class");
             });
-            Runnable unsubscribe = service.onWatchedSnapshot(seen::incrementAndGet);
+            // Only this thread's publications count: when a platform test ran
+            // earlier in this JVM an Application exists, so the service started
+            // its real store watcher, whose initial and periodic publications
+            // reach the observers on the watcher's own thread at any moment.
+            Thread publisher = Thread.currentThread();
+            Runnable unsubscribe = service.onWatchedSnapshot(() -> {
+                if (Thread.currentThread() == publisher) {
+                    seen.incrementAndGet();
+                }
+            });
 
             service.publishWatchedSnapshot(published);
             assertEquals(1, seen.get(), "a LinkageError in one observer never skips the next");
