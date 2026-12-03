@@ -559,6 +559,17 @@ public final class AgentExecutionRegistry implements Disposable {
 
     private void terminated(AgentExecution execution, Integer exitCode) {
         ManagedSessionId sessionId = execution.sessionId();
+        // Settled before anyone hears of the end: a listener that reacts by
+        // showing the session must find the registry already without an
+        // agent nothing showed. Decided under the execution's monitor, the
+        // one moveTo checks and binds under, so a show racing this end either
+        // binds first (and the transcript is kept) or finds the agent gone.
+        synchronized (execution) {
+            if (execution.host().isEmpty()) {
+                // Nothing shows it, so there is no transcript to keep around.
+                executions.remove(sessionId, execution);
+            }
+        }
         try {
             execution.owner().executionTerminated(sessionId, execution.stopRequested(), exitCode);
         } catch (RuntimeException e) {
@@ -571,10 +582,6 @@ public final class AgentExecutionRegistry implements Disposable {
         // The requested end, if any, was delivered: its mark is consumed, so
         // it can never steer a later end (a future launch's client).
         remoteClientEnds.consume(sessionId);
-        if (execution.host().isEmpty()) {
-            // Nothing shows it, so there is no transcript to keep around.
-            executions.remove(sessionId, execution);
-        }
         publish().executionTerminated(sessionId, execution.stopRequested(), exitCode);
     }
 
@@ -594,7 +601,9 @@ public final class AgentExecutionRegistry implements Disposable {
         if (execution.host().map(target::equals).orElse(false) && execution.console().isPresent()) {
             return Optional.of(execution);
         }
-        return Optional.of(moveTo(sessionId, target));
+        // The execution already resolved, not a second lookup: an end on the
+        // process thread may drop it in between, which is "empty", not a throw.
+        return moveTo(execution, target);
     }
 
     /**
@@ -603,12 +612,24 @@ public final class AgentExecutionRegistry implements Disposable {
      * the agent in another window does. EDT.
      */
     AgentExecution moveTo(ManagedSessionId sessionId, Project target) {
-        Objects.requireNonNull(target, "target");
-        ApplicationManager.getApplication().assertIsDispatchThread();
         AgentExecution execution = executions.get(sessionId);
         if (execution == null) {
             throw new IllegalStateException("No agent for " + sessionId);
         }
+        return moveTo(execution, target)
+                .orElseThrow(() -> new IllegalStateException("No agent for " + sessionId));
+    }
+
+    /**
+     * Builds a console for {@code execution} in {@code target} and binds it.
+     * Empty, with nothing left behind, when the registry dropped the
+     * execution before the bind: it ended while nothing showed it, or was
+     * forgotten. EDT.
+     */
+    private Optional<AgentExecution> moveTo(AgentExecution execution, Project target) {
+        Objects.requireNonNull(target, "target");
+        ApplicationManager.getApplication().assertIsDispatchThread();
+        ManagedSessionId sessionId = execution.sessionId();
         Optional<TerminalExecutionConsole> previous = execution.console();
         TerminalExecutionConsole console = new TerminalExecutionConsole(target, INITIAL_COLUMNS, INITIAL_ROWS, null);
         // The window's service is the parent: a console is built for one
@@ -633,7 +654,6 @@ public final class AgentExecutionRegistry implements Disposable {
         console.attachToProcess(output, marked == null ? tty : marked.guard(tty), true);
         output.startNotify();
         attachReshowRedraw(console, tty);
-        execution.shownIn(target, console);
         ProcessHandlerTtyConnector input = tty;
         // Set by the console's own disposal (a window closing, or a move):
         // a chunk arriving after it must not reach a disposed console.
@@ -644,6 +664,21 @@ public final class AgentExecutionRegistry implements Disposable {
                 output.destroyProcess();
             }
         });
+        // Checked and bound under the monitor terminated() decides under:
+        // otherwise an end on the process thread could drop the execution
+        // between the check and the bind, leaving a console over an agent the
+        // registry no longer knows (and that forget/release can never find).
+        boolean bound;
+        synchronized (execution) {
+            bound = executions.get(sessionId) == execution;
+            if (bound) {
+                execution.shownIn(target, console);
+            }
+        }
+        if (!bound) {
+            Disposer.dispose(console);
+            return Optional.empty();
+        }
         execution.router().attach(text -> {
             if (!disposed.get()) {
                 output.notifyTextAvailable(text, ProcessOutputTypes.STDOUT);
@@ -655,7 +690,7 @@ public final class AgentExecutionRegistry implements Disposable {
         });
         previous.ifPresent(Disposer::dispose);
         publish().executionShown(sessionId, target);
-        return execution;
+        return Optional.of(execution);
     }
 
     /**

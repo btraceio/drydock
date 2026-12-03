@@ -47,9 +47,12 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     }
 
     private final List<Ended> ended = new CopyOnWriteArrayList<>();
+    /** Whether the registry still knew the session when its owner heard of the end. */
+    private final List<Boolean> knownWhenEnded = new CopyOnWriteArrayList<>();
     private final AgentExecutionListener owner = new AgentExecutionListener() {
         @Override
         public void executionTerminated(ManagedSessionId sessionId, boolean stopRequested, Integer exitCode) {
+            knownWhenEnded.add(registry.execution(sessionId).isPresent());
             ended.add(new Ended(sessionId, stopRequested, exitCode));
         }
     };
@@ -293,10 +296,15 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     }
 
     public void testAnAgentThatEndedWhileNotShownCannotBeShown() throws Exception {
-        start(List.of("/bin/sh", "-c", "sleep 0.3"));
+        // Long enough to end only after the release below, even on a loaded
+        // runner: an agent that ends while shown is kept for its transcript.
+        start(List.of("/bin/sh", "-c", "sleep 1"));
         registry.release(id);
         waitFor(() -> !ended.isEmpty());
 
+        // Settled before the owner was told, not some time after: a show
+        // acting on the report must find nothing rather than race the end.
+        assertEquals(List.of(false), knownWhenEnded);
         assertTrue(registry.show(id, getProject()).isEmpty());
         assertTrue(registry.execution(id).isEmpty());
     }
