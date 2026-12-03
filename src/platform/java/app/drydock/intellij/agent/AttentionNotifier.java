@@ -1,5 +1,6 @@
 package app.drydock.intellij.agent;
 
+import app.drydock.babysit.BabysitStateTransforms;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionActivity;
@@ -61,7 +62,7 @@ public final class AttentionNotifier implements SessionActivityListener {
 
     @Override
     public void activityChanged(ManagedSessionId sessionId, Optional<SessionActivity> activity) {
-        if (!activity.equals(Optional.of(SessionActivity.NEEDS_ATTENTION))) {
+        if (activity.filter(SessionActivity::needsHumanAttention).isEmpty()) {
             return;
         }
         ApplicationManager.getApplication().invokeLater(() -> {
@@ -84,8 +85,16 @@ public final class AttentionNotifier implements SessionActivityListener {
         List<Ask> asks = new ArrayList<>();
         List<Waiting> waiting = new ArrayList<>();
         for (ManagedSessionId sessionId : arrived) {
-            if (!plugin.activityMonitor().current(sessionId).equals(Optional.of(SessionActivity.NEEDS_ATTENTION))) {
+            Optional<SessionActivity> current = plugin.activityMonitor().current(sessionId);
+            if (current.filter(SessionActivity::needsHumanAttention).isEmpty()) {
                 continue;   // answered, or acknowledged, while coalescing
+            }
+            if (current.get() == SessionActivity.IDLE_ATTENTION
+                    && BabysitStateTransforms.activePairingOf(plugin.stateStore().state(), sessionId).isPresent()) {
+                // An active babysitter's job is to sit idle waiting for deltas;
+                // only genuine blocking prompts (NEEDS_ATTENTION) or escalations
+                // should interrupt the human.
+                continue;
             }
             Optional<AgentExecution> execution = registry.execution(sessionId).filter(AgentExecution::isRunning);
             Optional<ManagedAgentSession> session = sessionOf(plugin, sessionId);

@@ -141,7 +141,7 @@ class ClaudeHookInstallerTest {
         assertEquals(0, runHook(installer, base, "notify",
                 payload("Notification", ",\"notification_type\":\"idle_prompt\"")));
 
-        assertEquals(SessionActivity.NEEDS_ATTENTION, observedActivity(base));
+        assertEquals(SessionActivity.IDLE_ATTENTION, observedActivity(base));
     }
 
     /** Notifications that are not about a blocked human keep the session merely busy. */
@@ -185,7 +185,7 @@ class ClaudeHookInstallerTest {
                 payload("Notification", ",\"notification_type\":\"idle_prompt\""
                         + ",\"message\":\"Claude is waiting for your input\"")));
 
-        assertEquals(SessionActivity.NEEDS_ATTENTION, observedActivity(base));
+        assertEquals(SessionActivity.IDLE_ATTENTION, observedActivity(base));
     }
 
     @Test

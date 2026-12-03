@@ -38,7 +38,7 @@ public final class SessionActivityWatcher implements AutoCloseable {
 
     private static final Logger LOG = System.getLogger(SessionActivityWatcher.class.getName());
 
-    /** A state word is one of "busy"/"idle"/"attention"; anything longer is not ours. */
+    /** A state word is one of "busy"/"idle"/"idle_attention"/"attention"; anything longer is not ours. */
     private static final long MAX_STATE_FILE_BYTES = 64;
 
     private final Path activityDirectory;
@@ -123,17 +123,22 @@ public final class SessionActivityWatcher implements AutoCloseable {
             acknowledged.remove(sessionId); // state moved on; a future badge is legitimate again
             return current;
         }
-        return current == SessionActivity.NEEDS_ATTENTION ? SessionActivity.IDLE : current;
+        return current.needsHumanAttention() ? SessionActivity.IDLE : current;
     }
 
     /**
-     * Marks the session's current activity as seen, clearing its badge. Called
-     * when the user switches to a session -- the badge exists to say "this one
-     * needs you", and looking at it answers that.
+     * Marks the session's current attention activity as seen, clearing its
+     * badge. Called when the user switches to a session -- the badge exists
+     * to say "this one needs you", and looking at it answers that.
      */
     public void acknowledge(String agentSessionId) {
-        if (agentSessionId != null) {
-            acknowledged.put(agentSessionId, SessionActivity.NEEDS_ATTENTION);
+        acknowledge(agentSessionId, SessionActivity.NEEDS_ATTENTION);
+    }
+
+    /** Marks the specific attention state ({@link SessionActivity#needsHumanAttention()}) as seen. */
+    public void acknowledge(String agentSessionId, SessionActivity activity) {
+        if (agentSessionId != null && activity != null && activity.needsHumanAttention()) {
+            acknowledged.put(agentSessionId, activity);
         }
     }
 

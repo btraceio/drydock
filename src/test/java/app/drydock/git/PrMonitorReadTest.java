@@ -170,6 +170,23 @@ class PrMonitorReadTest {
     }
 
     @Test
+    void theAuthorAssociationDecidesWhoIsACollaborator() {
+        List<PrMonitorRead.Review> reviews = PrMonitorRead.parseReviews("""
+                [{"user":{"login":"a"},"state":"COMMENTED","author_association":"MEMBER"},
+                 {"user":{"login":"b"},"state":"COMMENTED","author_association":"COLLABORATOR"},
+                 {"user":{"login":"c"},"state":"COMMENTED","author_association":"OWNER"},
+                 {"user":{"login":"d"},"state":"COMMENTED","author_association":"CONTRIBUTOR"},
+                 {"user":{"login":"e"},"state":"COMMENTED","author_association":"NONE"},
+                 {"user":{"login":"f"},"state":"COMMENTED"}]""");
+
+        assertEquals(List.of(true, true, true, false, false, false),
+                reviews.stream().map(PrMonitorRead.Review::trustedAuthor).toList());
+        assertFalse(PrMonitorRead.parseConversationComments(
+                "[{\"id\":1,\"user\":{\"login\":\"x\"},\"body\":\"b\",\"author_association\":\"NONE\"}]")
+                .get(0).trustedAuthor());
+    }
+
+    @Test
     void reviewsAreParsedByAuthorStateTimeAndBodyAndNonActionableOnesAreSkipped() {
         List<PrMonitorRead.Review> reviews = PrMonitorRead.parseReviews("""
                 [{"user":{"login":"alice"},"state":"CHANGES_REQUESTED",
@@ -319,7 +336,9 @@ class PrMonitorReadTest {
                 "args=api repos/o/r/pulls/42 --include",
                 "args=api repos/o/r/commits/" + SHA + "/check-runs?per_page=100&page=1 --include",
                 "args=api repos/o/r/commits/" + SHA + "/status --include",
-                "args=api repos/o/r/pulls/42/reviews?per_page=100&page=1 --include"), Files.readAllLines(receipt));
+                "args=api repos/o/r/pulls/42/reviews?per_page=100&page=1 --include",
+                "args=api repos/o/r/pulls/42/comments?per_page=100&page=1 --include",
+                "args=api repos/o/r/issues/42/comments?per_page=100&page=1 --include"), Files.readAllLines(receipt));
     }
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
@@ -351,8 +370,8 @@ class PrMonitorReadTest {
         assertInstanceOf(PrSnapshot.Snapshot.class, first);
         assertEquals(first, second, "a 304-answered poll reads as the same snapshot");
         List<String> calls = Files.readAllLines(receipt);
-        assertEquals(8, calls.size(), "the second read still asked all four endpoints, conditionally");
-        for (int i = 4; i < 8; i++) {
+        assertEquals(12, calls.size(), "the second read still asked all six endpoints, conditionally");
+        for (int i = 6; i < 12; i++) {
             assertTrue(calls.get(i).contains("If-None-Match"), calls.get(i));
         }
     }
@@ -407,14 +426,14 @@ class PrMonitorReadTest {
         assertEquals(first, second, "an ETag-less endpoint re-reads in full every poll, never fails");
         assertTrue(etags.isEmpty(), "nothing was cached without a validator");
         List<String> calls = Files.readAllLines(receipt);
-        assertEquals(8, calls.size(), "two full reads: four endpoints each, none conditional");
+        assertEquals(12, calls.size(), "two full reads: six endpoints each, none conditional");
         assertTrue(calls.stream().noneMatch(call -> call.contains("If-None-Match")), calls::toString);
     }
 
     /** A full four-endpoint script whose 200 answers carry no ETag header at all. */
     private static String noEtagScript() {
         return "case \"$2\" in\n"
-                + "  pulls/42)\n"
+                + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '" + pull("\"mergeable\":false,\"mergeable_state\":\"dirty\"") + "'\n"
                 + "    ;;\n"
                 + "  *" + SHA + "/check-runs*)\n"
@@ -424,6 +443,9 @@ class PrMonitorReadTest {
                 + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '{\"state\":\"pending\",\"statuses\":[]}'\n"
                 + "    ;;\n"
                 + "  *pulls/42/reviews*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '[]';\n"
+                + "    ;;\n"
+                + "  *comments*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '[]';\n"
                 + "    ;;\n"
                 + "esac\n";
@@ -444,11 +466,11 @@ class PrMonitorReadTest {
                 Optional.of("ghe2.example.com/o/r"), 42, Duration.ofSeconds(15), etags));
 
         List<String> calls = Files.readAllLines(receipt);
-        assertEquals(12, calls.size(), "three reads; the third host starts cold");
-        for (int i = 4; i < 8; i++) {
+        assertEquals(18, calls.size(), "three reads; the third host starts cold");
+        for (int i = 6; i < 12; i++) {
             assertTrue(calls.get(i).contains("If-None-Match"), "warm second read: " + calls.get(i));
         }
-        for (int i = 8; i < 12; i++) {
+        for (int i = 12; i < 18; i++) {
             assertFalse(calls.get(i).contains("If-None-Match"),
                     "the second host must not reuse the first host's validators: " + calls.get(i));
         }
@@ -461,7 +483,7 @@ class PrMonitorReadTest {
         Path pulls = dir.resolve("pulls.json");
         Path gh = GhCliPullRequestListingTest.scriptedGh(dir,
                 "case \"$2\" in\n"
-                + "  pulls/42)\n"
+                + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"p\"\\n\\n%s' \"$(cat " + pulls + ")\"\n"
                 + "    ;;\n"
                 + "  *" + SHA + "*)\n"
@@ -472,6 +494,9 @@ class PrMonitorReadTest {
                 + "    ;;\n"
                 + "  *reviews*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"rv\"\\n\\n%s' '[]'\n"
+                + "    ;;\n"
+                + "  *comments*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"cm\"\\n\\n%s' '[]'\n"
                 + "    ;;\n"
                 + "  *) echo \"unexpected: $*\" >&2; exit 1 ;;\n"
                 + "esac\n");
@@ -493,7 +518,7 @@ class PrMonitorReadTest {
         }
         assertTrue(etags.keySet().stream().anyMatch(key -> key.contains(sha2)),
                 "the new head's commit-scoped entries are cached: " + etags.keySet());
-        assertEquals(4, etags.size(), "pulls + two commit-scoped pages + reviews, nothing dead");
+        assertEquals(6, etags.size(), "pulls + two commit-scoped pages + reviews + two comment lists, nothing dead");
     }
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
@@ -507,7 +532,6 @@ class PrMonitorReadTest {
         assertInstanceOf(PrSnapshot.Snapshot.class, PrMonitorRead.readWith(Optional.of(gh), dir,
                 Optional.empty(), 42, Duration.ofSeconds(15), etags));
         PrSnapshot secondRaw = PrMonitorRead.readWith(Optional.of(gh), dir, Optional.empty(), 42, Duration.ofSeconds(15), etags);
-        if (secondRaw instanceof PrSnapshot.Failed f) { java.nio.file.Files.writeString(java.nio.file.Path.of("/tmp/straddle-failed.txt"), f.message()); }
         PrSnapshot.Snapshot second = assertInstanceOf(PrSnapshot.Snapshot.class, secondRaw);
 
         List<String> authors = second.reviews().stream().map(PrMonitorRead.Review::author).toList();
@@ -532,7 +556,7 @@ class PrMonitorReadTest {
                 + "if printf '%s' \"$*\" | grep -q 'If-None-Match'; then"
                 + " case \"$2\" in *reviews*) ;; *) printf 'HTTP/2.0 304 Not Modified\\nEtag: \"x\"\\n\\n'; exit 1;; esac; fi\n"
                 + "case \"$2\" in\n"
-                + "  pulls/42)\n"
+                + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"p\"\\n\\n%s' '" + pull("\"mergeable\":false,\"mergeable_state\":\"dirty\"") + "'\n"
                 + "    ;;\n"
                 + "  *" + SHA + "/check-runs*)\n"
@@ -556,6 +580,9 @@ class PrMonitorReadTest {
                 + "      printf 'HTTP/2.0 200 OK\\nEtag: \"r1p2\"\\n\\n%s' "
                 + "'[{\"user\":{\"login\":\"old-extra\"},\"state\":\"COMMENTED\",\"submitted_at\":\"t\",\"body\":\"\"}]'\n"
                 + "    fi\n"
+                + "    ;;\n"
+                + "  *comments*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"cm\"\\n\\n%s' '[]'\n"
                 + "    ;;\n"
                 + "  *) echo \"unexpected: $*\" >&2; exit 1 ;;\n"
                 + "esac\n";
@@ -590,7 +617,7 @@ class PrMonitorReadTest {
                 + "if printf '%s' \"$*\" | grep -q 'If-None-Match'; then"
                 + " printf 'HTTP/2.0 304 Not Modified\\nEtag: \"x\"\\n\\n'; exit 1; fi\n"
                 + "case \"$2\" in\n"
-                + "  pulls/42)\n"
+                + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"p\"\\n\\n%s' '" + pull("\"mergeable\":false,\"mergeable_state\":\"dirty\"") + "'\n"
                 + "    ;;\n"
                 + "  *" + SHA + "/check-runs*)\n"
@@ -601,6 +628,9 @@ class PrMonitorReadTest {
                 + "    ;;\n"
                 + "  *reviews*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"rv\"\\n\\n%s' \"$(reviewArray full)\"\n"
+                + "    ;;\n"
+                + "  *comments*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"cm\"\\n\\n%s' '[]'\n"
                 + "    ;;\n"
                 + "  *) echo \"unexpected: $*\" >&2; exit 1 ;;\n"
                 + "esac\n";
@@ -647,7 +677,7 @@ class PrMonitorReadTest {
                     + "printf 'HTTP/2.0 304 Not Modified\\nEtag: \"e1\"\\n\\n'; exit 1;; esac\n"
                 : "";
         return log + conditional + "case \"$2\" in\n"
-                + "  pulls/42|repos/o/r/pulls/42)\n"
+                + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"ep\"\\n\\n%s' '"
                 + pull("\"mergeable\":false,\"mergeable_state\":\"dirty\"") + "'\n    ;;\n"
                 + "  *" + SHA + "/check-runs*)\n"
@@ -663,6 +693,9 @@ class PrMonitorReadTest {
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"er\"\\n\\n%s' "
                 + "'[{\"user\":{\"login\":\"alice\"},\"state\":\"APPROVED\",\"submitted_at\":\"2026-11-18T11:00:00Z\","
                 + "\"body\":\"Nice.\"}]'\n    ;;\n"
+                + "  *comments*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"cm\"\\n\\n%s' '[]'\n"
+                + "    ;;\n"
                 + "  *) echo \"unexpected call: $*\" >&2; exit 1 ;;\n"
                 + "esac\n";
     }

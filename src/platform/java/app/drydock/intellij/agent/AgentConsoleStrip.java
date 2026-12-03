@@ -272,9 +272,12 @@ final class AgentConsoleStrip extends JPanel {
             if (found.needsHuman() && found.escalation().isPresent()) {
                 text += ": " + SessionBabysit.summary(found.escalation().get().message(),
                         BABYSIT_CHIP_SUMMARY_LIMIT);
+            } else if (found.hasProblem()) {
+                text += ": " + SessionBabysit.summary(found.problem().get().message(),
+                        BABYSIT_CHIP_SUMMARY_LIMIT);
             }
             babysit.setText(text);
-            babysit.setIcon(found.needsHuman() ? AllIcons.General.BalloonWarning : null);
+            babysit.setIcon(found.needsHuman() || found.hasProblem() ? AllIcons.General.BalloonWarning : null);
             babysit.setToolTipText(found.tooltipText());
         });
         showWatched.visible = part.filter(found -> found.role() == SessionBabysit.Role.BABYSITTER).isPresent();

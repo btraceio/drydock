@@ -320,7 +320,7 @@ public final class DelayedTaskRows {
      */
     public static boolean needsYou(TaskRow session) {
         Objects.requireNonNull(session, "session");
-        return session.running() && session.activity().equals(Optional.of(SessionActivity.NEEDS_ATTENTION));
+        return session.running() && session.activity().filter(SessionActivity::needsHumanAttention).isPresent();
     }
 
     /**

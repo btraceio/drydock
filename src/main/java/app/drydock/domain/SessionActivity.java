@@ -28,12 +28,28 @@ public enum SessionActivity {
     BUSY,
 
     /**
-     * Claude is blocked on a human: a permission prompt, or an idle
-     * notification. This is the state worth a badge, since it is the only
-     * one where the session makes no further progress until the user
-     * returns to it.
+     * Claude is sitting idle at the prompt past the attention delay
+     * ({@code idle_prompt} / Pi's idle timer): worth a "needs you" badge for
+     * a human, yet still sitting at the prompt and safe to submit a
+     * programmatic wake prompt to (unlike {@link #NEEDS_ATTENTION}).
+     */
+    IDLE_ATTENTION,
+
+    /**
+     * Claude is blocked on a human at a permission or interactive UI prompt:
+     * worth a badge AND unsafe to type a programmatic wake prompt into.
      */
     NEEDS_ATTENTION;
+
+    /** Whether this state should wear the "needs you" badge / notification. */
+    public boolean needsHumanAttention() {
+        return this == NEEDS_ATTENTION || this == IDLE_ATTENTION;
+    }
+
+    /** Whether the agent is sitting at its prompt and safe for programmatic prompt submission. */
+    public boolean readyForPrompt() {
+        return this == IDLE || this == IDLE_ATTENTION;
+    }
 
     /** Maps a state word written by the hook script; unrecognized input is {@link #UNKNOWN}. */
     public static SessionActivity fromStateWord(String word) {
@@ -43,6 +59,7 @@ public enum SessionActivity {
         return switch (word.strip()) {
             case "busy" -> BUSY;
             case "idle" -> IDLE;
+            case "idle_attention" -> IDLE_ATTENTION;
             case "attention" -> NEEDS_ATTENTION;
             default -> UNKNOWN;
         };

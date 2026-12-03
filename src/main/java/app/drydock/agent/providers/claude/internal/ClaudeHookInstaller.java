@@ -87,7 +87,8 @@ public final class ClaudeHookInstaller {
               ntype=$(printf '%s' "$payload" \\
                       | sed -n 's/.*"notification_type"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p')
               case "$ntype" in
-                permission_prompt|idle_prompt|agent_needs_input) state=attention ;;
+                permission_prompt|agent_needs_input) state=attention ;;
+                idle_prompt) state=idle_attention ;;
                 *) state=busy ;;
               esac
             fi

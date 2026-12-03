@@ -9,6 +9,7 @@ import app.drydock.babysit.BabysitMonitorRules;
 import app.drydock.babysit.BabysitMonitorRules.Observation;
 import app.drydock.babysit.BabysitMonitorRules.Step;
 import app.drydock.babysit.BabysitPairing;
+import app.drydock.babysit.BabysitProblem;
 import app.drydock.babysit.BabysitState;
 import app.drydock.babysit.BabysitStateTransforms;
 import app.drydock.babysit.BabysitWakePolicy;
@@ -50,6 +51,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -227,6 +229,8 @@ public final class BabysitMonitorService implements Disposable {
     private final AutoCloseable closeOnDispose;
     private final ScheduledExecutorService scheduler;
     private final Map<ManagedSessionId, Track> tracks = new HashMap<>();
+    /** Live, non-persisted poll/delivery problems per active babysitter; read by UI rebuilds. */
+    private final ConcurrentHashMap<ManagedSessionId, BabysitProblem> problems = new ConcurrentHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean();
     private volatile boolean stopped;
     /** Babysitters whose wakes are held back ({@link #holdWakes}); none by default. */
@@ -347,6 +351,29 @@ public final class BabysitMonitorService implements Disposable {
         scheduleNext(firstTickMs);
     }
 
+    /** Live poll/delivery problems of active engagements, keyed by babysitter session id. Any thread. */
+    public Map<ManagedSessionId, BabysitProblem> problems() {
+        return problems.isEmpty() ? Map.of() : Map.copyOf(problems);
+    }
+
+    /** The live poll/delivery problem of {@code babysitterId}, if any. Any thread. */
+    public Optional<BabysitProblem> problemOf(ManagedSessionId babysitterId) {
+        return Optional.ofNullable(problems.get(babysitterId));
+    }
+
+    private void recordProblem(ManagedSessionId babysitterId, BabysitProblem problem) {
+        BabysitProblem previous = problems.put(babysitterId, problem);
+        if (!problem.equals(previous)) {
+            publish.run();
+        }
+    }
+
+    private void clearProblem(ManagedSessionId babysitterId) {
+        if (problems.remove(babysitterId) != null) {
+            publish.run();
+        }
+    }
+
     /**
      * Holds back the wakes of every babysitter {@code held} answers true
      * for, until the next call: such a wake is skipped like a busy one and
@@ -433,6 +460,7 @@ public final class BabysitMonitorService implements Disposable {
             // continues diffing from the observation frozen at suspension,
             // so the next read delivers only what changed while it was
             // paused -- no synthetic status wake on resume.
+            clearProblem(pairing.babysitterId());
             stopBabysitter(pairing, registry);
             LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + watchedId
                     + " is suspended: its watched session is deactivated");
@@ -636,6 +664,9 @@ public final class BabysitMonitorService implements Disposable {
             }
         }
         tracks.keySet().retainAll(active);
+        if (problems.keySet().retainAll(active)) {
+            publish.run();
+        }
         for (BabysitPairing pairing : state.pairings()) {
             if (stopped || Thread.currentThread().isInterrupted()) {
                 return;
@@ -667,6 +698,8 @@ public final class BabysitMonitorService implements Disposable {
                 .findFirst();
         if (root.isEmpty()) {
             LOG.log(Level.WARNING, "The repository of babysat PR #" + pairing.prNumber() + " is no longer known");
+            recordProblem(pairing.babysitterId(),
+                    BabysitProblem.error("The pull request's repository is no longer known"));
             backOffRead(track);
             return;
         }
@@ -681,6 +714,7 @@ public final class BabysitMonitorService implements Disposable {
                 .orElseGet(() -> new PrSnapshot.Failed("The pull request read did not complete"));
         switch (outcome) {
             case PrSnapshot.Unsupported unsupported -> {
+                recordProblem(pairing.babysitterId(), BabysitProblem.paused("gh is unavailable"));
                 if (!track.paused) {
                     LOG.log(Level.INFO, "gh is unavailable: babysitting PR #" + pairing.prNumber()
                             + " is paused until it is");
@@ -689,6 +723,7 @@ public final class BabysitMonitorService implements Disposable {
             }
             case PrSnapshot.Failed failed -> {
                 track.paused = false;
+                recordProblem(pairing.babysitterId(), BabysitProblem.error(failed.message()));
                 backOffRead(track);
                 LOG.log(Level.INFO, "Reading babysat PR #" + pairing.prNumber() + " failed ("
                         + failed.message() + "); retry in " + track.readBackoffMs + " ms");
@@ -697,6 +732,11 @@ public final class BabysitMonitorService implements Disposable {
                 track.paused = false;
                 track.readBackoffMs = 0;
                 track.retryAfterMs = 0;
+                if (track.deliveryBackoffMs == 0) {
+                    // A good read clears only a read problem: a delivery problem
+                    // (deliveryBackoffMs > 0) stays until a delivery succeeds.
+                    clearProblem(pairing.babysitterId());
+                }
                 observed(store, pairing, track, snapshot);
             }
         }
@@ -766,6 +806,7 @@ public final class BabysitMonitorService implements Disposable {
             case Verdict.GitFailed failed -> {
                 LOG.log(Level.WARNING, "The write check of babysat PR #" + pairing.prNumber() + " failed: "
                         + failed.message());
+                recordProblem(pairing.babysitterId(), BabysitProblem.error(failed.message()));
                 backOffDelivery(track);
             }
             case Verdict.HeadMoved moved -> {
@@ -774,7 +815,10 @@ public final class BabysitMonitorService implements Disposable {
                     if (delivered(outcome)) {
                         track.readOnlySent = true;
                         track.deliveryBackoffMs = 0;
+                        clearProblem(pairing.babysitterId());
                     } else if (failed(outcome)) {
+                        recordProblem(pairing.babysitterId(),
+                                BabysitProblem.error(((WakeOutcome.Failed) outcome.get()).message()));
                         backOffDelivery(track);
                     }
                 }
@@ -786,7 +830,10 @@ public final class BabysitMonitorService implements Disposable {
                     track.resetSkipLogs();
                     track.readOnlySent = false;
                     track.deliveryBackoffMs = 0;
+                    clearProblem(pairing.babysitterId());
                 } else if (failed(outcome)) {
+                    recordProblem(pairing.babysitterId(),
+                            BabysitProblem.error(((WakeOutcome.Failed) outcome.get()).message()));
                     backOffDelivery(track);
                 }
             }
@@ -924,6 +971,7 @@ public final class BabysitMonitorService implements Disposable {
             }
         }
         tracks.remove(pairing.babysitterId());
+        problems.remove(pairing.babysitterId());
         LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId() + " ended: " + why);
         boolean filesShared = after.pairings().stream().anyMatch(other -> other.state() != BabysitState.STOPPED
                 && other.watchedId().equals(pairing.watchedId()) && other.prNumber() == pairing.prNumber());

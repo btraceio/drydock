@@ -1218,13 +1218,8 @@ class TaskTreeModelTest {
             List<TaskNode> nodes = TaskTreeModel.build(inputs);
             TaskRow watchedRow = sessionRow(nodes, BTRACE, watched.id());
             assertEquals(Optional.of(SessionBabysit.Role.WATCHED), watchedRow.babysit().map(SessionBabysit::role));
-            // The active babysitter is not a row of its own: it nests beneath
-            // the watched session, carrying the join's answer for itself.
-            assertEquals(Optional.of(SessionBabysit.Role.BABYSITTER),
-                    watchedRow.babysitters().stream().findFirst().orElseThrow().babysit().map(SessionBabysit::role));
-            assertEquals(1, watchedRow.babysitters().size());
-            assertEquals(babysitter.id(),
-                    watchedRow.babysitters().get(0).session().id());
+            // The active babysitter is hidden by default: not nested, not a row.
+            assertTrue(watchedRow.babysitters().isEmpty());
             assertTrue(sessionNodes(projectRow(nodes, BTRACE)).stream().map(TaskRow.class::cast)
                     .noneMatch(row -> row.session().id().equals(babysitter.id())),
                     "the babysitter is never a row of its own");
@@ -1260,7 +1255,7 @@ class TaskTreeModelTest {
     }
 
     @Test
-    void aSearchHitOnTheNestedBabysitterKeepsItsWatchedRow() {
+    void aSearchHitOnTheHiddenBabysitterDoesNotShowIt() {
         Path watchedWt = Path.of("/wt/btrace-watched");
         Path babysitterWt = Path.of("/wt/btrace--babysit-pr12");
         In in = new In().project(BTRACE).worktree(BTRACE, watchedWt, "feature/watched")
@@ -1273,10 +1268,9 @@ class TaskTreeModelTest {
         in.filter = "babysit";
 
         List<TaskNode> nodes = TaskTreeModel.build(in.build());
-        TaskRow watchedRow = sessionRow(nodes, BTRACE, watched.id());
-        assertEquals(List.of(babysitter.id()), watchedRow.babysitters().stream()
-                .map(row -> row.session().id()).toList(),
-                "a hit on the nested row keeps the watched row that hosts it");
+        assertTrue(nodes.stream().noneMatch(n -> n instanceof ProjectRow p
+                && sessionNodes(p).stream().map(TaskRow.class::cast)
+                        .anyMatch(r -> r.session().id().equals(babysitter.id()))));
     }
 
     @Test

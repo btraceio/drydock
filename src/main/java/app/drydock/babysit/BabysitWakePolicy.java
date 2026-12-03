@@ -51,7 +51,7 @@ public final class BabysitWakePolicy {
             return Decision.SKIP_BUSY;
         }
         if (running) {
-            return activity.filter(a -> a == SessionActivity.IDLE).isPresent()
+            return activity.filter(SessionActivity::readyForPrompt).isPresent()
                     ? Decision.WAKE_VIA_SUBMIT
                     : Decision.SKIP_BUSY;
         }

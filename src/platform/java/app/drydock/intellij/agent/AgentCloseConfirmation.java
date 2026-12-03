@@ -151,7 +151,7 @@ public final class AgentCloseConfirmation implements ProjectCloseHandler {
             rows.add(new CloseWindowDialog.Row(SessionDots.dotIcon(agent.session().status(), agent.activity()),
                     agent.session().displayName(),
                     CloseWindowPlan.row(repository, hosted.isPresent(),
-                            agent.activity().equals(Optional.of(SessionActivity.NEEDS_ATTENTION)))));
+                            agent.activity().filter(SessionActivity::needsHumanAttention).isPresent())));
         }
         return rows;
     }

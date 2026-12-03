@@ -45,7 +45,7 @@ public final class StopAgentsPlan {
     public static boolean confirmsSingleStop(Optional<SessionActivity> activity) {
         return switch (activity.orElse(SessionActivity.UNKNOWN)) {
             case BUSY, UNKNOWN -> true;
-            case IDLE, NEEDS_ATTENTION -> false;
+            case IDLE, IDLE_ATTENTION, NEEDS_ATTENTION -> false;
         };
     }
 

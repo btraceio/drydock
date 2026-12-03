@@ -76,7 +76,7 @@ final class SessionHostVisibility implements Disposable {
             }
         });
         app.subscribe(SessionActivityListener.TOPIC, (SessionActivityListener) (id, activity) -> {
-            if (activity.equals(Optional.of(SessionActivity.NEEDS_ATTENTION))) schedule();
+            if (activity.filter(SessionActivity::needsHumanAttention).isPresent()) schedule();
         });
         app.subscribe(AgentExecutionListener.TOPIC, new AgentExecutionListener() {
             @Override public void executionShown(ManagedSessionId sessionId, Project to) { schedule(); }

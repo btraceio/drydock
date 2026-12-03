@@ -107,7 +107,8 @@ public final class SessionActivityMonitor implements Disposable {
      * session not currently waiting is left alone.</p>
      */
     public void acknowledge(ManagedSessionId sessionId) {
-        if (!current(sessionId).equals(Optional.of(SessionActivity.NEEDS_ATTENTION))) {
+        Optional<SessionActivity> active = current(sessionId).filter(SessionActivity::needsHumanAttention);
+        if (active.isEmpty()) {
             return;
         }
         Optional<String> agentSessionId = stateStore.get().state().sessions().stream()
@@ -117,7 +118,7 @@ public final class SessionActivityMonitor implements Disposable {
         if (agentSessionId.isEmpty()) {
             return;
         }
-        watcher.get().acknowledge(agentSessionId.get());
+        watcher.get().acknowledge(agentSessionId.get(), active.get());
         Optional<SessionActivity> seen = Optional.of(SessionActivity.IDLE);
         lastActivity.put(sessionId, seen);
         publish(sessionId, seen);

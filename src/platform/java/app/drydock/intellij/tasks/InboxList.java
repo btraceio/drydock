@@ -1021,12 +1021,13 @@ final class InboxList extends JBList<InboxList.Entry> {
                     Optional<String> babysit = babysitChip(item);
                     babysitTag.setVisible(babysit.isPresent());
                     babysit.ifPresent(text -> {
+                        boolean attention = session(item).flatMap(TaskRow::babysit)
+                                .filter(part -> part.needsHuman() || part.hasProblem()).isPresent();
                         babysitTag.setText(text);
                         babysitTag.setForeground(selected ? foreground
-                                : session(item).flatMap(TaskRow::babysit).filter(SessionBabysit::needsHuman)
-                                        .isPresent() ? NEEDS_TEXT : NamedColorUtil.getInactiveTextColor());
+                                : attention ? NEEDS_TEXT : NamedColorUtil.getInactiveTextColor());
                         babysitTag.setBorder(BorderFactory.createCompoundBorder(
-                                JBUI.Borders.customLine(needs ? NEEDS_TAG_BORDER : BABYSIT_TAG_BORDER, 1),
+                                JBUI.Borders.customLine(needs || attention ? NEEDS_TAG_BORDER : BABYSIT_TAG_BORDER, 1),
                                 JBUI.Borders.empty(0, 4)));
                     });
                     Optional<String> chip = row.node() == null ? Optional.empty() : graphChip(row.node());
