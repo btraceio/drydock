@@ -704,7 +704,7 @@ public final class GhCliService implements AutoCloseable {
                     + (result == null ? " (command did not complete)" : ": " + ProcessRunner.excerpt(result.stderr())));
             return Optional.empty();
         }
-        return parseBranchPullRequests("[" + result.stdout() + "]").stream()
+        return parseBranchPullRequests("[" + result.stdout() + "]", false).stream()
                 .filter(pr -> pr.number() == number).findFirst();
     }
 
@@ -885,6 +885,10 @@ public final class GhCliService implements AutoCloseable {
      * array is logged and reads as no PRs.
      */
     static List<BranchPullRequest> parseBranchPullRequests(String stdout) {
+        return parseBranchPullRequests(stdout, true);
+    }
+
+    static List<BranchPullRequest> parseBranchPullRequests(String stdout, boolean includeForks) {
         try {
             if (!(JsonParser.parse(stdout) instanceof JsonArray array)) {
                 LOG.log(Level.WARNING, "gh pr list --state all did not return a JSON array");
@@ -896,7 +900,7 @@ public final class GhCliService implements AutoCloseable {
                         && obj.get("number") instanceof JsonNumber number
                         && obj.get("headRefName") instanceof JsonString head
                         && !head.value().isBlank()
-                        && !(obj.get("isCrossRepository") instanceof JsonBoolean cross && cross.value())) {
+                        && (includeForks || !(obj.get("isCrossRepository") instanceof JsonBoolean cross && cross.value()))) {
                     PrInfo.PrLifecycle state = obj.get("state") instanceof JsonString s
                             ? lifecycleOf(s.value()) : PrInfo.PrLifecycle.UNKNOWN;
                     boolean draft = obj.get("isDraft") instanceof JsonBoolean d && d.value();
@@ -982,16 +986,35 @@ public final class GhCliService implements AutoCloseable {
     static Map<String, BranchPullRequest> byHeadBranch(List<BranchPullRequest> pullRequests) {
         Map<String, BranchPullRequest> byBranch = new HashMap<>();
         for (BranchPullRequest candidate : pullRequests) {
-            byBranch.merge(candidate.headRefName(), candidate, (kept, next) -> {
-                boolean keptOpen = kept.state() == PrInfo.PrLifecycle.OPEN;
-                boolean nextOpen = next.state() == PrInfo.PrLifecycle.OPEN;
-                if (keptOpen != nextOpen) {
-                    return nextOpen ? next : kept;
+            String head = candidate.headRefName();
+            mergeBranch(byBranch, head, candidate);
+            int colon = head.lastIndexOf(':');
+            if (colon >= 0 && colon < head.length() - 1) {
+                String shortName = head.substring(colon + 1);
+                if (!isTrunkBranch(shortName)) {
+                    mergeBranch(byBranch, shortName, candidate);
                 }
-                return next.number() > kept.number() ? next : kept;
-            });
+            }
         }
         return Map.copyOf(byBranch);
+    }
+
+    private static boolean isTrunkBranch(String branch) {
+        return switch (branch.toLowerCase(Locale.ROOT)) {
+            case "main", "master", "dev", "development", "develop", "staging", "release", "trunk", "integration" -> true;
+            default -> false;
+        };
+    }
+
+    private static void mergeBranch(Map<String, BranchPullRequest> byBranch, String key, BranchPullRequest candidate) {
+        byBranch.merge(key, candidate, (kept, next) -> {
+            boolean keptOpen = kept.state() == PrInfo.PrLifecycle.OPEN;
+            boolean nextOpen = next.state() == PrInfo.PrLifecycle.OPEN;
+            if (keptOpen != nextOpen) {
+                return nextOpen ? next : kept;
+            }
+            return next.number() > kept.number() ? next : kept;
+        });
     }
 
     /** All open issues for the repository, using the globally active {@code gh} account. */
