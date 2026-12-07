@@ -335,8 +335,16 @@ public final class SessionDone {
     }
 
     static CompletableFuture<Void> forgetConfirmed(Project from, ManagedSessionId session) {
-        return notifyOnRemoval(DrydockStartupActivity.sessions(from).deleteSession(session),
-                () -> BacklogService.sessionDone(session));
+        DrydockPluginService plugin = DrydockPluginService.getInstance();
+        Optional<Path> worktree = plugin.stateStore().state().sessions().stream()
+                .filter(candidate -> candidate.id().equals(session))
+                .map(ManagedAgentSession::workingDirectory)
+                .findFirst();
+        return notifyOnRemoval(DrydockStartupActivity.sessions(from).deleteSession(session), () -> {
+            BacklogService.sessionDone(session);
+            worktree.ifPresent(dir -> plugin.ideProjectManager()
+                    .ifPresent(manager -> plugin.executor().execute(() -> manager.sessionDone(session, dir))));
+        });
     }
 
     static CompletableFuture<Void> notifyOnRemoval(CompletableFuture<Void> removal, Runnable onSuccess) {

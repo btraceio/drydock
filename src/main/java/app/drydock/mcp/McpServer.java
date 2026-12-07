@@ -813,7 +813,8 @@ public final class McpServer implements AutoCloseable {
      */
     private static final Set<String> AGENT_WRITE_TOOLS = Set.of(
             "review_reply", "review_tour", "review_check", "review_finding", "review_answer", "session_rename",
-            "session_handoff", "babysit_start", "ci_rerun", "babysit_escalate");
+            "session_handoff", "babysit_start", "ci_rerun", "babysit_escalate",
+            IdeProjectOpenerDelegate.TOOL_NAME);
 
     /**
      * Calls with no activity row: {@code session_reclaim} is bridge housekeeping, and

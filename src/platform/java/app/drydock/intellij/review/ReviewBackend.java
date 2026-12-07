@@ -15,6 +15,7 @@ import app.drydock.git.PrCheckoutService;
 import app.drydock.git.WorktreeService;
 import app.drydock.github.GitHubReviewService;
 import app.drydock.mcp.EditorAskAnswerDelegate;
+import app.drydock.mcp.IdeProjectOpenerDelegate;
 import app.drydock.mcp.McpConfigWriter;
 import app.drydock.mcp.McpServer;
 import app.drydock.mcp.McpSessionContext.RenameOutcome;
@@ -432,6 +433,16 @@ public final class ReviewBackend implements SessionMcpAccess, AutoCloseable {
     /** Whether the local router lists and serves {@code editor_ask_answer}. */
     public boolean servesEditorAskAnswer() {
         return router.serves(EditorAskAnswerDelegate.TOOL_NAME);
+    }
+
+    /** Opts this local router into {@code ide_open_project} (once). */
+    public void serveIdeProjectOpener(IdeProjectOpenerDelegate delegate) {
+        router.serveIdeProjectOpener(delegate);
+    }
+
+    /** Whether the local router lists and serves {@code ide_open_project}. */
+    public boolean servesIdeProjectOpener() {
+        return router.serves(IdeProjectOpenerDelegate.TOOL_NAME);
     }
 
     /** Whether {@code generation} is {@code sessionId}'s current credential generation. */

@@ -125,6 +125,9 @@ public final class McpToolRouter {
     /** Local editor-answer delegate ({@link #serveEditorAskAnswer}); null: tool neither listed nor served. */
     private volatile EditorAskAnswerDelegate editorAsk;
 
+    /** Local on-demand IDE project opener ({@link #serveIdeProjectOpener}); null: tool neither listed nor served. */
+    private volatile IdeProjectOpenerDelegate ideProjectOpener;
+
     /**
      * The optional task-tool delegate (T11): null on every router built the
      * pre-task way. Null means a task tool name is not one of this router's
@@ -346,6 +349,16 @@ public final class McpToolRouter {
         editorAsk = Objects.requireNonNull(delegate, "delegate");
     }
 
+    /** Opts a local router into exactly {@code ide_open_project} via {@code delegate}; once per router. */
+    public synchronized void serveIdeProjectOpener(IdeProjectOpenerDelegate delegate) {
+        if (ideProjectOpener != null) {
+            throw new IllegalStateException("ide_open_project delegate already set");
+        }
+        allowedTools = Stream.concat(allowedTools.stream(), Stream.of(IdeProjectOpenerDelegate.TOOL_NAME))
+                .collect(Collectors.toUnmodifiableSet());
+        ideProjectOpener = Objects.requireNonNull(delegate, "delegate");
+    }
+
     /** Whether {@link #call} serves {@code tool}: true only for a name in this router's allowed set. */
     public boolean serves(String tool) {
         return allowedTools.contains(tool);
@@ -378,6 +391,9 @@ public final class McpToolRouter {
         }
         if (editorAsk != null) {
             descriptors.add(EditorAskAnswerDelegate.descriptor());
+        }
+        if (ideProjectOpener != null) {
+            descriptors.add(IdeProjectOpenerDelegate.descriptor());
         }
         return descriptors;
     }
@@ -636,6 +652,9 @@ public final class McpToolRouter {
             throws McpToolException {
         if (EditorAskAnswerDelegate.TOOL_NAME.equals(tool) && editorAsk != null) {
             return EditorAskAnswerDelegate.invoke(editorAsk, caller, generation, arguments);
+        }
+        if (IdeProjectOpenerDelegate.TOOL_NAME.equals(tool) && ideProjectOpener != null) {
+            return IdeProjectOpenerDelegate.invoke(ideProjectOpener, caller);
         }
         if (!allowedTools.contains(tool)) {
             throw new McpToolException("Unknown tool: " + tool);

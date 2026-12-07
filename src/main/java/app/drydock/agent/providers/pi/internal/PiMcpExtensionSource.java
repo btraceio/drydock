@@ -44,6 +44,8 @@ public final class PiMcpExtensionSource {
             // retrying the handshake this long before standing down.
             const HANDSHAKE_DEADLINE_MS = 20000;
             const CALL_MS = 45000;
+            const IDE_OPEN_MS = 60000;
+            const IDE_KEEPALIVE_MS = 5 * 60 * 1000;
             // One localhost round trip plus one UI-thread hop. The rebind itself
             // is a single state transform, so this is generous for a busy app
             // without holding pi's session_start open long enough to notice.
@@ -508,9 +510,60 @@ public final class PiMcpExtensionSource {
                 // AgentToolResult needs .content at ITS top level.
                 const payload = outcome?.result ?? outcome;
                 if (outcome?.isError === true || payload?.isError === true) {
-                  throw ideFailure(spec, errorText(outcome), ctx);
+                  const errMsg = errorText(outcome);
+                  if (isProjectUnavailable(errMsg) && wire) {
+                    const opened = await ensureIdeProjectOpen(signal);
+                    if (opened) {
+                      const retry = await call({ signal }, target, params ?? {});
+                      const retryPayload = retry?.result ?? retry;
+                      if (!(retry?.isError === true || retryPayload?.isError === true)) {
+                        return retryPayload;
+                      }
+                      throw ideFailure(spec, errorText(retry), ctx);
+                    }
+                  }
+                  throw ideFailure(spec, errMsg, ctx);
                 }
+                touchIdeKeepalive();
                 return payload;
+              }
+
+              // Track whether this session opened its worktree ephemerally via
+              // ide_open_project so active ide_* usage refreshes the idle TTL.
+              let ideOpenedOnDemand = false;
+              let lastIdeTouchMs = 0;
+              let ideOpenInFlight: Promise<boolean> | null = null;
+
+              async function ensureIdeProjectOpen(signal: AbortSignal): Promise<boolean> {
+                if (!wire) return false;
+                if (ideOpenInFlight) return ideOpenInFlight;
+                const activeWire = wire;
+                const pending = (async () => {
+                  try {
+                    const openSignal = signal
+                      ? AbortSignal.any([signal, AbortSignal.timeout(IDE_OPEN_MS)])
+                      : AbortSignal.timeout(IDE_OPEN_MS);
+                    const res = await call(activeWire, "ide_open_project", {}, openSignal);
+                    if (res?.isError === true) return false;
+                    ideOpenedOnDemand = true;
+                    lastIdeTouchMs = Date.now();
+                    return true;
+                  } catch {
+                    return false;
+                  } finally {
+                    ideOpenInFlight = null;
+                  }
+                })();
+                ideOpenInFlight = pending;
+                return pending;
+              }
+
+              function touchIdeKeepalive(): void {
+                if (!ideOpenedOnDemand || !wire) return;
+                const now = Date.now();
+                if (now - lastIdeTouchMs < IDE_KEEPALIVE_MS) return;
+                lastIdeTouchMs = now;
+                call(wire, "ide_open_project", {}, AbortSignal.timeout(5000)).catch(() => {});
               }
 
               // The human-readable detail of a failed outcome, from every place
