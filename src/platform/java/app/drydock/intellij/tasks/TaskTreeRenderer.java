@@ -35,6 +35,7 @@ import app.drydock.intellij.tasks.TaskNode.WorktreeGroup;
 import app.drydock.intellij.ui.SessionDots;
 import app.drydock.tasks.DelayedTaskRows;
 import app.drydock.tasks.TaskDocument;
+import app.drydock.tasks.TaskNode.SessionTasks;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskMirror;
 import app.drydock.tasks.TaskPriority;
@@ -308,6 +309,17 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
             }
             case PullRequestRow pullRequest -> paintPullRequest(pullRequest.pullRequest(),
                     linkedTaskOf(pullRequest.pullRequest().headRefName()));
+            case TaskRow task -> {
+                setIcon(agentIcon(task.session().agentKind()));
+                append(task.session().displayName());
+                setToolTipText(InboxList.sessionTooltip(task, Optional.empty(), List.of(), Instant.now()));
+            }
+            case SessionTasks sessionTasks -> {
+                TaskRow task = sessionTasks.session();
+                setIcon(agentIcon(task.session().agentKind()));
+                append(task.session().displayName());
+                setToolTipText(InboxList.sessionTooltip(task, Optional.empty(), List.of(), Instant.now()));
+            }
             default -> append(String.valueOf(node.getUserObject()));
         }
     }
