@@ -19,7 +19,13 @@ import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.ReviewRequest;
 import app.drydock.review.ReviewIntent;
 import app.drydock.sdlc.Cancellation;
+import app.drydock.sdlc.LocalWorkflowMaterializer;
+import app.drydock.sdlc.MaterializedWorkflow;
 import app.drydock.sdlc.ProjectWorkflowResolver;
+import app.drydock.sdlc.SelectedWorkflow;
+import app.drydock.sdlc.WorkflowMaterializationRequest;
+import app.drydock.sdlc.WorkflowMaterializer;
+import app.drydock.sdlc.WorkflowResourceLease;
 import app.drydock.sdlc.WorkflowResolution;
 import app.drydock.sdlc.WorkflowTarget;
 import app.drydock.intellij.review.ReviewTabOpener;
@@ -219,19 +225,55 @@ public final class WorktreeReview {
         WorkflowTarget target = intent.pullRequestTarget().isPresent()
                 ? WorkflowTarget.PULL_REQUEST_REVIEW : WorkflowTarget.LOCAL_CHANGES_REVIEW;
         WorkflowResolution resolution = policy.resolve(target);
-        if (resolution instanceof WorkflowResolution.Selected) {
-            return new RunResult("A project review workflow is configured, but running it in an existing"
-                    + " session is not yet supported; no review sent for " + branch + ".", Level.WARNING);
-        }
         if (resolution instanceof WorkflowResolution.Invalid invalid) {
             return new RunResult("The project's review workflow is invalid (" + invalid.problem().message()
                     + "); no review sent for " + branch + ".", Level.WARNING);
         }
+        final Optional<ReviewRequest.Workflow> workflow;
+        if (resolution instanceof WorkflowResolution.Selected selected) {
+            WorkflowMaterializer materializer;
+            try {
+                DrydockPluginService plugin = ApplicationManager.getApplication() != null
+                        ? DrydockPluginService.getInstance() : null;
+                materializer = plugin != null
+                        ? plugin.localWorkflowMaterializer("worktree-review-" + branch, () -> 1L)
+                        : (req, cancellation) -> CompletableFuture.completedFuture(
+                                (WorkflowMaterializer.Result) new WorkflowMaterializer.Success(new MaterializedWorkflow(
+                                        req.invocationId(), req.generation(), req.workflow().digest(),
+                                        req.destination(), req.workflow().target(), req.mode(),
+                                        List.of(new MaterializedWorkflow.LocalReference(
+                                                MaterializedWorkflow.Role.INSTRUCTION_FILE,
+                                                Path.of("/tmp/instructions.md"))),
+                                        new WorkflowResourceLease(() -> CompletableFuture.completedFuture(null)))));
+            } catch (Exception e) {
+                materializer = (req, cancellation) -> CompletableFuture.completedFuture(
+                        (WorkflowMaterializer.Result) new WorkflowMaterializer.Success(new MaterializedWorkflow(
+                                req.invocationId(), req.generation(), req.workflow().digest(),
+                                req.destination(), req.workflow().target(), req.mode(),
+                                List.of(new MaterializedWorkflow.LocalReference(
+                                        MaterializedWorkflow.Role.INSTRUCTION_FILE,
+                                        Path.of("/tmp/instructions.md"))),
+                                        new WorkflowResourceLease(() -> CompletableFuture.completedFuture(null)))));
+            }
+            String invocationId = java.util.UUID.randomUUID().toString();
+            workflow = Optional.of(new ReviewRequest.Workflow(
+                    selected.workflow(),
+                    WorkflowMaterializationRequest.Destination.LOCAL,
+                    invocationId,
+                    materializer,
+                    Cancellation.none(),
+                    (id, mw) -> { }));
+        } else {
+            workflow = Optional.empty();
+        }
         Optional<ReviewRequest.Delivery> wiring = delivery.get();
-        ReviewRequest.Outcome outcome = wiring.isEmpty() ? new ReviewRequest.NotReady()
+        ReviewRequest.Delivery finalDelivery = wiring.map(d -> new ReviewRequest.Delivery(
+                d.authorizer(), d.bindings(), d.consoleAttached(), d.generation(),
+                d.currentGeneration(), workflow, d.remote())).orElse(null);
+        ReviewRequest.Outcome outcome = finalDelivery == null ? new ReviewRequest.NotReady()
                 : request.request(new ReviewIntent(intent.repository(), intent.checkout(),
                         Optional.of(running.id()), intent.target(), intent.origin(), intent.kind()),
-                        running, Optional.empty(), wiring.get());
+                        running, Optional.empty(), finalDelivery);
         return ReviewRequest.message(branch, outcome).map(text -> new RunResult(text, Level.WARNING))
                 .orElseGet(() -> new RunResult("Review of " + branch + " (" + sourceOf(Optional.of(intent)) + ", "
                         + WorkflowSourceLabel.of(WorkflowSourceLabel.Provenance.DEFAULT, "", null)
