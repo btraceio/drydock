@@ -13,6 +13,7 @@ import app.drydock.intellij.tasks.InboxModel.ProjectRef;
 import app.drydock.intellij.tasks.InboxModel.SessionItem;
 import app.drydock.intellij.tasks.InboxModel.TaskItem;
 import app.drydock.intellij.tasks.TaskNode.TaskRow;
+import app.drydock.intellij.agent.AgentStripText;
 import app.drydock.intellij.ui.SessionDots;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskMirror;
@@ -59,6 +60,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -570,9 +572,39 @@ final class InboxList extends JBList<InboxList.Entry> {
                 || !(entries.get(index) instanceof Row row)) {
             return null;
         }
-        String waits = row.node() == null || row.node().waitsOn().isEmpty() ? ""
-                : "\nWaits on: " + String.join(", ", row.node().waitsOn());
-        return htmlTooltip(tooltipText(row.item(), modelOf(row.item()), clock.get()) + waits);
+        if (row.item() instanceof TaskItem) {
+            String waits = row.node() == null || row.node().waitsOn().isEmpty() ? ""
+                    : "\nWaits on: " + String.join(", ", row.node().waitsOn());
+            return htmlTooltip(tooltipTextForTask((TaskItem) row.item(), clock.get()) + waits);
+        }
+        String base = tooltip(row.item(), modelOf(row.item()), clock.get());
+        if (row.node() == null || row.node().waitsOn().isEmpty()) {
+            return base;
+        }
+        String waits = "<br><b>Waits on:</b> " + escapeHtml(String.join(", ", row.node().waitsOn()));
+        if (base.endsWith("</html>")) {
+            return base.substring(0, base.length() - "</html>".length()) + waits + "</html>";
+        }
+        return base + waits;
+    }
+
+    private static String tooltipTextForTask(TaskItem task, Instant now) {
+        DelayedTaskRow row = task.row();
+        StringBuilder text = new StringBuilder();
+        text.append(TaskTreeRenderer.delayedTooltip(row, now));
+        TaskTreeRenderer.planProgressOf(row.id())
+                .ifPresent(progress -> text.append(" · plan ").append(progress.text()));
+        if (!row.mirrors().isEmpty()) {
+            text.append(" · mirrored to ").append(String.join(", ",
+                    row.mirrors().stream().map(TaskMirror::label).toList()));
+        }
+        row.pullRequest().ifPresent(pr -> {
+            text.append(" · ").append(TaskTreeRenderer.pullRequestLinkTooltip(pr));
+            TaskTreeRenderer.healthTooltip(pr.number(), Optional.of(pr.baseRefName()), pr.conflicting(),
+                    pr.ciFailures()).ifPresent(health -> text.append(" · ").append(health));
+        });
+        text.append(TaskTreeRenderer.descriptionHover(row.body()));
+        return text.toString();
     }
 
     /** The session's last transcript model, read from the paint-fed supplier; nothing for a task. */
@@ -590,61 +622,92 @@ final class InboxList extends JBList<InboxList.Entry> {
      * request, then its full description (with session notes).
      */
     static String tooltip(Item item, Instant now) {
-        return htmlTooltip(tooltipText(item, Optional.empty(), now));
+        return tooltip(item, Optional.empty(), now);
     }
 
-    /** {@link #tooltip} before it is escaped into HTML; {@code model} is the session's last transcript model. */
-    private static String tooltipText(Item item, Optional<String> model, Instant now) {
-        StringBuilder text = new StringBuilder();
-        switch (item) {
-            case SessionItem session -> {
-                TaskRow task = session.row();
-                String agent = AgentLabels.displayName(DrydockPluginService.getInstance().registry(),
-                        task.session());
-                text.append(TaskTreeRenderer.secondary(task, agent, model,
-                        Duration.between(task.session().lastOpenedAt(), now)));
-                // The full transcript id, not the row's compact token: the
-                // tooltip is where the row's shortened model is checked.
-                model.ifPresent(id -> text.append(" · model ").append(id));
-                if (task.readOnly()) {
-                    text.append(" · read-only");
-                }
-                if (task.session().evalMode()) {
-                    text.append(" · eval mode");
-                }
-                if (task.folderMissing()) {
-                    text.append(" · folder missing");
-                }
-                task.branchPullRequest().ifPresent(pr -> {
-                    text.append(" · ").append(TaskTreeRenderer.pullRequestTooltip(pr));
-                    TaskTreeRenderer.healthTooltip(pr).ifPresent(health -> text.append(" · ").append(health));
-                });
-                List<String> mirrors = TaskMirroring.mirrorsOfSession(task.session().id().toString());
-                if (!mirrors.isEmpty()) {
-                    text.append(" · mirrored to ").append(String.join(", ",
-                            mirrors.stream().map(TaskMirror::label).toList()));
-                }
-                session.taskTitles().forEach(title -> text.append(" · task: ").append(title));
-                task.babysit().ifPresent(part -> text.append(" · ").append(part.tooltipText()));
-            }
-            case TaskItem task -> {
-                DelayedTaskRow row = task.row();
-                text.append(TaskTreeRenderer.delayedTooltip(row, now));
-                TaskTreeRenderer.planProgressOf(row.id())
-                        .ifPresent(progress -> text.append(" · plan ").append(progress.text()));
-                if (!row.mirrors().isEmpty()) {
-                    text.append(" · mirrored to ").append(String.join(", ",
-                            row.mirrors().stream().map(TaskMirror::label).toList()));
-                }
-                row.pullRequest().ifPresent(pr -> {
-                    text.append(" · ").append(TaskTreeRenderer.pullRequestLinkTooltip(pr));
-                    TaskTreeRenderer.healthTooltip(pr.number(), Optional.of(pr.baseRefName()), pr.conflicting(),
-                            pr.ciFailures()).ifPresent(health -> text.append(" · ").append(health));
-                });
-                text.append(TaskTreeRenderer.descriptionHover(row.body()));
-            }
+    static String tooltip(Item item, Optional<String> model, Instant now) {
+        return switch (item) {
+            case SessionItem session -> sessionTooltip(session.row(), model, session.taskTitles(), now);
+            case TaskItem task -> htmlTooltip(tooltipTextForTask(task, now));
+        };
+    }
+
+    /** Pure. Sectioned multi-line session tooltip with bold labels. */
+    static String sessionTooltip(TaskRow task, Optional<String> model, List<String> taskTitles, Instant now) {
+        List<String> lines = new ArrayList<>();
+
+        // 1. Status / Agent / Model / Age
+        String agent = AgentLabels.displayName(DrydockPluginService.getInstance().registry(),
+                task.session());
+        String modelToken = model.map(id -> " · model " + id).orElse("");
+        String state = task.running() ? "running" : task.session().status().name().toLowerCase(Locale.ROOT);
+        String age = AgentStripText.relativeAge(Duration.between(task.session().lastOpenedAt(), now));
+        lines.add("<b>Status:</b> " + escapeHtml(agent + modelToken + " · " + state + " · " + age));
+
+        // 2. Branch
+        task.branch().ifPresent(branch -> {
+            lines.add("<b>Branch:</b> " + escapeHtml(branch));
+        });
+
+        // 3. Location
+        String placementMeta = task.placement().meta();
+        if (!placementMeta.isEmpty()) {
+            lines.add("<b>Location:</b> " + escapeHtml(placementMeta));
+        } else if (task.isThisWindow()) {
+            lines.add("<b>Location:</b> this window");
         }
-        return text.toString();
+
+        // 3. Flags
+        List<String> flags = new ArrayList<>();
+        if (task.readOnly()) {
+            flags.add("read-only");
+        }
+        if (task.session().evalMode()) {
+            flags.add("eval mode");
+        }
+        if (task.folderMissing()) {
+            flags.add("folder missing");
+        }
+        if (!flags.isEmpty()) {
+            lines.add("<b>Flags:</b> " + escapeHtml(String.join(", ", flags)));
+        }
+
+        // 4. Pull Request
+        task.branchPullRequest().ifPresent(pr -> {
+            StringBuilder prInfo = new StringBuilder(TaskTreeRenderer.pullRequestTooltip(pr));
+            TaskTreeRenderer.healthTooltip(pr).ifPresent(health -> prInfo.append(" · ").append(health));
+            lines.add("<b>Pull Request:</b> " + escapeHtml(prInfo.toString()));
+        });
+
+        // 5. Mirrors
+        List<String> mirrors = TaskMirroring.mirrorsOfSession(task.session().id().toString());
+        if (!mirrors.isEmpty()) {
+            String mirrorStr = mirrors.stream().map(TaskMirror::label).collect(Collectors.joining(", "));
+            lines.add("<b>Mirrors:</b> " + escapeHtml(mirrorStr));
+        }
+
+        // 6. Tasks
+        if (!taskTitles.isEmpty()) {
+            lines.add("<b>Tasks:</b> " + escapeHtml(String.join(", ", taskTitles)));
+        }
+
+        // 7. Babysit / Escalation
+        task.babysit().ifPresent(part -> {
+            lines.add("<b>Babysit:</b> " + escapeHtml(part.tooltipText()));
+        });
+
+        return "<html>" + String.join("<br>", lines) + "</html>";
+    }
+
+    static String escapeHtml(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     /**
