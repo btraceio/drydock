@@ -251,7 +251,7 @@ public final class DrydockSessionService implements AgentExecutionListener {
                 WorkspaceSettings::enabled, new BoxShell(CommandRunner.PRODUCTION),
                 new WorkspacesCli(CommandRunner.PRODUCTION), plugin.remoteSessionLiveness(),
                 SessionEnds::askOnEdt, AgentExecutionRegistry.getInstance().remoteClientEnds(),
-                BabysitGit.PRODUCTION, plugin.activityMonitor()::current);
+                BabysitGit.PRODUCTION, id -> plugin.activityMonitor().current(id));
     }
 
     /**
