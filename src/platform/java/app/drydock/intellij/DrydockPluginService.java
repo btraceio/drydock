@@ -47,6 +47,7 @@ import app.drydock.mcp.BabysitToolContext;
 import app.drydock.mcp.RemoteAuthorizationPermit;
 import app.drydock.mcp.TaskTools;
 import app.drydock.intellij.editorqa.EditorAskService;
+import app.drydock.intellij.mcp.OnDemandIdeProjectManager;
 import app.drydock.intellij.review.ReviewBackend;
 import app.drydock.intellij.review.SessionMcpAccess;
 import app.drydock.intellij.session.BabysitMonitorService;
@@ -339,6 +340,8 @@ public final class DrydockPluginService implements Disposable {
     private volatile ReviewBackend reviewBackend;
     /** "Ask Agent" from an editor: built by initialize() independently of the review UI; null until then. */
     private volatile EditorAskService editorAsk;
+    /** On-demand ephemeral IDE project opener/closer for {@code ide_open_project}; null until initialized. */
+    private volatile OnDemandIdeProjectManager ideProjectManager;
     /** The babysitting monitor; production only, null until initialization reaches it. */
     private volatile BabysitMonitorService babysitMonitor;
     /** The application-scoped remote transport owner; built once the review backend exists (T61). */
@@ -698,6 +701,11 @@ public final class DrydockPluginService implements Disposable {
         return workspaceRevalidation;
     }
 
+    /** The on-demand IDE project opener/closer, or empty until initialization completes. */
+    public Optional<OnDemandIdeProjectManager> ideProjectManager() {
+        return Optional.ofNullable(ideProjectManager);
+    }
+
     /** The live session/repository catalogs for the task service; empty until initialization. */
     private ApplicationState catalogState() {
         ApplicationStateStore store = stateStore;
@@ -828,6 +836,12 @@ public final class DrydockPluginService implements Disposable {
                     production ? taskDelegate(taskService) : null,
                     production ? new PluginBabysitToolContext(() -> stateStore, executor, baseDir,
                             sharedProjects::projects) : null);
+            if (production) {
+                OnDemandIdeProjectManager opener = new OnDemandIdeProjectManager(
+                        () -> stateStore.state().sessions());
+                ideProjectManager = opener;
+                backend.serveIdeProjectOpener(opener);
+            }
             backend.start();
             publishOrClose(backend);
             if (reviewBackend == backend) {
@@ -1216,6 +1230,10 @@ public final class DrydockPluginService implements Disposable {
         EditorAskService theEditorAsk = editorAsk;
         if (theEditorAsk != null) {
             isolated("close the editor ask service", theEditorAsk::close);
+        }
+        OnDemandIdeProjectManager theIdeProjectManager = ideProjectManager;
+        if (theIdeProjectManager != null) {
+            isolated("close the on-demand IDE project manager", theIdeProjectManager::close);
         }
         ReviewBackend theBackend = reviewBackend;
         if (theBackend != null) {
