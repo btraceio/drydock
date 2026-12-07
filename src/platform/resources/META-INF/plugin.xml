@@ -248,6 +248,7 @@
                 text="Ask Agent…"
                 description="Ask the agent about the selected code">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="Floating.CodeToolbar" anchor="last"/>
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="after"
                           relative-to-action="Drydock.Review.CommentOnSelection"/>
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift Y"/>
