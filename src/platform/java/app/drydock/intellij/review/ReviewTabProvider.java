@@ -1872,7 +1872,8 @@ final class ReviewTabProvider {
         }
         ReviewWorkbenchFlow flow = new ReviewWorkbenchFlow(
                 () -> Optional.ofNullable(provider.scope).map(ReviewScope::id), provider.flowMarks,
-                provider::workbenchTabChanged);
+                provider::workbenchTabChanged,
+                hunk -> provider.new FlowActions().approve(List.of(hunk.digest())));
         ReviewWorkbenchFlowView centre = new ReviewWorkbenchFlowView(project, flow, provider.new FlowActions());
         Disposer.register(parent, centre);
         flow.addListener(() -> provider.flowMoved(flow));

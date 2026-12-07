@@ -181,7 +181,7 @@ class WorktreeReviewTest {
     }
 
     @Test
-    void configuredWorkflowIsRefusedBeforeAnyDeliveryWiringOrSend() {
+    void configuredWorkflowIsDeliveredViaReviewRequest() {
         AtomicInteger calls = new AtomicInteger();
         WorktreeReview.RunResult result = run(request(PromptOutcome.DELIVERED),
                 target -> new WorkflowResolution.Selected(new SelectedWorkflow(RepositoryId.newId(),
@@ -189,10 +189,11 @@ class WorktreeReviewTest {
                                 SelectedWorkflow.SourceKind.INLINE, "k", Optional.empty()),
                         "text", WorkflowBundle.empty(), "digest")), Optional.of(delivery(true)), calls);
 
-        assertEquals(0, submitted.size());
-        assertEquals(0, calls.get());
-        assertEquals(Level.WARNING, result.level());
-        assertTrue(result.text().contains("no review sent"));
+        assertEquals(1, submitted.size());
+        assertTrue(submitted.get(0).contains("Follow the project review instructions"));
+        assertEquals(1, calls.get());
+        assertEquals(Level.INFO, result.level());
+        assertTrue(result.text().contains("not confirmed"));
     }
 
     @Test

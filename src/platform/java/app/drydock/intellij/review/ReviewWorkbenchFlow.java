@@ -46,15 +46,29 @@ final class ReviewWorkbenchFlow {
     private String pendingFile;
     private String pendingKey;
 
+    private final Consumer<FlowModel.Hunk> onHunkSeen;
+
     /**
      * {@code scopeId} is the live review's scope id, read on every render;
      * {@code tabChange} receives the queue tab the reviewer picked.
      */
     ReviewWorkbenchFlow(Supplier<Optional<String>> scopeId, ReviewFlowMarks marks,
                         Consumer<WorkbenchState.Navigator> tabChange) {
+        this(scopeId, marks, tabChange, hunk -> { });
+    }
+
+    /**
+     * {@code scopeId} is the live review's scope id, read on every render;
+     * {@code tabChange} receives the queue tab the reviewer picked;
+     * {@code onHunkSeen} is called when a hunk is marked seen.
+     */
+    ReviewWorkbenchFlow(Supplier<Optional<String>> scopeId, ReviewFlowMarks marks,
+                        Consumer<WorkbenchState.Navigator> tabChange,
+                        Consumer<FlowModel.Hunk> onHunkSeen) {
         this.scopeId = Objects.requireNonNull(scopeId, "scopeId");
         this.marks = Objects.requireNonNull(marks, "marks");
         this.tabChange = Objects.requireNonNull(tabChange, "tabChange");
+        this.onHunkSeen = Objects.requireNonNull(onHunkSeen, "onHunkSeen");
         hideSeen = PropertiesComponent.getInstance().getBoolean(HIDE_SEEN_KEY, false);
     }
 
@@ -240,6 +254,7 @@ final class ReviewWorkbenchFlow {
         current().ifPresent(hunk -> {
             if (seen.add(hunk.digest()) && marksScope != null) {
                 marks.storeSeen(marksScope, seen, liveDigests());
+                onHunkSeen.accept(hunk);
             }
         });
     }
