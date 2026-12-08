@@ -108,7 +108,7 @@ import java.util.function.Supplier;
  *       in an in-memory pending list
  *       ({@link BabysitMonitorRules#coalesce}) until delivered.</li>
  *   <li>Pending events are delivered through the write guard
- *       ({@link DrydockSessionService#babysitterMayWrite}, known base =
+ *       ({@link BabysitLifecycle#babysitterMayWrite}, known base =
  *       the head just read) -- a point-in-time liveness sample plus a
  *       remote-tip comparison that the delta's push lease enforces, not an
  *       exclusion of the watched session's local work or of its next turn.
