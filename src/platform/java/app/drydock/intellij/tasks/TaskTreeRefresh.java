@@ -1,5 +1,6 @@
 package app.drydock.intellij.tasks;
 
+import app.drydock.intellij.tasks.TaskNode;
 import app.drydock.intellij.tasks.TaskNode.AllPullRequestsRow;
 import app.drydock.intellij.tasks.TaskNode.GitHubNode;
 import app.drydock.intellij.tasks.TaskNode.JiraGroupRow;
@@ -7,6 +8,12 @@ import app.drydock.intellij.tasks.TaskNode.JiraNode;
 import app.drydock.intellij.tasks.TaskNode.PrGroupRow;
 import app.drydock.intellij.tasks.TaskNode.ProjectRow;
 import app.drydock.intellij.tasks.TaskNode.Section;
+
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.icons.AllIcons;
+import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,7 +45,7 @@ final class TaskTreeRefresh {
      * than silently broadening to a global fetch. Pure dispatch over
      * {@code target}'s effects; EDT.
      */
-    static void dispatch(TaskTreePanel.RefreshTarget target, boolean fromContextMenu, TaskNode node, Path root) {
+    static void dispatch(RefreshTarget target, boolean fromContextMenu, TaskNode node, Path root) {
         if (!fromContextMenu) {
             target.invalidateAll();
             target.refreshTasks();
@@ -159,5 +166,70 @@ final class TaskTreeRefresh {
             }
         }
         return ids;
+    }
+
+/**
+ * What one refresh gesture can ask of the panel: the caches it can drop
+ * and the rebuild it can schedule. Production implements this over the
+ * panel's real inputs, listing intent and rebuild scheduler; tests
+ * record the calls to assert which scope a real action event actually
+ * dispatched — no {@code gh}, no network, no rebuild (F8).
+ */
+interface RefreshTarget {
+
+    /** The global gesture: every project's GitHub and Jira listings. */
+    void invalidateAll();
+
+    /** One project's issue listing only. */
+    void invalidateIssues(Path root);
+
+    /** One project's pull-request listing only. */
+    void invalidatePullRequests(Path root);
+
+    /** One project's cached Jira group listings only. */
+    void invalidateJiraIssues(Path root);
+
+    /** Records the user's intent to see {@code root}'s pull-request listing (and open its section). */
+    void requestPullRequests(Path root);
+
+    /** Records the user's intent to see {@code root}'s GitHub issue listing. */
+    void requestGitHubIssues(Path root);
+
+    /** Records the user's intent to see one Jira group's listing. */
+    void requestJiraGroup(Path root, String groupId);
+
+    /** Records the user's intent to see the built-in {@code All} PR folder's listing. */
+    void requestAllPullRequests(Path root);
+
+    /** Records the user's intent to see one PR subgroup's listing. */
+    void requestPrGroup(Path root, String groupId);
+
+    /** Schedules one rebuild; {@code changedWorktrees} re-lists worktrees. */
+    void requestRebuild(boolean changedWorktrees);
+
+    /** The delayed-task layer's share of the gesture: the task store's
+     * unsaved-guard and re-read request; the tree rebuild rides the
+     * store's own publication. */
+    void refreshTasks();
+    }
+    /**
+     * The manual Refresh action, one instance for the toolbar and the tree's
+     * context menu alike: it is the same "show me now" gesture (A10), and
+     * the dispatch decides its scope from where the event came from and
+     * what the tree selection is (see {@link #refresh}).
+     */
+    static AnAction refreshAction(RefreshTarget target) {
+        return new DumbAwareAction("Refresh", "Re-read projects, worktrees, and issue and pull-request listings",
+                AllIcons.Actions.Refresh) {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                refresh(target, e.isFromContextMenu(), e.getData(TaskTreePanel.SELECTED_NODE),
+                        e.getData(TaskTreePanel.SELECTED_PROJECT_ROOT));
+            }
+        };
+    }
+    /** Pure refresh dispatch over {@code target}'s effects; EDT (see {@link TaskTreeRefresh#dispatch}). */
+    static void refresh(RefreshTarget target, boolean fromContextMenu, TaskNode node, Path root) {
+        dispatch(target, fromContextMenu, node, root);
     }
 }

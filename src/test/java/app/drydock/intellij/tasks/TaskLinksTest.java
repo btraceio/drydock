@@ -127,11 +127,11 @@ class TaskLinksTest {
     }
 
     /** A task layer: the Tasks section's rows, then the rows attached per session. */
-    private static TaskTreePanel.TaskLayer layer(List<DelayedTaskRow> section,
+    private static TaskLayer layer(List<DelayedTaskRow> section,
                                                  Map<String, List<DelayedTaskRow>> attached) {
         List<TasksSection> sections = section.isEmpty() ? List.of()
                 : List.of(new TasksSection("Tasks", List.copyOf(section)));
-        return new TaskTreePanel.TaskLayer(sections, attached);
+        return new TaskLayer(sections, attached);
     }
 
     @Test
@@ -414,7 +414,7 @@ class TaskLinksTest {
         // The layer map's own iteration order is unspecified (Map.copyOf):
         // the answer must come from the tree's display order, never from
         // iterating the map.
-        TaskTreePanel.TaskLayer tasks = layer(List.of(sectionRow),
+        TaskLayer tasks = layer(List.of(sectionRow),
                 Map.of(one, List.of(attachedUnderOne), two, List.of(attachedUnderTwo)));
         // The tree shows sessionTwo before sessionOne.
         List<TaskNode> nodes = List.of(sessionTwo, sessionOne);

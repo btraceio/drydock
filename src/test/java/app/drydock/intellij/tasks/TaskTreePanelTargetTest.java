@@ -103,7 +103,7 @@ class TaskTreePanelTargetTest {
                 RepositoryId.newId(), REGISTERED_ROOT, "profiling-backend", NOW);
         ProjectRow row = new ProjectRow(registered, false, false, List.of(), List.of(), 0);
 
-        assertEquals(Optional.of(new TaskTreePanel.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
+        assertEquals(Optional.of(new TaskTreeMapping.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
                 TaskTreePanel.newTaskTarget(row, REGISTERED_ROOT));
     }
 
@@ -158,7 +158,7 @@ class TaskTreePanelTargetTest {
         NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(
                 LINKED_WORKTREE, "fix-allocation-profile");
 
-        assertEquals(Optional.of(new TaskTreePanel.NewTaskTarget(REGISTERED_ROOT, Optional.of(fixed))),
+        assertEquals(Optional.of(new TaskTreeMapping.NewTaskTarget(REGISTERED_ROOT, Optional.of(fixed))),
                 TaskTreePanel.newTaskTarget(row, REGISTERED_ROOT));
     }
 
@@ -174,7 +174,7 @@ class TaskTreePanelTargetTest {
         NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(
                 LINKED_WORKTREE, "fix-allocation-profile");
 
-        assertEquals(Optional.of(new TaskTreePanel.NewTaskTarget(REGISTERED_ROOT, Optional.of(fixed))),
+        assertEquals(Optional.of(new TaskTreeMapping.NewTaskTarget(REGISTERED_ROOT, Optional.of(fixed))),
                 TaskTreePanel.newTaskTarget(row, REGISTERED_ROOT));
     }
 
@@ -210,7 +210,7 @@ class TaskTreePanelTargetTest {
         TaskRow row = new TaskRow(session, Optional.empty(), false,
                 Optional.of("main"), new TaskPlacement.Idle(false), false, false);
 
-        assertEquals(Optional.of(new TaskTreePanel.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
+        assertEquals(Optional.of(new TaskTreeMapping.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
                 TaskTreePanel.newTaskTarget(row, REGISTERED_ROOT));
     }
 
@@ -218,7 +218,7 @@ class TaskTreePanelTargetTest {
     void noRowHasNoRowTargetSoBlankSpaceAndTheToolbarKeepTheirOwnRoutes() {
         assertEquals(Optional.empty(), TaskTreePanel.newTaskTarget(null, REGISTERED_ROOT));
         assertEquals(Optional.empty(), TaskTreePanel.newTaskTarget(sessionRow("Session"), null));
-        assertEquals(Optional.of(new TaskTreePanel.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
+        assertEquals(Optional.of(new TaskTreeMapping.NewTaskTarget(REGISTERED_ROOT, Optional.empty())),
                 TaskTreePanel.newTaskTarget(sessionRow("Session"), REGISTERED_ROOT));
     }
 
@@ -598,7 +598,7 @@ class TaskTreePanelTargetTest {
     // --- F8: the shared refresh gesture's scope ------------------------------------
 
     /** Records what one refresh gesture dispatched, in order (F8). */
-    private static final class RecordingRefresh implements TaskTreePanel.RefreshTarget {
+    private static final class RecordingRefresh implements TaskTreeRefresh.RefreshTarget {
 
         final List<String> calls = new ArrayList<>();
 
