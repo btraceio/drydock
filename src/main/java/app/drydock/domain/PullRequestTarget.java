@@ -11,6 +11,8 @@ public record PullRequestTarget(String repository, int number) {
     private static final Pattern REPOSITORY = Pattern.compile(
             "[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
     private static final Pattern PATH = Pattern.compile("/([^/]+)/([^/]+)/pull/([1-9][0-9]*)/?");
+    private static final Pattern BROWSER_PATH = Pattern.compile("/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)"
+            + "(?:/(?:files|changes|commits|checks)(?:/[^/]+)*)?/?");
 
     public PullRequestTarget {
         Objects.requireNonNull(repository, "repository");
@@ -21,6 +23,24 @@ public record PullRequestTarget(String repository, int number) {
 
     public String url() {
         return "https://" + repository + "/pull/" + number;
+    }
+
+    /** A pasted GitHub PR link, including browser tabs and comment anchors. Persist only the PR identity. */
+    public static PullRequestTarget fromReviewUrl(String input) {
+        URI uri = URI.create(input.strip());
+        Matcher match = BROWSER_PATH.matcher(uri.getRawPath() == null ? "" : uri.getRawPath());
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || !"github.com".equalsIgnoreCase(uri.getHost())
+                || uri.getUserInfo() != null || uri.getPort() != -1 || !match.matches()
+                || match.group(1).startsWith("-") || match.group(2).startsWith("-")
+                || match.group(2).equals(".") || match.group(2).equals("..")) {
+            throw new IllegalArgumentException("Use an HTTPS GitHub.com pull request link.");
+        }
+        return new PullRequestTarget("github.com/" + match.group(1) + "/" + match.group(2),
+                Integer.parseInt(match.group(3)));
+    }
+
+    public boolean samePullRequest(PullRequestTarget other) {
+        return number == other.number && repository.equalsIgnoreCase(other.repository);
     }
 
     public static PullRequestTarget fromUrl(String url) {

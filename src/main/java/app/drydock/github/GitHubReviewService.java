@@ -1,5 +1,6 @@
 package app.drydock.github;
 
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GhExecutableLocator;
 import app.drydock.github.GitHubReviewRequest.Comment;
 import app.drydock.github.GitHubReviewRequest.Event;
@@ -98,7 +99,18 @@ public final class GitHubReviewService implements AutoCloseable {
         return CompletableFuture.supplyAsync(() -> submitBlocking(root, pr, event, summary, comments), executor);
     }
 
+    public CompletableFuture<SubmitOutcome> submit(Path root, PullRequestTarget target, Event event, String summary,
+                                                     List<Comment> comments) {
+        return CompletableFuture.supplyAsync(() -> submitBlocking(root, target.number(), Optional.of(target),
+                event, summary, comments), executor);
+    }
+
     SubmitOutcome submitBlocking(Path root, int pr, Event event, String summary, List<Comment> comments) {
+        return submitBlocking(root, pr, Optional.empty(), event, summary, comments);
+    }
+
+    private SubmitOutcome submitBlocking(Path root, int pr, Optional<PullRequestTarget> target, Event event,
+                                         String summary, List<Comment> comments) {
         Path gh = locate().orElse(null);
         if (gh == null) {
             return new Unavailable("gh is not installed");
@@ -120,8 +132,7 @@ public final class GitHubReviewService implements AutoCloseable {
             } catch (IOException e) {
                 return new Rejected("Could not write review payload: " + e.getMessage());
             }
-            List<String> command = List.of(gh.toString(), "api", "--method", "POST",
-                    "repos/{owner}/{repo}/pulls/" + pr + "/reviews", "--input", tempFile.toString());
+            List<String> command = reviewCommand(gh, pr, target, tempFile);
             ProcessResult result;
             try {
                 result = ProcessRunner.run(command, root, PROCESS_TIMEOUT);
@@ -160,6 +171,18 @@ public final class GitHubReviewService implements AutoCloseable {
                 LOG.log(Level.DEBUG, "Could not delete review payload temp file " + tempFile, e);
             }
         }
+    }
+
+    static List<String> reviewCommand(Path gh, int pr, Optional<PullRequestTarget> target, Path payload) {
+        List<String> command = new ArrayList<>(List.of(gh.toString(), "api", "--method", "POST"));
+        String repository = "{owner}/{repo}";
+        if (target.isPresent()) {
+            String[] identity = target.get().repository().split("/", 2);
+            command.addAll(List.of("--hostname", identity[0]));
+            repository = identity[1];
+        }
+        command.addAll(List.of("repos/" + repository + "/pulls/" + pr + "/reviews", "--input", payload.toString()));
+        return List.copyOf(command);
     }
 
     /**
@@ -202,7 +225,11 @@ public final class GitHubReviewService implements AutoCloseable {
 
     /** The PR's current head sha, or empty when gh cannot answer. */
     public CompletableFuture<Optional<String>> currentHeadSha(Path root, int pr) {
-        return CompletableFuture.supplyAsync(() -> runGh(root, "view", List.of("--json", "headRefOid"), pr)
+        return currentHeadSha(root, pr, Optional.empty());
+    }
+
+    public CompletableFuture<Optional<String>> currentHeadSha(Path root, int pr, Optional<PullRequestTarget> target) {
+        return CompletableFuture.supplyAsync(() -> runGh(root, "view", flags(List.of("--json", "headRefOid"), target), pr)
                 .flatMap(GitHubReviewService::parseHeadRefOid), executor);
     }
 
@@ -221,7 +248,20 @@ public final class GitHubReviewService implements AutoCloseable {
 
     /** The PR's current unified diff, or empty when gh cannot answer. */
     public CompletableFuture<Optional<String>> pullRequestDiff(Path root, int pr) {
-        return CompletableFuture.supplyAsync(() -> runGh(root, "diff", List.of(), pr), executor);
+        return pullRequestDiff(root, pr, Optional.empty());
+    }
+
+    public CompletableFuture<Optional<String>> pullRequestDiff(Path root, int pr, Optional<PullRequestTarget> target) {
+        return CompletableFuture.supplyAsync(() -> runGh(root, "diff", flags(List.of(), target), pr), executor);
+    }
+
+    private static List<String> flags(List<String> flags, Optional<PullRequestTarget> target) {
+        if (target.isEmpty()) {
+            return flags;
+        }
+        List<String> explicit = new ArrayList<>(flags);
+        explicit.addAll(List.of("--repo", target.get().repository()));
+        return explicit;
     }
 
     /**
