@@ -92,6 +92,6 @@ public record ReviewIntent(RepositoryId repository, Checkout checkout, Optional<
 
     /** The entry point that produced the request. */
     public enum Origin {
-        PULL_REQUEST_ROW, WORKBENCH, LOCAL_TREE, TASK_ACTION
+        PULL_REQUEST_ROW, PULL_REQUEST_URL, WORKBENCH, LOCAL_TREE, TASK_ACTION
     }
 }

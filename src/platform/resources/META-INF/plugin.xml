@@ -449,5 +449,7 @@
                 text="All Sessions…">
             <add-to-group group-id="Drydock.SessionHost.Toolbar"/>
         </action>
+        <action id="Drydock.ReviewPullRequestByUrl" class="app.drydock.intellij.tasks.ReviewPullRequestByUrlAction"
+                text="Review PR by URL…"/>
     </actions>
 </idea-plugin>

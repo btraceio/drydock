@@ -9,6 +9,7 @@ import app.drydock.domain.RepositoryId;
 import app.drydock.domain.RepositoryCatalog;
 import app.drydock.domain.SessionStatusFacet;
 import app.drydock.git.GhCliService.OpenPullRequest;
+import app.drydock.git.GhCliService.ReviewPullRequest;
 import app.drydock.git.PrCheckoutService;
 import app.drydock.git.WorktreeNaming;
 import app.drydock.intellij.DrydockPluginService;
@@ -481,9 +482,20 @@ public final class PullRequestReview {
             return p;
         }
 
-        /** Whether a missing mandatory piece refuses the launch (configured) or leaves a bare session (default-only). */
+        /** The built-in review of a verified URL target must not fall back to a bare or local session. */
+        ReviewPrompt forPullRequest(ReviewPullRequest pr) {
+            exactPullRequest = Objects.requireNonNull(pr, "pr");
+            return this;
+        }
+
+        /** The scope the resolved instruction addresses; empty for a fixed prompt or before resolution. */
+        Optional<ReviewScope> resolvedScope() {
+            return Optional.ofNullable(resolvedScope);
+        }
+
+        /** Whether a missing mandatory piece refuses the launch or leaves a bare session (default-only). */
         boolean refusesWithoutIntegration() {
-            return configuredInstruction != null;
+            return configuredInstruction != null || exactPullRequest != null;
         }
 
         /** Why a configured fresh local review did not start; the launch chain fails with it, nothing spawns. */
@@ -496,6 +508,9 @@ public final class PullRequestReview {
         private Function<ManagedAgentSession, CompletableFuture<Optional<String>>> resolver;
         /** Non-null exactly for a configured review: the project's instruction for an authorized scope id. */
         private volatile Function<String, String> configuredInstruction;
+        private ReviewPullRequest exactPullRequest;
+        /** The scope the instruction names, once resolved; the review's window shows this scope. */
+        private volatile ReviewScope resolvedScope;
         /** Whether the prompt (when there is one) addresses Drydock's review tools. */
         private boolean needsTools;
         /** What Drydock's instruction asks for; a fixed prompt ignores it. */
@@ -537,7 +552,7 @@ public final class PullRequestReview {
             }
             CompletableFuture<Optional<String>> settled =
                     resolving.exceptionally(e -> noPrompt(new ReviewRequest.Failed(PullRequestReview.cause(e))));
-            if (configuredInstruction == null) {
+            if (!refusesWithoutIntegration()) {
                 return settled;
             }
             return settled.thenCompose(prompt -> complaint == null && prompt.isPresent()
@@ -553,8 +568,9 @@ public final class PullRequestReview {
                 case ReviewRequest.Failed f -> f.cause();
                 default -> outcome.getClass().getSimpleName();
             };
-            return "The review was not started and nothing was sent: the project's review method needs"
-                    + " Drydock's review tools, scope and data (" + why + ").";
+            return "The review was not started and nothing was sent: " + (exactPullRequest == null
+                    ? "the project's review method needs Drydock's review tools, scope and data (" + why + ")."
+                    : why);
         }
 
         /** What to tell the human once the session is up, or empty when the review is properly armed. */
@@ -602,8 +618,10 @@ public final class PullRequestReview {
         private Optional<String> instruction(AgentKind agent, ManagedAgentSession session, ReviewBackend backend,
                                              Predicate<AgentKind> supportsSubagents) {
             try {
-                ReviewScope scope = backend.scopeResolver().resolve(session)
+                ReviewScope scope = (exactPullRequest == null ? backend.scopeResolver().resolve(session)
+                        : backend.scopeResolver().resolvePullRequest(session, exactPullRequest))
                         .get(ReviewRequest.SCOPE_WAIT_SECONDS, TimeUnit.SECONDS);
+                resolvedScope = scope;
                 if (configuredInstruction != null) {
                     String text = configuredInstruction.apply(scope.id());
                     return text == null || text.isBlank()
