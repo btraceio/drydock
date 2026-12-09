@@ -1134,6 +1134,23 @@ public final class WorktreeService implements AutoCloseable {
     // ---- parsing: git worktree list --porcelain ----
 
     /**
+     * Whether the worktree path belongs to JetBrains Air's temporary worktree
+     * convention (e.g. {@code ~/.air/worktrees/} or containing {@code .air/worktrees}),
+     * which Drydock's worktree scans intentionally ignore to prevent tool collisions.
+     */
+    static boolean isAirWorktree(Path path) {
+        if (path == null) {
+            return false;
+        }
+        String abs = path.toAbsolutePath().normalize().toString();
+        String lower = abs.toLowerCase(Locale.ROOT);
+        String home = System.getProperty("user.home", "");
+        String airHome = home.isEmpty() ? "" : Path.of(home).resolve(".air").toAbsolutePath().normalize().toString().toLowerCase(Locale.ROOT);
+        return lower.contains(".air/worktrees") || lower.contains("/.air/") || lower.contains("\\.air\\")
+                || (!airHome.isEmpty() && lower.startsWith(airHome));
+    }
+
+    /**
      * Parses the porcelain worktree listing: stanzas separated by blank
      * lines, each starting with {@code worktree <path>} followed by
      * attribute lines ({@code HEAD <oid>}, {@code branch refs/heads/<name>},
@@ -1153,7 +1170,7 @@ public final class WorktreeService implements AutoCloseable {
         for (String rawLine : stdout.split("\n", -1)) {
             String line = rawLine.strip();
             if (line.isEmpty()) {
-                if (path != null && !bare) {
+                if (path != null && !bare && !isAirWorktree(path)) {
                     worktrees.add(new Worktree(path, branch, worktrees.isEmpty(), detached, prunable, locked, lockReason, false));
                 }
                 path = null;
@@ -1181,7 +1198,7 @@ public final class WorktreeService implements AutoCloseable {
                 lockReason = reason.isEmpty() ? Optional.empty() : Optional.of(reason);
             }
         }
-        if (path != null && !bare) {
+        if (path != null && !bare && !isAirWorktree(path)) {
             worktrees.add(new Worktree(path, branch, worktrees.isEmpty(), detached, prunable, locked, lockReason, false));
         }
         return List.copyOf(worktrees);
