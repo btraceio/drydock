@@ -4,6 +4,7 @@ import app.drydock.agent.api.AgentKind;
 import app.drydock.domain.AgentBinding;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
@@ -71,6 +72,29 @@ class SessionReviewScopeResolverTest {
         assertEquals(session.id(), scope.sessionId().orElseThrow());
         assertTrue(registry.isAddressableBy(scope.id(), session.id()));
         assertFalse(registry.isAddressableBy(scope.id(), ManagedSessionId.newId()));
+    }
+
+    @Test
+    void aUrlReviewUsesTheSelectedRepositoryAndPinnedBaseInTheAgentAndWorkbench(
+            @TempDir Path repoDir, @TempDir Path wtParent) throws Exception {
+        Path repo = initCommittedRepo(repoDir);
+        Path wt = linkedWorktree(repo, wtParent, "pr-12");
+        PullRequestTarget selected = PullRequestTarget.fromUrl("https://github.com/selected/repo/pull/12");
+        String head = git.commitForRefBlocking(repo, "HEAD").orElseThrow();
+        ManagedAgentSession session = session(wt).toBuilder().targetPullRequest(Optional.of(selected)).build();
+        var pr = new GhCliService.ReviewPullRequest(selected, "Selected PR", head, head);
+        SessionReviewScopeResolver exact = new SessionReviewScopeResolver(worktrees, git, registry, List::of,
+                (root, branch) -> CompletableFuture.failedFuture(new AssertionError("Do not infer the PR")));
+        ReviewTabScopes tab = new ReviewTabScopes(worktrees, git, registry, List::of);
+        ReviewScope legacy = tab.resolve(wt, Optional.empty()).get();
+
+        ReviewScope scope = exact.resolvePullRequest(session, pr).get();
+        assertEquals(Optional.of(ReviewBase.Origin.PULL_REQUEST_PINNED), scope.baseOrigin());
+        assertEquals(Optional.of(selected.url()), scope.pr().orElseThrow().url());
+        assertEquals(head, scope.base());
+        assertEquals(scope, tab.resolve(wt, Optional.empty(), Optional.of(selected)).get());
+        assertEquals(legacy, tab.resolve(wt, Optional.empty()).get());
+        assertThrows(CompletionException.class, () -> exact.resolvePullRequest(session(wt), pr).join());
     }
 
     @Test

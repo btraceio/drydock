@@ -1,6 +1,7 @@
 package app.drydock.review;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.ReviewBase;
 
 import javax.crypto.Mac;
@@ -11,6 +12,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -49,8 +51,9 @@ public final class ReviewScopeRegistry {
 
     /**
      * Identity of a scope: <em>a place, plus which pull request it is</em> --
-     * the kind, the repository, the worktree, and the PR number. Nothing
-     * else.
+     * the kind, the repository, the worktree, and the PR number. An explicit
+     * URL review also carries the GitHub repository; a checkout can be mapped
+     * to a different repository without changing its path or the PR number.
      *
      * <p><strong>Base and head are deliberately excluded.</strong> They are
      * properties of a review, not what makes it that review, and both move
@@ -68,11 +71,13 @@ public final class ReviewScopeRegistry {
      * had been orphaned rather than never made.</p>
      */
     private record Identity(ReviewScope.Kind kind, Path repoRoot, Optional<Path> worktree,
-                            Optional<Integer> pr) {
+                            Optional<Integer> pr, Optional<String> explicitUrl) {
         static Identity of(ReviewScope scope) {
+            Optional<String> explicitUrl = scope.explicitPullRequest().map(PullRequestTarget::url)
+                    .map(url -> url.toLowerCase(Locale.ROOT));
             return new Identity(scope.kind(), normalized(scope.repoRoot()),
                     scope.worktree().map(Identity::normalized),
-                    scope.pr().map(ReviewScope.PullRequestRef::number));
+                    scope.pr().map(ReviewScope.PullRequestRef::number), explicitUrl);
         }
 
         private static Path normalized(Path path) {
@@ -285,6 +290,8 @@ public final class ReviewScopeRegistry {
             update(mac, identity.repoRoot().toString());
             update(mac, identity.worktree().map(Path::toString).orElse(""));
             update(mac, identity.pr().map(Object::toString).orElse(""));
+            // Keep existing scope IDs byte-for-byte stable when no explicit URL was selected.
+            identity.explicitUrl().ifPresent(url -> update(mac, url));
             return opaqueId(mac.doFinal());
         } catch (Exception e) {
             throw new IllegalStateException("Unable to create a review scope id", e);

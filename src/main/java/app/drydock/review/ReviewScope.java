@@ -1,6 +1,7 @@
 package app.drydock.review;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.DiffScope;
 import app.drydock.git.ReviewBase;
 
@@ -74,6 +75,22 @@ public record ReviewScope(
         if (kind == Kind.PR && pr.isEmpty()) {
             throw new IllegalArgumentException("a PR scope must carry a PullRequestRef");
         }
+        if (baseOrigin.orElse(null) == ReviewBase.Origin.PULL_REQUEST_PINNED) {
+            // The pin is to the URL-selected PR: without that URL its GitHub operations have no target.
+            PullRequestTarget pinned = pr.flatMap(PullRequestRef::url).map(PullRequestTarget::fromUrl)
+                    .orElseThrow(() -> new IllegalArgumentException("a pinned PR base must carry the PR's URL"));
+            if (pinned.number() != pr.get().number()) {
+                throw new IllegalArgumentException("a pinned PR base's URL must name PR #" + pr.get().number());
+            }
+        }
+    }
+
+    /** The URL-selected target: GitHub operations must use it instead of inferring the checkout's remote. */
+    public Optional<PullRequestTarget> explicitPullRequest() {
+        if (baseOrigin.orElse(null) != ReviewBase.Origin.PULL_REQUEST_PINNED) {
+            return Optional.empty();
+        }
+        return pr.flatMap(PullRequestRef::url).map(PullRequestTarget::fromUrl);
     }
 
     /**

@@ -1,6 +1,7 @@
 package app.drydock.intellij.review;
 
 import app.drydock.domain.ManagedAgentSession;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GitStatusService;
 import app.drydock.git.PrCheckoutService;
 import app.drydock.git.WorktreeService;
@@ -86,12 +87,18 @@ public final class ReviewTabScopes {
      * display-side handle -- never a silently re-bound running agent.</p>
      */
     public CompletableFuture<ReviewScope> resolve(Path checkout, Optional<ManagedAgentSession> linkSession) {
+        return resolve(checkout, linkSession, linkSession.flatMap(ManagedAgentSession::targetPullRequest));
+    }
+
+    /** A window opened for a URL review prefers that PR's pinned scope, not a PR with the same number. */
+    public CompletableFuture<ReviewScope> resolve(Path checkout, Optional<ManagedAgentSession> linkSession,
+                                                  Optional<PullRequestTarget> explicitTarget) {
         return worktrees.list(checkout).thenCompose(listed -> {
             Worktree main = listed.stream().filter(Worktree::mainCheckout).findFirst()
                     .orElseThrow(() -> new IllegalStateException(checkout + " is not in a git repository"));
             Worktree own = ownEntry(listed, checkout);
             ReviewScope.Kind kind = kindOf(main, own);
-            ReviewScope existing = registered(main, own, kind);
+            ReviewScope existing = registered(main, own, kind, explicitTarget);
             if (existing != null) {
                 return CompletableFuture.completedFuture(existing);
             }
@@ -114,25 +121,33 @@ public final class ReviewTabScopes {
      * the registry holds none. Compared on exactly {@code
      * ReviewScopeRegistry.Identity}'s fields: the kind, the normalized
      * repository root (the main checkout), the normalized worktree, and the
-     * PR number -- derived the way {@link SessionReviewScopes#forCheckout}
-     * derives a local scope's ref: only a linked worktree on a {@code
-     * pr-<n>} branch carries one, never the main checkout.
+     * PR number, derived as in {@link SessionReviewScopes#forCheckout}.
+     * An explicitly selected URL also has to match the GitHub repository;
+     * a bare number can only select the legacy scope.
      */
-    private ReviewScope registered(Worktree main, Worktree own, ReviewScope.Kind kind) {
+    private ReviewScope registered(Worktree main, Worktree own, ReviewScope.Kind kind,
+                                   Optional<PullRequestTarget> explicitTarget) {
         Path repoRoot = main.path().toAbsolutePath().normalize();
         Optional<Path> worktree = Optional.of(own.path().toAbsolutePath().normalize());
         Optional<Integer> pr = kind == ReviewScope.Kind.WORKING_TREE
                 ? Optional.empty()
                 : PrCheckoutService.pullRequestNumberOf(own.branch().orElse(null));
+        ReviewScope legacy = null;
         for (ReviewScope scope : registry.scopes()) {
-            if (scope.kind() == kind
-                    && scope.repoRoot().toAbsolutePath().normalize().equals(repoRoot)
-                    && scope.worktree().map(path -> path.toAbsolutePath().normalize()).equals(worktree)
-                    && scope.pr().map(ReviewScope.PullRequestRef::number).equals(pr)) {
+            if (scope.kind() != kind
+                    || !scope.repoRoot().toAbsolutePath().normalize().equals(repoRoot)
+                    || !scope.worktree().map(path -> path.toAbsolutePath().normalize()).equals(worktree)
+                    || !scope.pr().map(ReviewScope.PullRequestRef::number).equals(pr)) {
+                continue;
+            }
+            Optional<PullRequestTarget> pinned = scope.explicitPullRequest();
+            if (pinned.isEmpty()) {
+                legacy = scope;
+            } else if (explicitTarget.filter(pinned.get()::samePullRequest).isPresent()) {
                 return scope;
             }
         }
-        return null;
+        return legacy;
     }
 
     /**

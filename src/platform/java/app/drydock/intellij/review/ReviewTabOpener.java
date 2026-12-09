@@ -97,6 +97,12 @@ public final class ReviewTabOpener {
         void reloadTab(Project project);
 
         /**
+         * Switches the live content to {@code scope} (already recorded, see {@link #requestedScope}) and
+         * re-runs its diff; content created after the record adopts it on its first load. EDT.
+         */
+        void showScope(Project project, ReviewScope scope);
+
+        /**
          * Opens the review workbench tab ({@link ReviewWorkbenchFile}) over the
          * live content; EDT, after the activation created that content.
          */
@@ -170,6 +176,55 @@ public final class ReviewTabOpener {
      */
     public static void openWithoutOffer(Project project, Optional<ManagedAgentSession> linkSession) {
         PRODUCTION.openIn(project, linkSession, false);
+    }
+
+    /**
+     * As {@link #openWithoutOffer(Project, Optional)}, showing {@code scope} when present: the exact
+     * scope a review session was started on, which the workbench switches to even when it already
+     * shows another scope of the same checkout. EDT.
+     */
+    public static void openWithoutOffer(Project project, Optional<ManagedAgentSession> linkSession,
+                                        Optional<ReviewScope> scope) {
+        if (scope.isPresent()) {
+            PRODUCTION.openScopeIn(project, scope.get());
+        } else {
+            openWithoutOffer(project, linkSession);
+        }
+    }
+
+    /** The project user-data key carrying the scope a review start asked the workbench to show. */
+    private static final Key<ReviewScope> REQUESTED_SCOPE = Key.create("drydock.review.requestedScope");
+
+    /** The scope a review start asked {@code project}'s workbench to show, if any; never consumed. */
+    static Optional<ReviewScope> requestedScope(Project project) {
+        synchronized (project) {
+            return Optional.ofNullable(project.getUserData(REQUESTED_SCOPE));
+        }
+    }
+
+    /**
+     * The explicit-scope open: the scope is already minted and bound to its session, so there is no
+     * mint and no offer. It is recorded before the content can be created, so a new provider's first
+     * load and a live provider's switch show the same scope.
+     */
+    void openScopeIn(Project project, ReviewScope scope) {
+        Objects.requireNonNull(project, "project");
+        Objects.requireNonNull(scope, "scope");
+        if (project.isDisposed()) {
+            return;
+        }
+        Optional<RemoteContext> remote = remoteContext(project);
+        if (remote.isPresent()) {
+            openRemoteIn(project, remote.get());
+            return;
+        }
+        host.saveDocuments(project);
+        synchronized (project) {
+            project.putUserData(REQUESTED_SCOPE, scope);
+        }
+        host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+        host.openWorkbench(project);
+        host.showScope(project, scope);
     }
 
     /**
@@ -656,6 +711,11 @@ public final class ReviewTabOpener {
         @Override
         public void reloadTab(Project project) {
             ReviewTabProvider.reloadFromChangesLink(project);
+        }
+
+        @Override
+        public void showScope(Project project, ReviewScope scope) {
+            ReviewTabProvider.showRequestedScope(project, scope);
         }
 
         @Override

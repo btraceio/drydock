@@ -22,6 +22,8 @@ public record ReviewBase(String ref, Origin origin) {
     public enum Origin {
         /** The PR's declared branch or an exact commit with no known refresh issue. */
         PULL_REQUEST("declared by the pull request"),
+        /** The exact base commit measured for a PR explicitly selected by URL. */
+        PULL_REQUEST_PINNED("pinned to the selected pull request's base commit"),
         /** The declared branch could not be refreshed; use its last-known local or tracking ref. */
         PULL_REQUEST_STALE("declared by the pull request, but the base branch could not be fetched"),
         /** The refresh could not confirm the exact listed commit, which is available locally. */

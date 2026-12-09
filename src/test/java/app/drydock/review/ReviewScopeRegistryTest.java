@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -112,6 +113,44 @@ class ReviewScopeRegistryTest {
                 Optional.of(new ReviewScope.PullRequestRef(418, Optional.empty())), Optional.empty()));
 
         assertNotEquals(a.id(), b.id());
+    }
+
+    @Test
+    void urlReviewsSeparateSameNumberAcrossRepositoriesAndKeepTheirHandlesAcrossCommitChanges() {
+        ReviewScope first = pinnedScope("Owner/Repo", "a".repeat(40));
+        ReviewScope updated = pinnedScope("owner/repo", "b".repeat(40));
+        ReviewScope other = pinnedScope("another/repo", "b".repeat(40));
+        ReviewScope legacy = registry.mint(ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE, first.repoRoot(),
+                first.worktree(), first.base(), first.head(), first.pr(), first.sessionId()));
+
+        assertEquals(first.id(), updated.id());
+        assertEquals(updated.base(), registry.byId(first.id()).orElseThrow().base());
+        assertNotEquals(first.id(), other.id());
+        assertNotEquals(first.id(), legacy.id());
+    }
+
+    @Test
+    void aPinnedBaseCannotBeBuiltWithoutThePullRequestsUrl() {
+        Optional<ReviewBase.Origin> pinned = Optional.of(ReviewBase.Origin.PULL_REQUEST_PINNED);
+        for (Optional<ReviewScope.PullRequestRef> pr : List.of(Optional.<ReviewScope.PullRequestRef>empty(),
+                Optional.of(new ReviewScope.PullRequestRef(17, Optional.empty())),
+                Optional.of(new ReviewScope.PullRequestRef(17, Optional.of("https://github.com/owner/repo/pull/18"))))) {
+            assertThrows(IllegalArgumentException.class, () -> ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE,
+                    Path.of("/repo"), Optional.of(Path.of("/wt/pr-17")), "a".repeat(40), "pr-17", pr,
+                    Optional.of(owner), pinned), pr::toString);
+        }
+        // Without the pin, a PR ref with no URL is an ordinary scope with no explicit target.
+        ReviewScope unpinned = ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE, Path.of("/repo"),
+                Optional.of(Path.of("/wt/pr-17")), "main", "pr-17",
+                Optional.of(new ReviewScope.PullRequestRef(17, Optional.empty())), Optional.of(owner));
+        assertEquals(Optional.empty(), unpinned.explicitPullRequest());
+    }
+
+    private ReviewScope pinnedScope(String repository, String base) {
+        return registry.mint(ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE, Path.of("/repo"),
+                Optional.of(Path.of("/wt/pr-17")), base, "pr-17",
+                Optional.of(new ReviewScope.PullRequestRef(17, Optional.of("https://github.com/" + repository + "/pull/17"))),
+                Optional.of(owner), Optional.of(ReviewBase.Origin.PULL_REQUEST_PINNED)));
     }
 
     @Test

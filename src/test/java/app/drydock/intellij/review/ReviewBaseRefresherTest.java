@@ -60,6 +60,18 @@ class ReviewBaseRefresherTest {
     }
 
     @Test
+    void aUrlReviewsPinnedBaseNeverRefreshesAgainstTheDefaultRemote(@TempDir Path tmp) throws Exception {
+        ReviewScope pinned = registry.mint(ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE,
+                tmp, Optional.of(tmp.resolve("pr-17")), "a".repeat(40), "pr-17",
+                Optional.of(new ReviewScope.PullRequestRef(17, Optional.of("https://github.com/selected/repo/pull/17"))),
+                Optional.empty(), Optional.of(ReviewBase.Origin.PULL_REQUEST_PINNED)));
+        answerPr(17, "wrong-base", Optional.empty());
+
+        assertSame(pinned, refresher(Duration.ofMinutes(5)).refresh(pinned).get());
+        assertEquals(0, ghReads.get());
+    }
+
+    @Test
     void aStaleListingPinIsRebasedOntoTheFreshRemoteTip(@TempDir Path tmp) throws Exception {
         Remote remote = remoteWithClone(tmp);
         String oldTip = remote.commitMain("old main commit");

@@ -171,6 +171,11 @@ public final class ReviewBaseRefresher {
     }
 
     private CompletableFuture<ReviewScope> resolve(ReviewScope scope) {
+        if (scope.baseOrigin().filter(ReviewBase.Origin.PULL_REQUEST_PINNED::equals).isPresent()) {
+            // Refreshing via the checkout's default remote could select a different repository's PR.
+            // The URL action resolves a new exact snapshot when the user starts another review.
+            return CompletableFuture.completedFuture(current(scope));
+        }
         Optional<Integer> number = scope.pr().map(ReviewScope.PullRequestRef::number)
                 .or(() -> declaredByPullRequest(scope) ? siblingPullRequest(scope) : Optional.<Integer>empty());
         if (number.isPresent()) {
@@ -256,7 +261,8 @@ public final class ReviewBaseRefresher {
 
     private static boolean isPullRequestOrigin(ReviewBase.Origin origin) {
         return switch (origin) {
-            case PULL_REQUEST, PULL_REQUEST_STALE, PULL_REQUEST_PIN_UNREFRESHED, PULL_REQUEST_UNCONFIRMED,
+            case PULL_REQUEST, PULL_REQUEST_PINNED, PULL_REQUEST_STALE, PULL_REQUEST_PIN_UNREFRESHED,
+                    PULL_REQUEST_UNCONFIRMED,
                  PULL_REQUEST_FALLBACK -> true;
             case FORKED_FROM, DEFAULT_UNMEASURED -> false;
         };
