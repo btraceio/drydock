@@ -227,7 +227,7 @@ public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
                 root -> {
             jiraQueries.add(root);
             return false;
-        }, () -> List.<TaskNode>of(), () -> TaskTreePanel.TaskLayer.EMPTY, () -> null, startGraph);
+        }, () -> List.<TaskNode>of(), () -> TaskLayer.EMPTY, () -> null, startGraph);
         assertEquals(ActionUpdateThread.BGT, menu.getActionUpdateThread());
 
         // A selected graph header offers Start Graph alone; one of its tasks offers it ahead of its own actions.

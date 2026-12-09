@@ -179,7 +179,7 @@ final class TaskLinks {
      * order. Empty when no shown task claims the session.
      */
     static Optional<DelayedTaskRow> taskOfSession(TaskRow session, List<TaskNode> nodes,
-                                                  TaskTreePanel.TaskLayer tasks) {
+                                                  TaskLayer tasks) {
         String id = session.session().id().toString();
         return taskLayerRows(nodes, tasks).stream()
                 .filter(row -> row.storedSessions().contains(id))
@@ -210,18 +210,18 @@ final class TaskLinks {
      * the issue or the tree shows none.
      */
     static Optional<DelayedTaskRow> taskOf(IssueRow issue, List<TaskNode> nodes,
-                                           TaskTreePanel.TaskLayer tasks) {
+                                           TaskLayer tasks) {
         return taskOfUrl(issue.issue().url().orElse(null), nodes, tasks);
     }
 
     /** Same chain for a Jira row: its page's address is what a mirror records. */
     static Optional<DelayedTaskRow> taskOf(JiraIssueRow issue, List<TaskNode> nodes,
-                                           TaskTreePanel.TaskLayer tasks) {
+                                           TaskLayer tasks) {
         return taskOfUrl(issue.issue().url(), nodes, tasks);
     }
 
     private static Optional<DelayedTaskRow> taskOfUrl(String url, List<TaskNode> nodes,
-                                                      TaskTreePanel.TaskLayer tasks) {
+                                                      TaskLayer tasks) {
         // A blank address is no address: a Jira row's url is a required String,
         // and the mirror lookup reads the plugin service, so blank must short-circuit.
         if (url == null || url.isBlank()) {
@@ -233,7 +233,7 @@ final class TaskLinks {
 
     /** The displayed task row of {@code id}; empty when the tree shows none. */
     static Optional<DelayedTaskRow> taskOfId(TaskId id, List<TaskNode> nodes,
-                                             TaskTreePanel.TaskLayer tasks) {
+                                             TaskLayer tasks) {
         return taskLayerRows(nodes, tasks).stream()
                 .filter(row -> row.id().equals(id))
                 .findFirst();
@@ -251,7 +251,7 @@ final class TaskLinks {
      * attached rows -- every answer stays over the DISPLAYED nodes.
      */
     private static List<DelayedTaskRow> taskLayerRows(List<TaskNode> nodes,
-                                                      TaskTreePanel.TaskLayer tasks) {
+                                                      TaskLayer tasks) {
         if (tasks == null) {
             return List.of();
         }

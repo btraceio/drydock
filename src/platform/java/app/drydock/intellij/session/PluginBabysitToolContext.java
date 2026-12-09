@@ -22,7 +22,7 @@ import app.drydock.git.WorktreeService;
 import app.drydock.intellij.DrydockSessionsListener;
 import app.drydock.intellij.agent.AgentExecution;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
-import app.drydock.intellij.session.DrydockSessionService.BabysitStartRefusedException;
+import app.drydock.intellij.session.BabysitLifecycle.BabysitStartRefusedException;
 import app.drydock.intellij.startup.DrydockStartupActivity;
 import app.drydock.intellij.tasks.AssignedPullRequestStart;
 import app.drydock.intellij.tasks.SessionPullRequestLookup;

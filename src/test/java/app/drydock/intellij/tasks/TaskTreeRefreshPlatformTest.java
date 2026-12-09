@@ -31,7 +31,7 @@ import java.util.List;
  * The tree's real shared Refresh action, headless: its {@code actionPerformed}
  * is driven with real {@link AnActionEvent}s — a toolbar event and a popup
  * event, the two places the one action instance sits in — against a
- * recording {@link TaskTreePanel.RefreshTarget}, so the scope each place
+ * recording {@link TaskTreeRefresh.RefreshTarget}, so the scope each place
  * really dispatches is what is asserted (F8): global from the toolbar
  * whatever the tree selection, one project's own listing only from a
  * section's context menu.
@@ -49,7 +49,7 @@ public class TaskTreeRefreshPlatformTest extends BasePlatformTestCase {
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
 
     /** Records what one refresh gesture dispatched, in order (F8). */
-    private static final class RecordingRefresh implements TaskTreePanel.RefreshTarget {
+    private static final class RecordingRefresh implements TaskTreeRefresh.RefreshTarget {
 
         final List<String> calls = new ArrayList<>();
 

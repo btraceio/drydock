@@ -463,7 +463,7 @@ final class TaskMenu {
      * and local-row builds answer false before anything is read.
      */
     static MenuFacts factsFor(TaskNode lead, boolean jiraEnabled) {
-        return factsFor(lead, jiraEnabled, List.of(), TaskTreePanel.TaskLayer.EMPTY, null);
+        return factsFor(lead, jiraEnabled, List.of(), TaskLayer.EMPTY, null);
     }
 
     /**
@@ -474,14 +474,14 @@ final class TaskMenu {
      * no jump rather than a jump that reveals nothing.
      */
     static MenuFacts factsFor(TaskNode lead, boolean jiraEnabled, List<TaskNode> displayed,
-                              TaskTreePanel.TaskLayer tasks, WatchedSnapshot watched) {
+                              TaskLayer tasks, WatchedSnapshot watched) {
         return factsFor(lead, jiraEnabled, false, displayed, tasks, watched);
     }
 
     /** Same, also carrying whether the enclosing project's GitHub pull-request listing is enabled. */
     static MenuFacts factsFor(TaskNode lead, boolean jiraEnabled, boolean pullRequestsEnabled,
                               List<TaskNode> displayed,
-                              TaskTreePanel.TaskLayer tasks, WatchedSnapshot watched) {
+                              TaskLayer tasks, WatchedSnapshot watched) {
         DelayedTaskRow showTask = null;
         PullRequestRow showPullRequest = null;
         TaskRow showSession = null;
@@ -519,7 +519,7 @@ final class TaskMenu {
     /** The displayed delayed-task row of a task document, by id; empty when the tree shows none. */
     private static Optional<DelayedTaskRow> delayedRowOf(TaskDocument document,
                                                          List<TaskNode> displayed,
-                                                         TaskTreePanel.TaskLayer tasks) {
+                                                         TaskLayer tasks) {
         return TaskLinks.taskOfId(document.id(), displayed, tasks);
     }
 
@@ -602,20 +602,20 @@ final class TaskMenu {
      */
     static DefaultActionGroup group(TaskNode lead, List<TaskNode> selection, Map<Item, AnAction> actions,
                                     boolean jiraEnabled) {
-        return group(lead, selection, actions, jiraEnabled, List.of(), TaskTreePanel.TaskLayer.EMPTY, null);
+        return group(lead, selection, actions, jiraEnabled, List.of(), TaskLayer.EMPTY, null);
     }
 
     /** Same popup, with the cross-row links resolved over the tree's current nodes. */
     static DefaultActionGroup group(TaskNode lead, List<TaskNode> selection, Map<Item, AnAction> actions,
                                     boolean jiraEnabled, List<TaskNode> displayed,
-                                    TaskTreePanel.TaskLayer tasks, WatchedSnapshot watched) {
+                                    TaskLayer tasks, WatchedSnapshot watched) {
         return group(lead, selection, actions, jiraEnabled, false, displayed, tasks, watched);
     }
 
     /** Same popup, also carrying whether the enclosing project's GitHub pull-request listing is enabled. */
     static DefaultActionGroup group(TaskNode lead, List<TaskNode> selection, Map<Item, AnAction> actions,
                                     boolean jiraEnabled, boolean pullRequestsEnabled, List<TaskNode> displayed,
-                                    TaskTreePanel.TaskLayer tasks, WatchedSnapshot watched) {
+                                    TaskLayer tasks, WatchedSnapshot watched) {
         MenuFacts facts = factsFor(lead, jiraEnabled, pullRequestsEnabled, displayed, tasks, watched);
         DefaultActionGroup menu = new DefaultActionGroup();
         boolean separated = false;

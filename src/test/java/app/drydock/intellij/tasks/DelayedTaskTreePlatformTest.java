@@ -281,7 +281,7 @@ public class DelayedTaskTreePlatformTest extends BasePlatformTestCase {
         assertEquals(Set.of(manager.getAction(DelayedTaskActions.MirrorToGitHub.ID),
                 manager.getAction(DelayedTaskActions.MirrorToJira.ID)), registeredMirrors);
         var menu = new TaskTreePanel.TreeMenu(Map.of(), null, actions, null, null, path -> false,
-                List::of, () -> TaskTreePanel.TaskLayer.EMPTY, () -> null, null);
+                List::of, () -> TaskLayer.EMPTY, () -> null, null);
         DataContext sessionLead = SimpleDataContext.builder().add(DelayedTaskActions.MIRROR_SELECTION, selected).build();
         var event = AnActionEvent.createEvent(sessionLead, new Presentation(), ActionPlaces.POPUP,
                 ActionUiKind.POPUP, null);

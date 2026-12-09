@@ -86,7 +86,7 @@ public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
 
         // Nothing displayed: nothing resolves -- no silently-defaulted arm.
         TaskMenu.MenuFacts empty = TaskMenu.factsFor(lead, false, List.of(),
-                TaskTreePanel.TaskLayer.EMPTY, null);
+                TaskLayer.EMPTY, null);
         assertNull(empty.showPullRequest());
         assertNull(empty.showTask());
         assertNull(empty.showSession());
@@ -100,7 +100,7 @@ public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
         List<TaskNode> displayed = List.of(project);
         // The stacked-branch task must sit where the layer surfaces it: in
         // the Tasks section, which the tree mounts before every session row.
-        TaskTreePanel.TaskLayer tasks = layer(List.of(task(List.of())), Map.of());
+        TaskLayer tasks = layer(List.of(task(List.of())), Map.of());
         WatchedSnapshot watched = watched(document(TASK_ID));
 
         TaskMenu.MenuFacts facts = TaskMenu.factsFor(lead, false, displayed, tasks, watched);
@@ -145,7 +145,7 @@ public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
         watched.set(service, watched(sessionId, mirrored));
         try {
             TaskMenu.MenuFacts facts = TaskMenu.factsFor(targeted, false, List.of(),
-                    TaskTreePanel.TaskLayer.EMPTY, null);
+                    TaskLayer.EMPTY, null);
             assertEquals(List.of("https://github.com/x/y/pull/7", "https://github.com/x/y/pull/40"),
                     facts.prUrls());
             assertEquals(List.of("https://github.com/x/y/issues/12"), facts.githubUrls());
@@ -157,7 +157,7 @@ public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
         // No target, no branch PR, a task with no mirrors: every list empty,
         // so the session menu offers only the project window.
         TaskMenu.MenuFacts plain = TaskMenu.factsFor(session("pr-41"), false, List.of(),
-                TaskTreePanel.TaskLayer.EMPTY, null);
+                TaskLayer.EMPTY, null);
         assertEquals(List.of(), plain.prUrls());
         assertEquals(List.of(), plain.githubUrls());
         assertEquals(List.of(), plain.jiraUrls());
@@ -205,11 +205,11 @@ public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
         return new Section(SectionKind.PULL_REQUESTS, List.of(rows));
     }
 
-    private static TaskTreePanel.TaskLayer layer(List<DelayedTaskRow> section,
+    private static TaskLayer layer(List<DelayedTaskRow> section,
                                                  Map<String, List<DelayedTaskRow>> attached) {
         List<TasksSection> sections = section.isEmpty() ? List.of()
                 : List.of(new TasksSection("Tasks", List.copyOf(section)));
-        return new TaskTreePanel.TaskLayer(sections, attached);
+        return new TaskLayer(sections, attached);
     }
 
     private static TaskDocument document(TaskId id) {

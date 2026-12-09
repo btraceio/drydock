@@ -33,6 +33,8 @@ import app.drydock.intellij.tasks.TaskNode.JiraNode;
 import app.drydock.intellij.tasks.TaskNode.PrGroupRow;
 import app.drydock.intellij.tasks.TaskNode.ProjectRow;
 import app.drydock.intellij.tasks.TaskNode.PullRequestRow;
+import app.drydock.intellij.tasks.TaskTreeMapping.NewTaskTarget;
+import app.drydock.intellij.tasks.TaskTreeRefresh.RefreshTarget;
 import app.drydock.intellij.tasks.TaskNode.Section;
 import app.drydock.intellij.tasks.TaskNode.SectionKind;
 import app.drydock.intellij.tasks.TaskNode.StaleWorktrees;
@@ -113,7 +115,6 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -623,7 +624,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 AllIcons.Vcs.Vendors.Github) {
             @Override
             public void update(@NotNull AnActionEvent e) {
-                List<String> urls = selectedGithubTickets(e);
+                List<String> urls = TaskTreeMapping.selectedGithubTickets(e);
                 if (urls.size() == 1) {
                     e.getPresentation().setText(TaskMenu.githubIssueLabel(urls.get(0)));
                 }
@@ -637,7 +638,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
 
             @Override
             public void actionPerformed(@NotNull AnActionEvent e) {
-                selectedGithubTickets(e).forEach(BrowserUtil::browse);
+                TaskTreeMapping.selectedGithubTickets(e).forEach(BrowserUtil::browse);
             }
         };
         AnAction openJiraTickets = new DumbAwareAction("Jira Ticket",
@@ -645,7 +646,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 TaskTreeRenderer.JIRA_ICON) {
             @Override
             public void update(@NotNull AnActionEvent e) {
-                List<String> urls = selectedJiraTickets(e);
+                List<String> urls = TaskTreeMapping.selectedJiraTickets(e);
                 if (urls.size() == 1) {
                     e.getPresentation().setText(TaskMenu.jiraTicketLabel(urls.get(0)));
                 }
@@ -659,7 +660,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
 
             @Override
             public void actionPerformed(@NotNull AnActionEvent e) {
-                selectedJiraTickets(e).forEach(BrowserUtil::browse);
+                TaskTreeMapping.selectedJiraTickets(e).forEach(BrowserUtil::browse);
             }
         };
         AnAction openInGitHub = new DumbAwareAction("Open in GitHub",
@@ -1102,7 +1103,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         AnAction addRemoteRepository = addRemoteRepositoryAction();
         TreeMenu treeMenu = new TreeMenu(menuActions, addRemoteRepository, delayedTaskActions,
                 newDelayedTask, refreshTasksAction, JiraTreeActions::jiraEnabled, PrTreeActions::pullRequestsEnabled,
-                () -> displayedNodes, () -> displayedTasks, TaskTreePanel::watchedSnapshot,
+                () -> displayedNodes, () -> displayedTasks, TaskTreeMapping::watchedSnapshot,
                 GraphActions.startAction(project, inbox));
         popups = new BackgroundPopupDispatcher(project, treeMenu, "Drydock.TaskTree.Popup");
         Disposer.register(this, popups);
@@ -1250,97 +1251,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
             requestRebuild(true);
         });
-    }
-
-    /**
-     * The context-menu items whose actions this panel itself provides, as
-     * opposed to {@link TaskActions}; the constructor's {@code menuActions}
-     * puts cover exactly these. Pure — the seam the menu-coverage test
-     * reads, so no {@link TaskMenu} item can be left without an action
-     * behind it.
-     */
-    static Set<TaskMenu.Item> panelMenuItems() {
-        return EnumSet.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN,
-                TaskMenu.Item.OPEN_MAIN_CHECKOUT,
-                TaskMenu.Item.NEW_TASK_ON_BRANCH, TaskMenu.Item.NEW_TASK_ON_BRANCH_OWN_WINDOW,
-                TaskMenu.Item.START_SUB_BRANCH,
-                TaskMenu.Item.OPEN_IN_GITHUB, TaskMenu.Item.OPEN_IN_JIRA, TaskMenu.Item.OPEN_MIRRORED_TASK,
-                TaskMenu.Item.OPEN_PULL_REQUEST, TaskMenu.Item.OPEN_GITHUB_TICKETS, TaskMenu.Item.OPEN_JIRA_TICKETS,
-                TaskMenu.Item.SHOW_TASK, TaskMenu.Item.SHOW_PULL_REQUEST, TaskMenu.Item.SHOW_SESSION,
-                TaskMenu.Item.OPEN_IN_WORKBENCH, TaskMenu.Item.RESOLVE_CONFLICTS,
-                TaskMenu.Item.QUICK_REVIEW, TaskMenu.Item.REVIEW, TaskMenu.Item.REVIEW_IN_SPHINX,
-                TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE, TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG,
-                TaskMenu.Item.REPOSITORY_SETTINGS,
-                TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP,
-                TaskMenu.Item.ADD_PR_GROUP, TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP,
-                TaskMenu.Item.REFRESH, TaskMenu.Item.FOCUS_PROJECT);
-    }
-
-    /**
-     * What one refresh gesture can ask of the panel: the caches it can drop
-     * and the rebuild it can schedule. Production implements this over the
-     * panel's real inputs, listing intent and rebuild scheduler; tests
-     * record the calls to assert which scope a real action event actually
-     * dispatched — no {@code gh}, no network, no rebuild (F8).
-     */
-    interface RefreshTarget {
-
-        /** The global gesture: every project's GitHub and Jira listings. */
-        void invalidateAll();
-
-        /** One project's issue listing only. */
-        void invalidateIssues(Path root);
-
-        /** One project's pull-request listing only. */
-        void invalidatePullRequests(Path root);
-
-        /** One project's cached Jira group listings only. */
-        void invalidateJiraIssues(Path root);
-
-        /** Records the user's intent to see {@code root}'s pull-request listing (and open its section). */
-        void requestPullRequests(Path root);
-
-        /** Records the user's intent to see {@code root}'s GitHub issue listing. */
-        void requestGitHubIssues(Path root);
-
-        /** Records the user's intent to see one Jira group's listing. */
-        void requestJiraGroup(Path root, String groupId);
-
-        /** Records the user's intent to see the built-in {@code All} PR folder's listing. */
-        void requestAllPullRequests(Path root);
-
-        /** Records the user's intent to see one PR subgroup's listing. */
-        void requestPrGroup(Path root, String groupId);
-
-        /** Schedules one rebuild; {@code changedWorktrees} re-lists worktrees. */
-        void requestRebuild(boolean changedWorktrees);
-
-        /** The delayed-task layer's share of the gesture: the task store's
-         * unsaved-guard and re-read request; the tree rebuild rides the
-         * store's own publication. */
-        void refreshTasks();
-    }
-
-    /**
-     * The manual Refresh action, one instance for the toolbar and the tree's
-     * context menu alike: it is the same "show me now" gesture (A10), and
-     * the dispatch decides its scope from where the event came from and
-     * what the tree selection is (see {@link #refresh}).
-     */
-    static AnAction refreshAction(RefreshTarget target) {
-        return new DumbAwareAction("Refresh", "Re-read projects, worktrees, and issue and pull-request listings",
-                AllIcons.Actions.Refresh) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-                refresh(target, e.isFromContextMenu(), e.getData(SELECTED_NODE),
-                        e.getData(SELECTED_PROJECT_ROOT));
-            }
-        };
-    }
-
-    /** Pure refresh dispatch over {@code target}'s effects; EDT (see {@link TaskTreeRefresh#dispatch}). */
-    static void refresh(RefreshTarget target, boolean fromContextMenu, TaskNode node, Path root) {
-        TaskTreeRefresh.dispatch(target, fromContextMenu, node, root);
     }
 
     /**
@@ -1526,22 +1436,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         return projectRowOf(paths[0]);
     }
 
-    /** The main checkout of the project row at or above {@code path}. */
-    static Optional<Path> projectRootOf(TreePath path) {
-        return projectRowOf(path).map(row -> row.project().root());
-    }
-
-    /** The project row at or above {@code path}. */
-    static Optional<ProjectRow> projectRowOf(TreePath path) {
-        for (TreePath at = path; at != null; at = at.getParentPath()) {
-            if (at.getLastPathComponent() instanceof DefaultMutableTreeNode node
-                    && node.getUserObject() instanceof ProjectRow row) {
-                return Optional.of(row);
-            }
-        }
-        return Optional.empty();
-    }
-
     /**
      * The shared project of the selection, in either view: the tree's
      * project row above the selection, or the inbox selection's one project
@@ -1564,88 +1458,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 .filter(project -> project.root().equals(ref.root())).findFirst());
     }
 
-    /**
-     * The worktree a new task would join from {@code node}: a group's or an
-     * idle worktree's, or a task's own when it works in a linked worktree
-     * (not the main checkout at {@code mainRoot}).
-     */
-    private static Optional<NewTaskPlan.FixedWorktree> worktreeOf(TaskNode node, Path mainRoot) {
-        return switch (node) {
-            case WorktreeGroup group -> Optional.of(new NewTaskPlan.FixedWorktree(group.worktree(), group.branch()));
-            case IdleWorktree idle -> Optional.of(new NewTaskPlan.FixedWorktree(idle.worktree(), idle.branch()));
-            case TaskNode.BranchRow branch when branch.held() ->
-                    Optional.of(new NewTaskPlan.FixedWorktree(branch.branch().checkedOutAt().orElseThrow(),
-                            branch.worktreeBranch()));
-            case TaskRow task when task.branch().isPresent() && !task.session().workingDirectory().equals(mainRoot) ->
-                    Optional.of(new NewTaskPlan.FixedWorktree(task.session().workingDirectory(), task.branch().get()));
-            case null, default -> Optional.empty();
-        };
-    }
-
-    /** The GitHub issue pages the selected session's tasks mirror; empty for any other row. */
-    private static List<String> selectedGithubTickets(AnActionEvent e) {
-        return e.getData(SELECTED_NODE) instanceof TaskRow row
-                ? TaskMenu.githubIssuesOf(TaskMirroring.mirrorsOfSession(row.session().id().toString()))
-                : List.of();
-    }
-
-    /** The Jira ticket pages the selected session's tasks mirror; empty for any other row. */
-    private static List<String> selectedJiraTickets(AnActionEvent e) {
-        return e.getData(SELECTED_NODE) instanceof TaskRow row
-                ? TaskMenu.jiraTicketsOf(TaskMirroring.mirrorsOfSession(row.session().id().toString()))
-                : List.of();
-    }
-
-    /**
-     * The Project Window entry's row gate: a project row of a local project
-     * whose folder the tree's last pass found present, or one of that
-     * project's session rows under the same gate — the session belongs to a
-     * project, and the window that opens is the project's main checkout, not
-     * the session's worktree. A remote project's root is a placeholder no
-     * IDE window can open, and a folder-present answer is re-checked at
-     * the click. Pure, so the gate is testable without the action system.
-     */
-    static boolean offersProjectWindow(TaskNode node, SharedProject project) {
-        if (project == null || project.isRemote()) {
-            return false;
-        }
-        return switch (node) {
-            case ProjectRow row -> !row.folderMissing();
-            case TaskRow task -> !task.folderMissing();
-            case null, default -> false;
-        };
-    }
-
-    /**
-     * The target of the tree's single context-menu New Task action. A
-     * project row targets that registered project, while a worktree row (or
-     * a task inside a linked worktree) additionally fixes the dialog to that
-     * worktree. A task in the main checkout still targets its registered
-     * project, but keeps the normal new-task choices so the main-checkout
-     * writer warning cannot be bypassed through EXISTING_WORKTREE mode.
-     *
-     * <p>The tool-window toolbar and global shortcut deliberately do not use
-     * this seam: they continue to target the currently open project.</p>
-     */
-    static Optional<NewTaskTarget> newTaskTarget(TaskNode node, Path mainRoot) {
-        if (mainRoot == null) {
-            return Optional.empty();
-        }
-        return switch (node) {
-            case ProjectRow ignored -> Optional.of(new NewTaskTarget(mainRoot, Optional.empty()));
-            case WorktreeGroup ignored -> Optional.of(new NewTaskTarget(mainRoot, worktreeOf(node, mainRoot)));
-            case IdleWorktree ignored -> Optional.of(new NewTaskTarget(mainRoot, worktreeOf(node, mainRoot)));
-            // A held branch's New Task is fixed to its worktree; a free one
-            // targets the project — its own starts are the branch menu's.
-            case TaskNode.BranchRow ignored -> Optional.of(new NewTaskTarget(mainRoot, worktreeOf(node, mainRoot)));
-            case TaskRow ignored -> Optional.of(new NewTaskTarget(mainRoot, worktreeOf(node, mainRoot)));
-            case IssueRow ignoredIssue -> Optional.empty();
-            case JiraIssueRow ignored -> Optional.empty();
-            case PullRequestRow ignoredPullRequest -> Optional.empty();
-            case null, default -> Optional.empty();
-        };
-    }
-
     /** Opens the repository settings for {@code root}'s project: every section's caches drop, then a rebuild. EDT. */
     private void openRepositorySettings(Path root) {
         DrydockPluginService.getInstance().sharedProjects().byRoot(root).ifPresent(registered ->
@@ -1661,26 +1473,19 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         if (mainRoot == null) {
             return;
         }
-        pullRequestReview.openInWorkbench(project, mainRoot, repositoryName(mainRoot), pullRequest.pullRequest());
+        pullRequestReview.openInWorkbench(project, mainRoot, TaskTreeMapping.repositoryName(mainRoot), pullRequest.pullRequest());
     }
 
     /** Checks the pull request out and opens the conflict-resolution task's dialog on it. EDT. */
     private void resolvePullRequestConflicts(PullRequestRow pullRequest) {
-        pullRequestReview.resolveConflicts(project, pullRequest.mainRoot(), repositoryName(pullRequest.mainRoot()),
+        pullRequestReview.resolveConflicts(project, pullRequest.mainRoot(), TaskTreeMapping.repositoryName(pullRequest.mainRoot()),
                 pullRequest.pullRequest());
     }
 
     /** Checks the pull request out and opens the plain New task dialog on its worktree. EDT. */
     private void newTaskOnPullRequest(PullRequestRow pullRequest) {
-        pullRequestReview.newTaskOnBranch(project, pullRequest.mainRoot(), repositoryName(pullRequest.mainRoot()),
+        pullRequestReview.newTaskOnBranch(project, pullRequest.mainRoot(), TaskTreeMapping.repositoryName(pullRequest.mainRoot()),
                 pullRequest.pullRequest());
-    }
-
-    /** The registered project's display name for {@code mainRoot}, else the folder's name. */
-    private static String repositoryName(Path mainRoot) {
-        return DrydockPluginService.getInstance().sharedProjects().byRoot(mainRoot)
-                .map(SharedProject::displayName)
-                .orElseGet(() -> String.valueOf(mainRoot.getFileName()));
     }
 
     /** {@link #quickReviewLabel(Map, List, AgentRegistry, Path)} over this panel's map and the live plugin state. */
@@ -1693,27 +1498,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 plugin.registry(), mainRoot);
     }
 
-    /**
-     * The quick review action's label: the remembered starting model of the
-     * harness the review will launch, or "default" when none was picked yet.
-     * Reads in-memory state only (a precomputed canonical-root map, the state
-     * store's repositories, the registry's init-time answers) — never git,
-     * never the disk — because {@code update} runs on every selection change;
-     * a root not yet mapped reads "default" until the next rebuild. Pure; any
-     * thread. {@code registry} may be {@code null} only when {@code mainRoot} is.
-     */
-    static String quickReviewLabel(Map<Path, RepositoryId> idsByRoot, List<Repository> repositories,
-                                   AgentRegistry registry, Path mainRoot) {
-        if (mainRoot == null) {
-            return "Review (default)";
-        }
-        Optional<Repository> repository = repositoryAt(idsByRoot, repositories, mainRoot);
-        String model = reviewAgent(registry, repository)
-                .flatMap(kind -> repository.flatMap(r -> r.settings().lastUsedModel(kind)))
-                .orElse("default");
-        return "Review (" + model + ")";
-    }
-
     /** {@link #sphinxAvailable(Map, List, AgentRegistry, Path)} over this panel's map and the live plugin state. */
     private boolean sphinxAvailable(Path mainRoot) {
         if (mainRoot == null) {
@@ -1722,60 +1506,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         DrydockPluginService plugin = DrydockPluginService.getInstance();
         return sphinxAvailable(repositoryIdsByRoot, plugin.stateStore().state().repositories(),
                 plugin.registry(), mainRoot);
-    }
-
-    /**
-     * Whether the repository's default harness reaches the sphinx plugin —
-     * the same in-memory reads {@code quickReviewLabel} builds on, never git
-     * and never a fresh probe ({@code AgentRegistry#sphinxReview} reads its
-     * init-time snapshot). {@code null} root or an unknown repository reads
-     * as unavailable — absent must not look like offered. Pure; any thread.
-     */
-    static boolean sphinxAvailable(Map<Path, RepositoryId> idsByRoot, List<Repository> repositories,
-                                   AgentRegistry registry, Path mainRoot) {
-        if (mainRoot == null) {
-            return false;
-        }
-        Optional<Repository> repository = repositoryAt(idsByRoot, repositories, mainRoot);
-        return reviewAgent(registry, repository).flatMap(registry::sphinxReview).isPresent();
-    }
-
-    /**
-     * The repository recorded for canonical {@code mainRoot}: its id from the
-     * precomputed map ({@code mainRoot} is already canonical, see
-     * TaskTreeInputs.gather), its settings from {@code repositories}.
-     */
-    private static Optional<Repository> repositoryAt(Map<Path, RepositoryId> idsByRoot,
-                                                     List<Repository> repositories, Path mainRoot) {
-        RepositoryId id = idsByRoot.get(mainRoot);
-        return id == null ? Optional.empty()
-                : repositories.stream().filter(r -> r.id().equals(id)).findFirst();
-    }
-
-    /** The harness a review of {@code repository} launches: its default agent, never the terminal. */
-    private static Optional<AgentKind> reviewAgent(AgentRegistry registry, Optional<Repository> repository) {
-        return PullRequestReview.selectReviewAgent(
-                SessionDialogs.defaultAgent(registry, repository.flatMap(r -> r.settings().lastUsedAgent())),
-                registry::isAvailable);
-    }
-
-    /**
-     * The registered project's display name, else the folder's -- the name
-     * a saved task registers under (T19a's rule, D2). Lexical, never a
-     * canonicalizing probe: the caller already canonicalized off the EDT.
-     * Public: the dialog flows ({@link TaskDialogFlows}) name the unregistered
-     * default choice with it.
-     */
-    public static String repositoryDisplayName(DrydockPluginService plugin, Path root) {
-        return plugin.sharedProjects().byRoot(root).map(SharedProject::displayName)
-                .orElseGet(() -> String.valueOf(root.getFileName()));
-    }
-
-    /** The live catalog as the picker's project-slug mapping (P2), the same
-     * projection the task layer applies (T17a): read once from memory. */
-    private static Function<RepositoryId, String> taskSlugs(DrydockPluginService plugin) {
-        Map<RepositoryId, String> displayNames = displayNamesByRepository(plugin);
-        return repository -> slugOf(displayNames.get(repository));
     }
 
     /**
@@ -1805,20 +1535,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         withJumps[menu.length + 1] = showLinkedAction(ShowKind.SESSION, "Show Session",
                 "Reveal the session row this task names");
         return withJumps;
-    }
-
-    /**
-     * The Tasks node's completion dispatch (T20a): what one ACCEPTED dialog
-     * result does, and the only thing the flow ever does with one -- a save
-     * through the production saveTask core. A canceled dialog answers no
-     * accepted result, so NO plan is built and NOTHING is written (P5's
-     * zero-write). Pure; the dialog's own behavior is the platform fixture's.
-     * Public: the dialog flows ({@link TaskDialogFlows}) dispatch through it.
-     */
-    public static Optional<app.drydock.tasks.NewTaskPlan> savedTaskPlan(
-            Optional<NewDelayedTaskDialog.Result> accepted, Path projectRoot, String projectName) {
-        return accepted.map(result -> new app.drydock.tasks.NewTaskPlan(result.title(), result.body(),
-                result.after(), result.doneBy(), result.priority(), projectRoot, projectName));
     }
 
     /**
@@ -1885,9 +1601,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         };
     }
 
-    record NewTaskTarget(Path mainRoot, Optional<NewTaskPlan.FixedWorktree> fixedWorktree) {
-    }
-
     /** EDT: shows {@code built} in the inbox list, with its empty state for the applied search. */
     private void showInbox(InboxModel.Inbox built, String appliedFilter) {
         inbox.setPaintBusy(false);
@@ -1926,16 +1639,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         browsing = projects;
         cardLayout.show(cards, projects ? "projects" : "inbox");
         (projects ? tree : inbox).requestFocusInWindow();
-    }
-
-    /**
-     * Each recorded repository's project main checkout: its canonical root,
-     * or the main checkout of the worktree that root is. Pure.
-     */
-    static Map<RepositoryId, Path> taskProjectRoots(Map<RepositoryId, Path> roots, Map<Path, Path> mainRootOf) {
-        Map<RepositoryId, Path> out = new LinkedHashMap<>();
-        roots.forEach((repository, root) -> out.put(repository, mainRootOf.getOrDefault(root, root)));
-        return out;
     }
 
     /** The projects tree. */
@@ -2024,15 +1727,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         scheduleRebuild();
     }
 
-    /** Background only: canonicalizes every recorded repository root (filesystem IO). */
-    private static Map<Path, RepositoryId> repositoryIdsByRoot(DrydockPluginService plugin) {
-        Map<Path, RepositoryId> byRoot = new LinkedHashMap<>();
-        for (Repository repository : plugin.stateStore().state().repositories()) {
-            byRoot.putIfAbsent(RepositoryCatalog.canonicalize(repository.root()), repository.id());
-        }
-        return Map.copyOf(byRoot);
-    }
-
     private void scheduleRebuild() {
         Optional<TaskTreeRefreshRequests.Pass> requested = refreshRequests.beginPass();
         if (requested.isEmpty()) {
@@ -2055,7 +1749,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 // follow-up pass and this flag survives until that pass.
                 inputs.invalidateWorktrees();
             }
-            repositoryIdsByRoot = repositoryIdsByRoot(plugin);
+            repositoryIdsByRoot = TaskTreeMapping.repositoryIdsByRoot(plugin);
             SearchTerms<InboxModel.GroupKind> terms = SearchTerms.parse(requestedFilter, InboxModel::kindOf);
             long gatherStartNanos = System.nanoTime();
             // One gather, two builds: the inbox, menus and jumps read every
@@ -2089,8 +1783,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             List<DelayedTaskRow> linkedRows = watched
                     .map(snapshot -> linkedTaskRows(nodes, snapshot, liveSessionIds, displayNames, now))
                     .orElse(List.of());
-            TaskLayer tasks = taskLayer(nodes, watched, liveSessionIds, displayNames, now, linkedRows);
-            Map<RepositoryId, Path> roots = repositoryRoots(plugin);
+            TaskLayer tasks = TaskLayer.taskLayer(nodes, watched, liveSessionIds, displayNames, now, linkedRows);
+            Map<RepositoryId, Path> roots = TaskTreeMapping.repositoryRoots(plugin);
             Map<RepositoryId, Path> taskRoots = taskProjectRoots(roots, gathered.mainRootOf());
             InboxModel.Inputs inboxInputs = new InboxModel.Inputs(nodes, gathered.projects(), linkedRows,
                     watched.map(snapshot -> snapshot.snapshot().byId()).orElse(Map.of()),
@@ -2264,7 +1958,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         expansions.runProgrammatic(() -> {
             restoreExpansions(root, new TreePath(root.getPath()), null, true, expansions, tree::expandPath);
             if (treeSelection != null) {
-                findPath(root, treeSelection::equals).ifPresent(tree::setSelectionPath);
+                TaskTreeMapping.findPath(root, treeSelection::equals).ifPresent(tree::setSelectionPath);
             }
         });
     }
@@ -2334,109 +2028,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         }
     }
 
-    /**
-     * Pure: a project row's "N issues · M PRs" from its loaded sections, the
-     * parts that answered. An Issues section holding only not-set-up sources
-     * says nothing.
-     */
-    static Optional<String> projectMeta(ProjectRow row) {
-        Optional<String> issues = Optional.empty();
-        Optional<String> pullRequests = Optional.empty();
-        for (TaskNode child : row.children()) {
-            if (child instanceof Section section && section.kind() == SectionKind.ISSUES
-                    && !section.children().stream().allMatch(TaskNode.Ghost.class::isInstance)) {
-                // Sources that are not set up list nothing: that is no answer, not "0 issues".
-                issues = TaskTreeRenderer.sectionCountBadge(section)
-                        .map(count -> count + (count.equals("1") ? " issue" : " issues"));
-            } else if (child instanceof Section section && section.kind() == SectionKind.PULL_REQUESTS) {
-                pullRequests = TaskTreeRenderer.sectionCountBadge(section)
-                        .map(count -> count + (count.equals("1") ? " PR" : " PRs"));
-            }
-        }
-        List<String> parts = new ArrayList<>();
-        issues.ifPresent(parts::add);
-        pullRequests.ifPresent(parts::add);
-        return parts.isEmpty() ? Optional.empty() : Optional.of(String.join(" · ", parts));
-    }
-
-    /**
-     * Whether an issues container node (the GitHub node, the Jira node, a
-     * Jira group) expands: only after the user opened it here — a rebuild
-     * re-collapses nothing the user had open, and no view opens any of
-     * them for free (issues are strictly lazy). Pure.
-     */
-    static boolean expandsIssuesNode(boolean requested) {
-        return requested;
-    }
-
-    /**
-     * The panel's restoration walk: expands, through {@code expand}, every
-     * lazy section or Jira group the user's requests open, and every eager
-     * node whose ancestor chain is already expanded — each node first,
-     * children in order. The project root of a node is its nearest project
-     * row's main root, carried down the walk; a section or group with none
-     * never expands, in any view. Static and panel-free (the side effect is
-     * the {@code expand} callback) so the tests can walk a model tree
-     * without a live project.
-     *
-     * <p>The always-eager nodes (the stale-worktrees and multi-task
-     * worktree groups) carry no record — ungated, restoring the stale group
-     * under a Worktrees section the user never opened forced that section
-     * open, so opening Branches appeared to open Worktrees too. A recorded
-     * node keeps the other contract: its expansion reopens its collapsed
-     * ancestors through {@code expandPath}, so a recorded Jira group under a
-     * collapsed section still comes back open.</p>
-     */
-    static void restoreExpansions(DefaultMutableTreeNode node, TreePath path, Path projectRoot,
-                                  boolean ancestorsExpanded,
-                                  ListingExpansionTracker expansions, Consumer<TreePath> expand) {
-        Object value = node.getUserObject();
-        Path root = value instanceof ProjectRow row ? row.project().root() : projectRoot;
-        boolean expanded = switch (value) {
-            case null -> false;
-            case ProjectRow ignored -> root != null && expansions.requestedProjects().contains(root);
-            case WorktreeGroup ignored -> true;
-            case StaleWorktrees ignored -> true;
-            case Section section -> switch (section.kind()) {
-                case SESSIONS, ACTIVE, INACTIVE -> true;
-                case WORKTREES -> root != null
-                        && expansions.requested(SectionKind.WORKTREES).contains(root);
-                case BRANCHES -> root != null
-                        && expansions.requested(SectionKind.BRANCHES).contains(root);
-                case ISSUES -> root != null
-                        && expansions.requestedIssueSections().contains(root);
-                case PULL_REQUESTS -> root != null
-                        && expansions.requested(SectionKind.PULL_REQUESTS).contains(root);
-            };
-            case GitHubNode ignored -> root != null
-                    && expandsIssuesNode(expansions.requestedGitHubIssues().contains(root));
-            case JiraNode ignored -> root != null
-                    && expandsIssuesNode(expansions.requestedJiraNodes().contains(root));
-            case JiraGroupRow group -> root != null && expandsIssuesNode(
-                    expansions.requestedJiraGroups().contains(
-                            new ListingExpansionTracker.GroupKey(root, group.group().id())));
-            case PrGroupRow group -> root != null
-                    && expansions.requestedPrGroups().contains(
-                            new ListingExpansionTracker.GroupKey(root, group.group().id()));
-            case AllPullRequestsRow ignored -> root != null
-                    && expansions.requestedAllPullRequests().contains(root);
-            default -> false;
-        };
-        // The always-eager nodes carry no user record: they may fill an
-        // already-open chain, never force a collapsed one open. Everything
-        // else expands on a record, whose expansion reopens its ancestors.
-        boolean eager = value instanceof WorktreeGroup || value instanceof StaleWorktrees;
-        boolean visibleBelow = (expanded && !eager) || (expanded && ancestorsExpanded)
-                || (value == null && ancestorsExpanded);
-        if (expanded && visibleBelow) {
-            expand.accept(path);
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(i);
-            restoreExpansions(child, path.pathByAddingChild(child), root, visibleBelow, expansions, expand);
-        }
-    }
-
     /** EDT: hides confirmed removals before the slower authoritative rescan finishes. */
     private void worktreesRemoved(Set<Path> removed) {
         ApplicationManager.getApplication().assertIsDispatchThread();
@@ -2446,39 +2037,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         apply(TaskTreeModel.withoutWorktrees(displayedNodes, removed),
                 TaskTreeModel.withoutWorktrees(displayedTreeNodes, removed), displayedTasks, displayedInbox,
                 displayedFilter);
-    }
-
-    /** The Projects tree's empty text for the search text it was built with. Pure. */
-    static String emptyText(String treeText) {
-        return treeText.isBlank() ? "No projects yet. Start a task with ＋ to add this one."
-                : "No project matches the search.";
-    }
-
-    /**
-     * The Swing node of one model node, attaching every child a folder node
-     * holds (a project, a section, a worktree, an issues container, a Jira
-     * group) and every nested babysitter a watched session row carries — a
-     * node whose children are never attached is a leaf the tree cannot
-     * expand, however expandable the model says it is. Package-private so
-     * the dispatch tests can assert the mapping directly.
-     */
-    static DefaultMutableTreeNode treeNode(TaskNode node) {
-        DefaultMutableTreeNode treeNode = new DefaultMutableTreeNode(node);
-        List<? extends TaskNode> children = switch (node) {
-            case ProjectRow project -> project.children();
-            case Section section -> section.children();
-            case StaleWorktrees stale -> stale.worktrees();
-            case WorktreeGroup group -> group.tasks();
-            case TaskRow row -> row.babysitters();
-            case JiraGroupRow group -> group.children();
-            case PrGroupRow group -> group.children();
-            case AllPullRequestsRow all -> all.children();
-            case GitHubNode github -> github.children();
-            case JiraNode jira -> jira.children();
-            default -> List.of();
-        };
-        children.forEach(child -> treeNode.add(treeNode(child)));
-        return treeNode;
     }
 
     /** The lead selected row's raw value, whichever layer built it (T20a). */
@@ -2493,160 +2051,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         return node.getUserObject();
     }
 
-    /**
-     * The delayed-task layer of one rebuild (T17a): the section rows for
-     * the tasks no session row claims, and the children each session row
-     * gains. Pure data; empty when the service has published no snapshot
-     * yet (the session-only input).
-     */
-    record TaskLayer(List<TasksSection> sections,
-                     Map<String, List<app.drydock.tasks.TaskNode.DelayedTaskRow>> attachedBySession) {
-
-        static final TaskLayer EMPTY = new TaskLayer(List.of(), Map.of());
-
-        TaskLayer {
-            sections = List.copyOf(sections);
-            attachedBySession = Map.copyOf(attachedBySession);
-        }
-    }
-
-    /**
-     * The delayed-task layer of one rebuild (T17a): a PURE derivation over
-     * the T15a rows -- the snapshot is the service's cached publication,
-     * the session rows are what the existing model built, the clock is
-     * injected; no file, catalog or clock is read here. Every task whose
-     * stored sessions name a session row this tree shows becomes that
-     * row's child (D10); the others form the Tasks section (D9). The
-     * session rows themselves pass through unchanged.
-     */
-    static TaskLayer taskLayer(List<TaskNode> nodes, Optional<WatchedSnapshot> tasks, Set<String> liveSessionIds,
-                               Map<RepositoryId, String> displayNames, Instant now) {
-        return taskLayer(nodes, tasks, liveSessionIds, displayNames, now,
-                tasks.map(snapshot -> linkedTaskRows(nodes, snapshot, liveSessionIds, displayNames, now))
-                        .orElse(List.of()));
-    }
-
-    static TaskLayer taskLayer(List<TaskNode> nodes, Optional<WatchedSnapshot> tasks, Set<String> liveSessionIds,
-                               Map<RepositoryId, String> displayNames, Instant now,
-                               List<DelayedTaskRow> linkedRows) {
-        if (tasks.isEmpty()) {
-            return TaskLayer.EMPTY;
-        }
-        Set<String> shown = sessionRowsOf(nodes).keySet();
-        Map<String, List<DelayedTaskRow>> attached = new LinkedHashMap<>();
-        List<DelayedTaskRow> unattached = new ArrayList<>();
-        for (DelayedTaskRow linked : linkedRows) {
-            DelayedTaskRows.attachedSession(linked, shown).ifPresentOrElse(
-                    session -> attached.computeIfAbsent(session, any -> new ArrayList<>()).add(linked),
-                    () -> unattached.add(linked));
-        }
-        Map<String, List<DelayedTaskRow>> bySession = new LinkedHashMap<>();
-        attached.forEach((session, rows) -> {
-            List<DelayedTaskRow> children = DelayedTaskRows.active(rows);
-            if (!children.isEmpty()) {
-                bySession.put(session, children);
-            }
-        });
-        // Terminal tasks are not in the layer (D9): the section holds the active ones.
-        List<DelayedTaskRow> sectionRows = DelayedTaskRows.active(unattached);
-        List<TasksSection> sections = sectionRows.isEmpty() ? List.of()
-                : List.of(new TasksSection("Tasks",
-                        sectionRows.stream().map(row -> (app.drydock.tasks.TaskNode) row).toList()));
-        return new TaskLayer(sections, bySession);
-    }
-
-    /**
-     * Every task row of {@code tasks}, terminal ones included, in
-     * {@link DelayedTaskRows#sorted} order, each carrying its pull request
-     * when the tree's PR rows hold it: resolved within the task's own
-     * project, by the head branch that is the task's stacked branch, else a
-     * stored session's current branch (memory only, the same rule TaskLinks
-     * resolves the jumps by). The PR row's own record is carried verbatim --
-     * no state is fabricated. Pure.
-     */
-    static List<DelayedTaskRow> linkedTaskRows(List<TaskNode> nodes,
-            WatchedSnapshot tasks, Set<String> liveSessionIds, Map<RepositoryId, String> displayNames, Instant now) {
-        Function<RepositoryId, String> slugs = repository -> slugOf(displayNames.get(repository));
-        // The PR index over the tree's own rows, built once for the whole
-        // layer: one walk of the displayed nodes, however many task rows
-        // name a pull request.
-        TaskLinks.PrIndex prIndex = TaskLinks.PrIndex.of(nodes);
-        return DelayedTaskRows.sorted(DelayedTaskRows.rows(tasks, liveSessionIds, slugs, now)).stream()
-                .map(row -> TaskLinks.pullRequestOf(row, prIndex)
-                        .map(pr -> row.withPullRequest(pr.pullRequest()))
-                        .orElse(row))
-                .toList();
-    }
-
-    /**
-     * Every session row in the built tree, by session id string (T17a):
-     * the tree's own row identity, which D10's membership uses and the
-     * rebuild's restore keys on. Pure.
-     */
-    static Map<String, TaskRow> sessionRowsOf(List<TaskNode> nodes) {
-        Map<String, TaskRow> rows = new LinkedHashMap<>();
-        sessionRowsOf(nodes, rows);
-        return rows;
-    }
-
-    private static void sessionRowsOf(List<TaskNode> nodes, Map<String, TaskRow> rows) {
-        for (TaskNode node : nodes) {
-            switch (node) {
-                case ProjectRow project -> sessionRowsOf(project.children(), rows);
-                case Section section -> sessionRowsOf(section.children(), rows);
-                case WorktreeGroup group -> group.tasks().forEach(task -> collectSessionRows(task, rows));
-                case TaskRow task -> collectSessionRows(task, rows);
-                default -> {
-                }
-            }
-        }
-    }
-
-    /** The row and every babysitter nested beneath it. */
-    private static void collectSessionRows(TaskRow row, Map<String, TaskRow> rows) {
-        rows.putIfAbsent(row.session().id().toString(), row);
-        row.babysitters().forEach(babysitter -> collectSessionRows(babysitter, rows));
-    }
-
-    /**
-     * The live repository catalog as the task layer sees it (T17a): each
-     * repository's display name, from the in-memory state, once per
-     * background pass. No I/O. The mapping is the dual-registry one
-     * ({@link SharedProjectResolver#displayNames}): the task tools stamp
-     * created tasks with the SHARED registry's id, so a mapping of the
-     * install catalog alone leaves every MCP-created task unnamed.
-     */
-    public static Map<RepositoryId, String> displayNamesByRepository(DrydockPluginService plugin) {
-        return SharedProjectResolver.displayNames(plugin.sharedProjects().projects(),
-                plugin.stateStore() == null ? List.of() : plugin.stateStore().state().repositories());
-    }
-
-    /**
-     * The display-name slug (P2, T17a): the same projection the task
-     * service and the goto-declaration handler apply (both private);
-     * lowercase letters, digits and inner hyphens, capped at 60. Pure.
-     * Public: the dialog flows ({@link TaskDialogFlows}) build their
-     * prerequisite index's slug mapping with it.
-     */
-    public static String slugOf(String name) {
-        if (name == null || name.isBlank()) {
-            return null;
-        }
-        StringBuilder out = new StringBuilder(61);
-        for (int i = 0; i < name.length() && out.length() < 60; i++) {
-            char c = Character.toLowerCase(name.charAt(i));
-            if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
-                out.append(c);
-            } else if (out.length() > 0 && out.charAt(out.length() - 1) != '-') {
-                out.append('-');
-            }
-        }
-        int length = out.length();
-        if (length > 0 && out.charAt(length - 1) == '-') {
-            out.setLength(length - 1);
-        }
-        return out.isEmpty() ? null : out.toString();
-    }
 
     /** Case-insensitive containment, the tree's existing search rule. */
     private static boolean contains(String text, String filter) {
@@ -2666,7 +2070,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                     NewTaskPreset.start(NewTaskPlan.OpenIn.OWN_WINDOW, SessionMode.WRITES));
             return;
         }
-        String repo = repoOf(path).orElse(idle.worktree().getFileName().toString());
+        String repo = TaskTreeMapping.repoOf(path).orElse(idle.worktree().getFileName().toString());
         // TaskTreeInputs canonicalizes this root and listed worktree paths before
         // applying them, so this EDT comparison is purely in-memory.
         boolean ownWorktree = isHolder(appliedWorkingRoot, Optional.of(idle.worktree()));
@@ -2682,7 +2086,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * it — or with ⌥ held the own-window item straight away. EDT.
      */
     private void startOnBranch(TreePath path, TaskNode.BranchRow branch, MouseEvent event) {
-        String repo = repoOf(path).orElse(branch.mainRoot().getFileName().toString());
+        String repo = TaskTreeMapping.repoOf(path).orElse(branch.mainRoot().getFileName().toString());
         if (event.isAltDown()) {
             List<BranchStart.Item> items = BranchStart.items(branch, repo, ownWorktree(branch));
             startBranchItem(branch,
@@ -2718,27 +2122,12 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         return isHolder(appliedWorkingRoot, branch.branch().checkedOutAt());
     }
 
-    /** Compares paths already canonicalized during gathering; absent paths are never this window's worktree. */
-    static boolean isHolder(Optional<Path> root, Optional<Path> holder) {
-        return root.isPresent() && holder.isPresent() && root.get().equals(holder.get());
-    }
-
     /** EDT: dispatches one picked branch-start item. */
     private void startBranchItem(TaskNode.BranchRow branch, BranchStart.Item item) {
         BranchStart.launch(project, branch, item, () -> {
             inputs.invalidateWorktrees();
             requestRebuild(true);
         });
-    }
-
-    /** The display name of the project row above {@code path}. */
-    private static Optional<String> repoOf(TreePath path) {
-        for (Object component : path.getPath()) {
-            if (((DefaultMutableTreeNode) component).getUserObject() instanceof ProjectRow row) {
-                return Optional.of(row.project().displayName());
-            }
-        }
-        return Optional.empty();
     }
 
     /** Selects and scrolls to the inbox row of {@code sessionId}, if the inbox shows one. EDT. */
@@ -2763,10 +2152,10 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         if (!browsing && inbox.select(match)) {
             return;
         }
-        if (findPath((DefaultMutableTreeNode) tree.getModel().getRoot(), match).isPresent() && !browsing) {
+        if (TaskTreeMapping.findPath((DefaultMutableTreeNode) tree.getModel().getRoot(), match).isPresent() && !browsing) {
             showProjects(true);
         }
-        findPath((DefaultMutableTreeNode) tree.getModel().getRoot(), match).ifPresent(path -> {
+        TaskTreeMapping.findPath((DefaultMutableTreeNode) tree.getModel().getRoot(), match).ifPresent(path -> {
             if (!path.equals(tree.getSelectionPath())) {
                 expansions.runProgrammatic(() -> {
                     tree.setSelectionPath(path);
@@ -2774,25 +2163,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 });
             }
         });
-    }
-
-    /** Depth-first search of the tree's Swing nodes for one the matcher accepts. */
-    private static Optional<TreePath> findPath(DefaultMutableTreeNode node, Predicate<Object> match) {
-        if (match.test(node.getUserObject())) {
-            return Optional.of(new TreePath(node.getPath()));
-        }
-        for (int i = 0; i < node.getChildCount(); i++) {
-            Optional<TreePath> found = findPath((DefaultMutableTreeNode) node.getChildAt(i), match);
-            if (found.isPresent()) {
-                return found;
-            }
-        }
-        return Optional.empty();
-    }
-
-    /** The task service's cached watched snapshot; null before the first publication. */
-    private static WatchedSnapshot watchedSnapshot() {
-        return DrydockPluginService.getInstance().taskService().watchedSnapshot();
     }
 
     /**
@@ -2841,7 +2211,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             return TaskLinks.taskOfSession(row, displayedNodes, displayedTasks);
         }
         if (lead instanceof PullRequestRow pullRequest) {
-            return TaskLinks.taskOfBranch(pullRequest.pullRequest().headRefName(), watchedSnapshot())
+            return TaskLinks.taskOfBranch(pullRequest.pullRequest().headRefName(), TaskTreeMapping.watchedSnapshot())
                     .flatMap(document -> TaskLinks.taskOfId(document.id(), displayedNodes, displayedTasks));
         }
         if (lead instanceof IssueRow issue) {
@@ -3011,23 +2381,6 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         selectSessionRow(sessionId);
     }
 
-    /** Background only: each recorded repository's canonical root (filesystem IO). */
-    private static Map<RepositoryId, Path> repositoryRoots(DrydockPluginService plugin) {
-        Map<RepositoryId, Path> roots = new LinkedHashMap<>();
-        for (Repository repository : plugin.stateStore().state().repositories()) {
-            roots.putIfAbsent(repository.id(), RepositoryCatalog.canonicalize(repository.root()));
-        }
-        // Tasks are filed under the SHARED registry's id (the id the task tools stamp at
-        // creation), so the task-to-project mapping needs both registries' ids for the
-        // same checkout, or the MCP-created tasks associate with no project and no dir.
-        for (SharedProject project : plugin.sharedProjects().projects()) {
-            if (!project.isRemote()) {
-                roots.putIfAbsent(project.id(), RepositoryCatalog.canonicalize(project.root()));
-            }
-        }
-        return roots;
-    }
-
     private void activate(TaskRow task) {
         SessionActivation.production().activate(project, task.session().id(), task.running()
                 ? SessionActivation.Intent.SHOW : SessionActivation.Intent.START_OR_RESUME);
@@ -3074,5 +2427,124 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // A gather already running finishes against a closed service: its
         // git calls fail, are caught, and its result is dropped above.
         inputs.close();
+    }
+    // ---- delegated pure surface (TaskTreeMapping, TaskLayer, TaskTreeRefresh) ----
+    // The implementations moved out (behaviour-preserving split); these
+    // one-liners keep this panel's own call sites and its package's and
+    // tests' existing entry points compiling unchanged.
+
+    static Set<TaskMenu.Item> panelMenuItems() {
+        return TaskTreeMapping.panelMenuItems();
+    }
+
+    /** The main checkout of the project row at or above {@code path}. */
+    static Optional<Path> projectRootOf(TreePath path) {
+        return TaskTreeMapping.projectRootOf(path);
+    }
+
+    /** The project row at or above {@code path}. */
+    static Optional<ProjectRow> projectRowOf(TreePath path) {
+        return TaskTreeMapping.projectRowOf(path);
+    }
+
+    /** See {@link TaskTreeMapping#offersProjectWindow}. */
+    static boolean offersProjectWindow(TaskNode node, SharedProject project) {
+        return TaskTreeMapping.offersProjectWindow(node, project);
+    }
+
+    /** See {@link TaskTreeMapping#newTaskTarget}. */
+    static Optional<NewTaskTarget> newTaskTarget(TaskNode node, Path mainRoot) {
+        return TaskTreeMapping.newTaskTarget(node, mainRoot);
+    }
+
+    /** See {@link TaskTreeMapping#quickReviewLabel}. */
+    static String quickReviewLabel(Map<Path, RepositoryId> idsByRoot, List<Repository> repositories,
+                                   AgentRegistry registry, Path mainRoot) {
+        return TaskTreeMapping.quickReviewLabel(idsByRoot, repositories, registry, mainRoot);
+    }
+
+    /** See {@link TaskTreeMapping#sphinxAvailable}. */
+    static boolean sphinxAvailable(Map<Path, RepositoryId> idsByRoot, List<Repository> repositories,
+                                   AgentRegistry registry, Path mainRoot) {
+        return TaskTreeMapping.sphinxAvailable(idsByRoot, repositories, registry, mainRoot);
+    }
+
+    /** See {@link TaskTreeMapping#repositoryDisplayName}. */
+    public static String repositoryDisplayName(DrydockPluginService plugin, Path root) {
+        return TaskTreeMapping.repositoryDisplayName(plugin, root);
+    }
+
+    /** See {@link TaskTreeMapping#savedTaskPlan}. */
+    public static Optional<app.drydock.tasks.NewTaskPlan> savedTaskPlan(
+            Optional<NewDelayedTaskDialog.Result> accepted, Path projectRoot, String projectName) {
+        return TaskTreeMapping.savedTaskPlan(accepted, projectRoot, projectName);
+    }
+
+    /** See {@link TaskTreeMapping#taskProjectRoots}. */
+    static Map<RepositoryId, Path> taskProjectRoots(Map<RepositoryId, Path> roots, Map<Path, Path> mainRootOf) {
+        return TaskTreeMapping.taskProjectRoots(roots, mainRootOf);
+    }
+
+    /** See {@link TaskTreeMapping#projectMeta}. */
+    static Optional<String> projectMeta(ProjectRow row) {
+        return TaskTreeMapping.projectMeta(row);
+    }
+
+    /** See {@link TaskTreeMapping#expandsIssuesNode}. */
+    static boolean expandsIssuesNode(boolean requested) {
+        return TaskTreeMapping.expandsIssuesNode(requested);
+    }
+
+    /** See {@link TaskTreeMapping#restoreExpansions}. */
+    static void restoreExpansions(DefaultMutableTreeNode node, TreePath path, Path projectRoot,
+                                  boolean ancestorsExpanded,
+                                  ListingExpansionTracker expansions, Consumer<TreePath> expand) {
+        TaskTreeMapping.restoreExpansions(node, path, projectRoot, ancestorsExpanded, expansions, expand);
+    }
+
+    /** See {@link TaskTreeMapping#emptyText}. */
+    static String emptyText(String treeText) {
+        return TaskTreeMapping.emptyText(treeText);
+    }
+
+    /** See {@link TaskTreeMapping#treeNode}. */
+    static DefaultMutableTreeNode treeNode(TaskNode node) {
+        return TaskTreeMapping.treeNode(node);
+    }
+
+    /** See {@link TaskTreeMapping#isHolder}. */
+    static boolean isHolder(Optional<Path> root, Optional<Path> holder) {
+        return TaskTreeMapping.isHolder(root, holder);
+    }
+
+    /** See {@link TaskLayer#linkedTaskRows}. */
+    static List<DelayedTaskRow> linkedTaskRows(List<TaskNode> nodes,
+            WatchedSnapshot tasks, Set<String> liveSessionIds, Map<RepositoryId, String> displayNames, Instant now) {
+        return TaskLayer.linkedTaskRows(nodes, tasks, liveSessionIds, displayNames, now);
+    }
+
+    /** See {@link TaskLayer#sessionRowsOf}. */
+    static Map<String, TaskRow> sessionRowsOf(List<TaskNode> nodes) {
+        return TaskLayer.sessionRowsOf(nodes);
+    }
+
+    /** See {@link TaskLayer#displayNamesByRepository}. */
+    public static Map<RepositoryId, String> displayNamesByRepository(DrydockPluginService plugin) {
+        return TaskLayer.displayNamesByRepository(plugin);
+    }
+
+    /** See {@link TaskLayer#slugOf}. */
+    public static String slugOf(String name) {
+        return TaskLayer.slugOf(name);
+    }
+
+    /** See {@link TaskTreeRefresh#refreshAction}. */
+    static AnAction refreshAction(RefreshTarget target) {
+        return TaskTreeRefresh.refreshAction(target);
+    }
+
+    /** See {@link TaskTreeRefresh#refresh}. */
+    static void refresh(RefreshTarget target, boolean fromContextMenu, TaskNode node, Path root) {
+        TaskTreeRefresh.refresh(target, fromContextMenu, node, root);
     }
 }
