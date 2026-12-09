@@ -1047,6 +1047,35 @@ class WorktreeServiceTest {
         assertInstanceOf(GitCommandFailedException.class, completion.getCause());
     }
 
+    @Test
+    void isAirWorktreeRecognizesAirConventions() {
+        assertTrue(WorktreeService.isAirWorktree(Path.of("/Users/test/.air/worktrees/temporary/my-repo-task")));
+        assertTrue(WorktreeService.isAirWorktree(Path.of("/home/user/.air/foo")));
+        assertFalse(WorktreeService.isAirWorktree(Path.of("/Users/test/dev/wt/my-repo-task")));
+    }
+
+    @Test
+    void parseIgnoresAirWorktrees() {
+        String porcelain = """
+                worktree /repo/main
+                HEAD abc1234
+                branch refs/heads/main
+
+                worktree /Users/test/.air/worktrees/temporary/repo-task
+                HEAD def5678
+                branch refs/heads/air-task
+
+                worktree /repo/wt/drydock-task
+                HEAD 789abcd
+                branch refs/heads/dd/task
+                """;
+        List<WorktreeService.Worktree> worktrees = WorktreeService.parse(porcelain);
+        assertEquals(2, worktrees.size());
+        assertTrue(worktrees.get(0).mainCheckout());
+        assertFalse(worktrees.get(1).mainCheckout());
+        assertEquals(Path.of("/repo/wt/drydock-task"), worktrees.get(1).path());
+    }
+
     private static void deleteRecursively(Path root) throws IOException {
         try (var paths = Files.walk(root)) {
             paths.sorted(Comparator.reverseOrder()).forEach(path -> {
