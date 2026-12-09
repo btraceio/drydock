@@ -55,6 +55,26 @@ class WorktreeReviewTest {
         assertEquals("Review feat/balloon", WorktreeReview.displayName("feat/balloon"));
     }
 
+    /** A URL review joins only a session started as a review of the same PR; a PR-linked task is occupancy. */
+    @Test
+    void aUrlReviewJoinsOnlyAKnownReviewOfTheSamePullRequest() {
+        PullRequestTarget pr = new PullRequestTarget("github.com/owner/repo", 7);
+        ManagedAgentSession linkedTask = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
+                RepositoryId.newId(), "Fix pr-7", AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
+                SessionWorkspace.inRepository(Path.of("/wt/pr-7")), Instant.EPOCH)
+                .status(SessionStatus.INACTIVE).targetPullRequest(Optional.of(pr)).build();
+
+        assertEquals(WorktreeReview.Occupancy.FREE, WorktreeReview.occupancy(Optional.empty(), pr, id -> true));
+        assertEquals(WorktreeReview.Occupancy.OCCUPIED, WorktreeReview.occupancy(Optional.of(linkedTask), pr,
+                id -> false), "a PR association alone is not a running review");
+        assertEquals(WorktreeReview.Occupancy.SAME_REVIEW, WorktreeReview.occupancy(Optional.of(linkedTask),
+                new PullRequestTarget("github.com/OWNER/Repo", 7), linkedTask.id()::equals));
+        assertEquals(WorktreeReview.Occupancy.OCCUPIED, WorktreeReview.occupancy(Optional.of(linkedTask),
+                new PullRequestTarget("github.com/other/repo", 7), id -> true), "a review of another PR");
+        assertEquals(WorktreeReview.Occupancy.OCCUPIED, WorktreeReview.occupancy(Optional.of(
+                linkedTask.toBuilder().targetPullRequest(Optional.empty()).build()), pr, id -> true));
+    }
+
     /** A checked-out PR (branch {@code pr-<N>}) reviews the PR; a plain branch the working tree. */
     @Test
     void sphinxPromptFollowsTheBranchsPullRequest() {

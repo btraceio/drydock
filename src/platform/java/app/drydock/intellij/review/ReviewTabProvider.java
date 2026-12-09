@@ -1,6 +1,7 @@
 package app.drydock.intellij.review;
 
 import app.drydock.domain.ManagedAgentSession;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionActivity;
 import app.drydock.git.DiffScope;
@@ -28,6 +29,7 @@ import app.drydock.review.FixTarget;
 import app.drydock.review.AnnotationStore;
 import app.drydock.review.ReviewAnnotation;
 import app.drydock.review.ReviewDataSource;
+import app.drydock.review.ReviewIntent;
 import app.drydock.review.ReviewScope;
 import app.drydock.review.Triage;
 import app.drydock.review.ReviewVerdict;
@@ -454,8 +456,9 @@ final class ReviewTabProvider {
             return;
         }
         wire(backend);
-        scopes.resolve(base, Optional.empty()) // a direct open mints unbound (Q7)
-                .whenComplete((scope, error) -> {
+        scopes.resolve(base, Optional.empty(), ReviewTabOpener.recordedIntent(project)
+                .flatMap(ReviewIntent::pullRequestTarget)) // a direct open mints unbound (Q7)
+                .whenComplete((resolved, error) -> {
                     if (disposed.get()) {
                         return;
                     }
@@ -468,6 +471,9 @@ final class ReviewTabProvider {
                         onEdt(() -> renderStatus(state, state.message(error)));
                         return;
                     }
+                    // Read at completion, not at the start: a review start that recorded its scope while
+                    // this load was resolving must still win over the checkout's other scopes.
+                    ReviewScope scope = requestedScope(backend, base).orElse(resolved);
                     ReviewTabProvider.this.checkoutRoot = checkoutRoot(scope.diffRoot(), base,
                             ReviewTabProvider::realPathOrNull);
                     ReviewTabProvider.this.scope = scope;
@@ -481,6 +487,39 @@ final class ReviewTabProvider {
                     // the registry entry.
                     reloadFresh(scope);
                 });
+    }
+
+    /**
+     * The scope a review start recorded for this window ({@link ReviewTabOpener#requestedScope}),
+     * as the registry holds it now, when it is still registered and is this checkout's. Off the EDT:
+     * compares real paths.
+     */
+    private Optional<ReviewScope> requestedScope(ReviewBackend backend, Path base) {
+        Path real = realPathOrNull(base);
+        return ReviewTabOpener.requestedScope(project)
+                .flatMap(requested -> backend.scopeRegistry().byId(requested.id()))
+                .filter(requested -> real != null && real.equals(realPathOrNull(requested.diffRoot())));
+    }
+
+    /**
+     * Shows {@code requested}, already recorded on the project, in its live content (EDT): content
+     * on that scope reloads it; content on another scope, or with none yet, re-runs its load, which
+     * adopts the recorded scope. Without live content, the content's own first load adopts it.
+     */
+    static void showRequestedScope(Project project, ReviewScope requested) {
+        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
+        if (provider == null || provider.disposed.get()) {
+            SYS_LOG.log(Level.INFO, "No live '" + TAB_NAME + "' content in " + project.getName()
+                    + "; its first load shows the requested scope");
+            return;
+        }
+        ReviewScope current = provider.scope;
+        if (current != null && current.id().equals(requested.id())) {
+            provider.userReload();
+            return;
+        }
+        provider.renderStatus(ReviewTabStatus.LOADING, ReviewTabStatus.LOADING.message());
+        provider.submitLoad();
     }
 
     /** Selects a remote session's review through the controller, created once and fenced by it. */
@@ -948,7 +987,8 @@ final class ReviewTabProvider {
         }
         ReviewBackend backend = plugin.reviewBackend().orElse(null);
         if (backend != null && !scope.id().equals(prDescriptionInFlight.getAndSet(scope.id()))) {
-            backend.pullRequests().pullRequestBody(scope.diffRoot(), scope.pr().get().number())
+            backend.pullRequests().pullRequestBody(scope.diffRoot(), scope.pr().get().number(),
+                            scope.explicitPullRequest().map(PullRequestTarget::repository))
                     .whenComplete((text, error) -> {
                         prDescription = new PrDescription(scope.id(), error == null ? text : Optional.empty());
                         prDescriptionInFlight.compareAndSet(scope.id(), null);
@@ -996,13 +1036,13 @@ final class ReviewTabProvider {
                 return CompletableFuture.completedFuture(new SubmitChecks(reason, "", null));
             }
             return CompletableFuture.supplyAsync(() -> {
-                Optional<String> remote = reviews.currentHeadSha(root, number).join();
+                Optional<String> remote = reviews.currentHeadSha(root, number, current.explicitPullRequest()).join();
                 Optional<String> local = gitStatus.commitForRefBlocking(current.worktree().orElse(root), "HEAD");
                 PrSubmission.FreshHead head = PrSubmission.classify(remote, local);
                 if (head.state() != PrSubmission.FreshHead.State.MOVED) {
                     return new SubmitChecks(Optional.empty(), head.note(), null);
                 }
-                Optional<String> diffText = reviews.pullRequestDiff(root, number).join();
+                Optional<String> diffText = reviews.pullRequestDiff(root, number, current.explicitPullRequest()).join();
                 return diffText.isEmpty()
                         ? new SubmitChecks(Optional.empty(),
                                 PrSubmission.FreshHead.uncertain("the pull request's current diff could not be read").note(),
@@ -1046,7 +1086,10 @@ final class ReviewTabProvider {
         if (backend == null || annotations == null) {
             return CompletableFuture.completedFuture(Optional.of(STILL_LOADING));
         }
-        return backend.reviews().submit(current.diffRoot(), number, event, plan.composeBody(summary), plan.comments())
+        GitHubReviewService reviews = backend.reviews();
+        String body = plan.composeBody(summary);
+        return current.explicitPullRequest().map(target -> reviews.submit(current.diffRoot(), target, event, body, plan.comments()))
+                .orElseGet(() -> reviews.submit(current.diffRoot(), number, event, body, plan.comments()))
                 .thenApply(outcome -> switch (outcome) {
                     case GitHubReviewService.Posted posted -> {
                         PrSubmission.recordPosted(annotations, current.id(), plan, edited, Instant.now());
@@ -1207,7 +1250,7 @@ final class ReviewTabProvider {
             case PULL_REQUEST_FALLBACK -> Optional.of(
                     "the declared pull request base is unavailable; the diff is measured against "
                             + scope.base() + " instead and may include already-merged work");
-            case PULL_REQUEST, FORKED_FROM, DEFAULT_UNMEASURED -> Optional.empty();
+            case PULL_REQUEST, PULL_REQUEST_PINNED, FORKED_FROM, DEFAULT_UNMEASURED -> Optional.empty();
         });
     }
 

@@ -29,6 +29,15 @@ class GhCliPullRequestBodyTest {
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
     @Test
+    void aUrlReviewsBodyIsReadFromTheSelectedRepository(@TempDir Path dir) throws Exception {
+        Path receipt = scriptedGh(dir, "{\"body\":\"Exact PR description\"}", 0);
+        assertEquals(Optional.of("Exact PR description"), GhCliService.pullRequestBodyWith(dir.resolve("bin/gh"), dir,
+                858, Optional.of("github.com/selected/base")));
+        assertTrue(Files.readString(receipt).contains("args=pr view 858 --json body --repo github.com/selected/base"));
+    }
+
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    @Test
     void aBlankBodyAFailureAndABadNumberAreNoDescription(@TempDir Path dir) throws Exception {
         scriptedGh(dir, "{\"body\":\"  \"}", 0);
         assertEquals(Optional.empty(), GhCliService.pullRequestBodyWith(dir.resolve("bin/gh"), dir, 1));
@@ -40,6 +49,17 @@ class GhCliPullRequestBodyTest {
         Path receipt = scriptedGh(Files.createDirectories(dir.resolve("n")), "{}", 0);
         assertEquals(Optional.empty(), GhCliService.pullRequestBodyWith(dir.resolve("n/bin/gh"), dir, 0));
         assertFalse(Files.exists(receipt), "a non-positive number never reaches gh");
+    }
+
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    @Test
+    void anInvalidSelectedRepositoryNeverReachesGh(@TempDir Path dir) throws Exception {
+        Path receipt = scriptedGh(dir, "{\"body\":\"must not be read\"}", 0);
+        for (String repository : new String[] {"bad repo", "-x/y", "owner", "a/b/c/d"}) {
+            assertEquals(Optional.empty(), GhCliService.pullRequestBodyWith(dir.resolve("bin/gh"), dir, 858,
+                    Optional.of(repository)), repository);
+        }
+        assertFalse(Files.exists(receipt), "an invalid --repo value never reaches gh");
     }
 
     private static Path scriptedGh(Path dir, String answer, int exit) throws IOException {

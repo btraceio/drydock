@@ -18,6 +18,8 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * The Drydock tool window: a task-centric view of the IDE, next to the
@@ -29,6 +31,7 @@ public final class DrydockToolWindowFactory implements ToolWindowFactory, DumbAw
 
     /** The action id of the All Sessions picker added by the session host wave. */
     static final String ALL_SESSIONS = "Drydock.AllSessions";
+    static final String REVIEW_PR_BY_URL = "Drydock.ReviewPullRequestByUrl";
 
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
@@ -57,9 +60,9 @@ public final class DrydockToolWindowFactory implements ToolWindowFactory, DumbAw
         return label;
     }
 
-    /** The title bar's actions: the registered All Sessions… entry, so Find Action and the title share it. */
+    /** Title-bar actions share their registration with Find Action, not the tree's row selection. */
     static List<AnAction> titleActions() {
-        AnAction allSessions = ActionManager.getInstance().getAction(ALL_SESSIONS);
-        return allSessions == null ? List.of() : List.of(allSessions);
+        return Stream.of(ALL_SESSIONS, REVIEW_PR_BY_URL).map(ActionManager.getInstance()::getAction)
+                .filter(Objects::nonNull).toList();
     }
 }

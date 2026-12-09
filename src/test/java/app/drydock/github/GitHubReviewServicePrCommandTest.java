@@ -1,5 +1,6 @@
 package app.drydock.github;
 
+import app.drydock.domain.PullRequestTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -41,6 +42,18 @@ class GitHubReviewServicePrCommandTest {
         GitHubReviewService.runGhWith(dir.resolve("bin/gh"), dir, "diff", List.of(), 73);
 
         assertTrue(Files.readString(receipt).contains("args=pr diff -- 73"), Files.readString(receipt));
+    }
+
+    @Test
+    void aUrlReviewsPostUsesItsLiteralHostAndRepositoryNotGhPlaceholders() {
+        Path gh = Path.of("scripted-gh");
+        Path payload = Path.of("payload.json");
+        PullRequestTarget target = PullRequestTarget.fromUrl("https://github.com/selected/base/pull/73");
+        assertEquals(List.of("scripted-gh", "api", "--method", "POST", "--hostname", "github.com",
+                        "repos/selected/base/pulls/73/reviews", "--input", "payload.json"),
+                GitHubReviewService.reviewCommand(gh, 73, Optional.of(target), payload));
+        assertTrue(GitHubReviewService.reviewCommand(gh, 73, Optional.empty(), payload)
+                .contains("repos/{owner}/{repo}/pulls/73/reviews"));
     }
 
     private static Path scriptedGh(Path dir, String answer) throws IOException {

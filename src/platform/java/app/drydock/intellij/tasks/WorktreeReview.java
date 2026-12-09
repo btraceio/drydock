@@ -4,9 +4,11 @@ import app.drydock.agent.api.AgentKind;
 import app.drydock.agent.api.SphinxReviewSupport;
 import app.drydock.config.UserConfig;
 import app.drydock.domain.ManagedAgentSession;
+import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GhCliService;
 import app.drydock.git.PrCheckoutService;
+import app.drydock.git.PrReviewCheckout;
 import app.drydock.domain.ModelTiers;
 import app.drydock.domain.Repository;
 import app.drydock.domain.SessionMode;
@@ -18,6 +20,7 @@ import app.drydock.intellij.agent.AgentExecutionRegistry;
 import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.ReviewRequest;
 import app.drydock.review.ReviewIntent;
+import app.drydock.review.ReviewScope;
 import app.drydock.sdlc.Cancellation;
 import app.drydock.sdlc.LocalWorkflowMaterializer;
 import app.drydock.sdlc.MaterializedWorkflow;
@@ -34,6 +37,7 @@ import app.drydock.review.tour.ReviewTour;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -58,6 +62,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -151,6 +156,9 @@ public final class WorktreeReview {
 
     /** The idle-tree race's result text: the console was joined and nothing was sent. */
     static final String FOCUSED_NOTICE = "Focused existing session; no new review sent";
+
+    /** The sessions this IDE launched as reviews; a URL review joins only one of these. */
+    private static final Set<ManagedSessionId> REVIEW_SESSIONS = ConcurrentHashMap.newKeySet();
 
     /** The project's workflow for a target; the seam {@link #explicitRun} resolves policy through. */
     interface Policy {
@@ -359,8 +367,21 @@ public final class WorktreeReview {
         review(from, mainRoot, worktree, branch, false, true, ReviewTour.Kind.TOUR, Optional.empty());
     }
 
+    /** The global URL action carries GitHub's exact commit identities into the normal review launch. */
+    void reviewPullRequest(Project from, Path mainRoot, Path worktree, ReviewIntent intent,
+                           GhCliService.ReviewPullRequest pr, boolean sphinx) {
+        review(from, mainRoot, worktree, PrCheckoutService.localBranchFor(pr.target().number()), !sphinx,
+                sphinx, intent.kind(), Optional.of(intent), Optional.of(pr));
+    }
+
     private void review(Project from, Path mainRoot, Path worktree, String branch, boolean pickModel,
                         boolean sphinx, ReviewTour.Kind tourKind, Optional<ReviewIntent> intent) {
+        review(from, mainRoot, worktree, branch, pickModel, sphinx, tourKind, intent, Optional.empty());
+    }
+
+    private void review(Project from, Path mainRoot, Path worktree, String branch, boolean pickModel,
+                        boolean sphinx, ReviewTour.Kind tourKind, Optional<ReviewIntent> intent,
+                        Optional<GhCliService.ReviewPullRequest> exactPr) {
         // EDT entry: progress first; the real-path probe and everything else is filesystem work and
         // runs in the background task, which names the selected source.
         background.run(from, "Preparing review of " + branch + " (" + sourceOf(intent) + ")…", indicator -> {
@@ -371,19 +392,31 @@ public final class WorktreeReview {
                 return;
             }
             if (!inFlight.add(key.get())) {
+                if (exactPr.isPresent()) {
+                    messenger.show(from, "A review is already starting for " + branch + ".", Level.INFO);
+                }
                 return;
             }
+            // Hand off the guard to the launch future once the EDT launch is queued. It must cover the
+            // gap before a new session appears in the catalog, not just the preparation and model picker.
+            CompletableFuture<Void> settled = new CompletableFuture<>();
+            settled.whenComplete((ignored, failure) -> inFlight.remove(key.get()));
+            boolean queued = false;
             try {
-                materialize(from, mainRoot, worktree, branch, pickModel, sphinx, tourKind, intent, indicator);
+                queued = materialize(from, mainRoot, worktree, branch, pickModel, sphinx, tourKind, intent,
+                        exactPr, indicator, settled);
             } finally {
-                inFlight.remove(key.get());
+                if (!queued) {
+                    settled.complete(null);
+                }
             }
         });
     }
 
-    private void materialize(Project from, Path mainRoot, Path worktree, String branch, boolean pickModel,
-                             boolean sphinx, ReviewTour.Kind tourKind, Optional<ReviewIntent> intent,
-                             ProgressIndicator indicator) {
+    private boolean materialize(Project from, Path mainRoot, Path worktree, String branch, boolean pickModel,
+                                boolean sphinx, ReviewTour.Kind tourKind, Optional<ReviewIntent> intent,
+                                Optional<GhCliService.ReviewPullRequest> exactPr, ProgressIndicator indicator,
+                                CompletableFuture<Void> settled) {
         DrydockPluginService plugin = DrydockPluginService.getInstance();
         Optional<AgentKind> agent;
         // The repository's last-used values, read once: they seed the dialog's
@@ -407,23 +440,28 @@ public final class WorktreeReview {
                     : local.settings().lastUsedTiers(kind).orElse(ModelTiers.EMPTY);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return;
+            return false;
         } catch (ExecutionException | TimeoutException | RuntimeException e) {
             LOG.log(Level.WARNING, "Could not prepare the review of " + worktree, e);
             report(from, "Drydock could not prepare the review of " + branch + ": " + e.getMessage());
-            return;
+            return false;
+        }
+        Optional<PullRequestTarget> selectedUrl = intent.filter(i -> i.origin() == ReviewIntent.Origin.PULL_REQUEST_URL)
+                .flatMap(ReviewIntent::pullRequestTarget);
+        if (selectedUrl.isPresent() && focusOrRefuse(from, worktree, selectedUrl.get())) {
+            return false;
         }
         if (existingAction(intent, sphinx) == ExistingAction.RUN) {
             Optional<ManagedAgentSession> owner = PullRequestReview.runningSessionFor(
                     plugin.stateStore().state().sessions(), worktree);
             if (owner.isPresent()) {
                 runExplicit(from, plugin, mainRoot, branch, owner.get(), intent.get());
-                return;
+                return false;
             }
         }
         if (agent.isEmpty()) {
             report(from, "No agent CLI is available, so " + branch + " cannot be reviewed.");
-            return;
+            return false;
         }
 
         // The dialog runs on the EDT while this background task waits for its
@@ -437,7 +475,7 @@ public final class WorktreeReview {
                 : Optional.of(new PullRequestReview.ModelChoice(agent.get(),
                         lastUsedModel.apply(agent.get()), Optional.empty()));
         if (choice.isEmpty()) {
-            return; // cancelled, abandoned, failed, or the dialog never opened: no launch
+            return false; // cancelled, abandoned, failed, or the dialog never opened: no launch
         }
         AgentKind picked = choice.get().agent();
         Optional<String> model = choice.get().model();
@@ -451,14 +489,62 @@ public final class WorktreeReview {
         if (sphinx && sphinxSupport.isEmpty()) {
             report(from, "The " + AgentLabels.displayName(DrydockPluginService.getInstance().registry(), picked) + " harness has no sphinx plugin installed, so "
                     + branch + " cannot be reviewed in Sphinx.");
-            return;
+            return false;
         }
         Optional<ModelTiers> recordedTiers = choice.get().tiers();
         ModelTiers promptTiers = recordedTiers.orElseGet(() -> lastUsedTiers.apply(picked));
 
         if (!Files.isDirectory(worktree)) {
             report(from, "The worktree " + worktree + " is gone, so " + branch + " cannot be reviewed.");
-            return;
+            return false;
+        }
+
+        if (selectedUrl.isPresent()) {
+            GhCliService.ReviewPullRequest current;
+            boolean created = false;
+            try (GhCliService github = new GhCliService()) {
+                PrReviewCheckout checkout = new PrReviewCheckout();
+                new UrlReviewPreparation(plugin.sharedProjects(), checkout).revalidate(intent.orElseThrow().repository(),
+                        mainRoot, "The project at " + mainRoot, selectedUrl.get());
+                current = github.reviewPullRequest(mainRoot, selectedUrl.get()).get(20, TimeUnit.SECONDS);
+                if (exactPr.filter(pr -> !current.headOid().equals(pr.headOid())
+                        || !current.baseOid().equals(pr.baseOid())).isPresent()) {
+                    report(from, "The PR moved while the review was being prepared. Start Review PR by URL again.");
+                    return false;
+                }
+                if (sphinx && !checkout.canUseSphinx(worktree, current.target())) {
+                    report(from, "Sphinx cannot safely identify this PR from the checkout's GitHub remotes.");
+                    return false;
+                }
+                if (exactPr.isEmpty()) {
+                    // A rerun from the workbench carries the URL, not the previously fetched commits.
+                    created = checkout.prepare(mainRoot, worktree, current, indicator::checkCanceled);
+                } else {
+                    checkout.verify(mainRoot, worktree, current);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (ProcessCanceledException e) {
+                throw e;
+            } catch (ExecutionException | TimeoutException | RuntimeException e) {
+                SessionDialogs.reportLaunchFailure(from, "verify the selected PR", e);
+                return false;
+            }
+            if (created && indicator.isCanceled()) {
+                messenger.show(from, UrlReviewPreparation.keptAfterCancel(current.target().number(), worktree),
+                        Level.INFO);
+            }
+            indicator.checkCanceled();
+            if (focusOrRefuse(from, worktree, current.target())) {
+                return false;
+            }
+            Optional<String> command = sphinxSupport.map(support -> support.reviewPullRequestPrompt(current.target().number()));
+            Optional<RaiseOrOpenWindow.Scan> window = sphinx ? Optional.empty() : Optional.of(RaiseOrOpenWindow.scan(worktree));
+            ApplicationManager.getApplication().invokeLater(() -> openAndLaunch(from, mainRoot, worktree,
+                    branch, picked, model, promptTiers, recordedTiers, command, tourKind,
+                    Optional.of(current.target()), Optional.of(current), window, intent, settled), ModalityState.nonModal());
+            return true;
         }
 
         // The PR number is a branch-name parse; resolve it before the
@@ -482,7 +568,7 @@ public final class WorktreeReview {
                 joinRunningReview(from, running.get());
                 messenger.show(from, FOCUSED_NOTICE, Level.INFO);
             }
-            return;
+            return false;
         }
 
         Optional<PullRequestTarget> target = Optional.empty();
@@ -493,7 +579,7 @@ public final class WorktreeReview {
                 target = resolveTarget(github.pullRequest(mainRoot, repository, number.get()),
                         number.get(), 20, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                return;
+                return false;
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "Could not identify the review's PR target; starting review without a PR association",
                         e);
@@ -505,8 +591,43 @@ public final class WorktreeReview {
         ApplicationManager.getApplication().invokeLater(() ->
                 openAndLaunch(from, mainRoot, reused, branch, picked, model, promptTiers, recordedTiers,
                         sphinxCommand,
-                        tourKind, targetPullRequest),
+                        tourKind, targetPullRequest, Optional.empty(), Optional.empty(), intent, settled),
                 ModalityState.nonModal());
+        return true;
+    }
+
+    /** A pasted URL must never inject a second review or a prompt into an unrelated session. */
+    boolean focusOrRefuse(Project from, Path worktree, PullRequestTarget pr) {
+        Optional<ManagedAgentSession> running = PullRequestReview.runningSessionFor(
+                DrydockPluginService.getInstance().stateStore().state().sessions(), worktree);
+        switch (occupancy(running, pr, REVIEW_SESSIONS::contains)) {
+            case FREE -> {
+                return false;
+            }
+            case SAME_REVIEW -> {
+                joinRunningReview(from, running.orElseThrow());
+                messenger.show(from, FOCUSED_NOTICE, Level.INFO);
+            }
+            case OCCUPIED -> report(from, "Another session is using " + worktree + ". Stop it before reviewing this PR.");
+        }
+        return true;
+    }
+
+    /** What a running session on the URL review's worktree means for it; see {@link #occupancy}. */
+    enum Occupancy { FREE, SAME_REVIEW, OCCUPIED }
+
+    /**
+     * Pure: only a session this IDE started as a review ({@code startedAsReview}) of the same PR is
+     * that review. A PR association alone is not: any task can be linked to the PR.
+     */
+    static Occupancy occupancy(Optional<ManagedAgentSession> running, PullRequestTarget pr,
+                               Predicate<ManagedSessionId> startedAsReview) {
+        if (running.isEmpty()) {
+            return Occupancy.FREE;
+        }
+        return startedAsReview.test(running.get().id())
+                && running.get().targetPullRequest().filter(pr::samePullRequest).isPresent()
+                ? Occupancy.SAME_REVIEW : Occupancy.OCCUPIED;
     }
 
     /** Background: the explicit Run's one request against the session that owns the checkout. */
@@ -584,10 +705,13 @@ public final class WorktreeReview {
     private void openAndLaunch(Project from, Path mainRoot, Path worktree, String branch,
                                AgentKind agent, Optional<String> model, ModelTiers promptTiers,
                                Optional<ModelTiers> recordedTiers, Optional<String> sphinxPrompt,
-                               ReviewTour.Kind kind, Optional<PullRequestTarget> targetPullRequest) {
+                               ReviewTour.Kind kind, Optional<PullRequestTarget> targetPullRequest,
+                               Optional<GhCliService.ReviewPullRequest> exactPr, Optional<RaiseOrOpenWindow.Scan> window,
+                               Optional<ReviewIntent> intent, CompletableFuture<Void> settled) {
         if (from.isDisposed()) {
             LOG.log(Level.INFO, "The window was closed while the review of {0} was starting; {1} is untouched",
                     branch, worktree);
+            settled.complete(null);
             return;
         }
         String displayName = displayName(branch);
@@ -598,9 +722,25 @@ public final class WorktreeReview {
                 .map(PullRequestReview.ReviewPrompt::fixed)
                 .orElseGet(() -> PullRequestReview.ReviewPrompt.drydockReview(agent, promptTiers, model)
                         .asking(kind));
-        var launch = SessionDialogs.launchSession(from, worktree, mainRoot, agent, displayName,
-                SessionMode.WRITES, prompt::resolve, false, model, recordedTiers,
-                new SessionDialogs.PreparedSessionCallback() { }, List.of(), Optional.empty(), targetPullRequest);
+        if (sphinxPrompt.isEmpty()) {
+            exactPr.ifPresent(prompt::forPullRequest);
+        }
+        CompletableFuture<ManagedAgentSession> launch;
+        try {
+            launch = SessionDialogs.launchSession(from, worktree, mainRoot, agent, displayName,
+                    SessionMode.WRITES, prompt::resolve, false, model, recordedTiers,
+                    new SessionDialogs.PreparedSessionCallback() { }, List.of(), Optional.empty(), targetPullRequest);
+        } catch (RuntimeException e) {
+            settled.complete(null);
+            SessionDialogs.reportLaunchFailure(from, "start the review session", e);
+            return;
+        }
+        launch.whenComplete((started, error) -> {
+            if (started != null) {
+                REVIEW_SESSIONS.add(started.id());
+            }
+            settled.complete(null);
+        });
         ProgressManager.getInstance().run(new Task.Backgroundable(from,
                 "Starting review of " + branch + "…", false) {
             @Override
@@ -625,16 +765,28 @@ public final class WorktreeReview {
                         ApplicationManager.getApplication().invokeLater(
                                 () -> Messages.showWarningDialog(from, message, "Drydock"),
                                 ModalityState.nonModal(), from.getDisposed()));
-                if (absence.isEmpty()) {
+                if (absence.isEmpty() && (sphinxPrompt.isEmpty() || exactPr.isEmpty())) {
                     // The review is armed: the Drydock instruction rode the
                     // launch and the session holds the review tools. Its
                     // console's window's Review tab is where the human watches
                     // it, through the sanctioned opener the Changes link uses,
                     // without its empty-review offer: this session is preparing
                     // that review, and accepting the offer would start a second.
+                    // A URL review shows the exact scope its instruction names, in a new window and in
+                    // a reused one whose workbench may still show an earlier scope of this checkout.
+                    Optional<ReviewScope> shown = exactPr.isPresent() ? prompt.resolvedScope() : Optional.empty();
                     ApplicationManager.getApplication().invokeLater(
-                            () -> ReviewTabOpener.openWithoutOffer(from, Optional.of(started)),
-                            ModalityState.nonModal(), from.getDisposed());
+                            () -> {
+                                if (window.isEmpty()) {
+                                    ReviewTabOpener.openWithoutOffer(from, Optional.of(started), shown);
+                                } else {
+                                    RaiseOrOpenWindow.raiseOrOpen(from, worktree, displayName, window.get())
+                                            .ifPresent(project -> {
+                                                intent.ifPresent(value -> ReviewTabOpener.recordIntent(project, value));
+                                                ReviewTabOpener.openWithoutOffer(project, Optional.of(started), shown);
+                                            });
+                                }
+                            }, ModalityState.nonModal(), from.getDisposed());
                 }
             }
         });

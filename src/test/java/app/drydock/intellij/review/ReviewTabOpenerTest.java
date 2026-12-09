@@ -141,6 +141,33 @@ class ReviewTabOpenerTest {
     }
 
     @Test
+    void aReviewStartsExactScopeIsRecordedBeforeTheContentAndShownInsteadOfAMint() {
+        Project project = project("/repo");
+        ReviewScope started = scope();
+
+        opener(scopeSource()).openScopeIn(project, started);
+
+        // No mint and no offer: the scope is the session's own. Recorded before the content exists,
+        // so new content's first load and a live content's switch show the same scope.
+        assertEquals(List.of(
+                "saveDocuments",
+                "record: " + started,
+                "content: Drydock Review",
+                "openWorkbench",
+                "showScope: scope-1"), calls);
+        assertEquals(Optional.of(started), ReviewTabOpener.requestedScope(project));
+    }
+
+    @Test
+    void anOrdinaryOpenRecordsNoRequestedScope() {
+        Project project = project("/repo");
+        opener(scopeSource()).openIn(project, Optional.of(link));
+
+        assertEquals(Optional.empty(), ReviewTabOpener.requestedScope(project));
+        assertFalse(calls.stream().anyMatch(call -> call.startsWith("showScope")), calls::toString);
+    }
+
+    @Test
     void theChangesLinkSavesBeforeAnyBackgroundWorkAndReRunsTheDiffAfterActivatingTheWindow() {
         opener(scopeSource()).openIn(project("/repo"), Optional.of(link));
 
@@ -559,6 +586,11 @@ class ReviewTabOpenerTest {
             @Override
             public void reloadTab(Project project) {
                 calls.add("reloadTab");
+            }
+
+            @Override
+            public void showScope(Project project, ReviewScope scope) {
+                calls.add("showScope: " + scope.id());
             }
 
             @Override

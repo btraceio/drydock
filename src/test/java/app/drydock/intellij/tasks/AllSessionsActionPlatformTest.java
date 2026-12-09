@@ -171,7 +171,9 @@ public class AllSessionsActionPlatformTest extends HeavyPlatformTestCase {
                     default -> method.getReturnType() == boolean.class ? Boolean.FALSE : null;
                 });
         new DrydockToolWindowFactory().createToolWindowContent(getProject(), window);
-        assertEquals(List.of(ActionManager.getInstance().getAction(ID)), titleActions);
+        AnAction reviewByUrl = ActionManager.getInstance().getAction(DrydockToolWindowFactory.REVIEW_PR_BY_URL);
+        assertInstanceOf(reviewByUrl, ReviewPullRequestByUrlAction.class);
+        assertEquals(List.of(ActionManager.getInstance().getAction(ID), reviewByUrl), titleActions);
         assertEquals(1, contents.getContentCount());
     }
 

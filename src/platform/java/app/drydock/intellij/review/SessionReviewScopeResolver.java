@@ -4,6 +4,8 @@ import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.SessionStatusFacet;
 import app.drydock.git.GhCliService;
 import app.drydock.git.GitStatusService;
+import app.drydock.git.PrCheckoutService;
+import app.drydock.git.ReviewBase;
 import app.drydock.git.NotAGitRepositoryException;
 import app.drydock.git.WorktreeService;
 import app.drydock.git.WorktreeService.Worktree;
@@ -105,6 +107,26 @@ public final class SessionReviewScopeResolver {
             return pullRequest.thenCompose(found -> scopes.forCheckout(main.path(), own.path(), own.branch(),
                             Optional.of(session.id()), found))
                     .thenApply(SessionReviewScopes.Scopes::local);
+        });
+    }
+
+    /** Bind the verified URL review without asking the checkout's default remote to select its base. */
+    public CompletableFuture<ReviewScope> resolvePullRequest(ManagedAgentSession session,
+                                                             GhCliService.ReviewPullRequest pr) {
+        Path checkout = session.workingDirectory();
+        return worktrees.list(checkout).thenApply(listed -> {
+            Worktree main = listed.stream().filter(Worktree::mainCheckout).findFirst().orElseThrow();
+            Worktree own = ownEntry(listed, checkout);
+            String branch = PrCheckoutService.localBranchFor(pr.target().number());
+            if (own.mainCheckout() || own.branch().filter(branch::equals).isEmpty()
+                    || session.targetPullRequest().filter(pr.target()::samePullRequest).isEmpty()) {
+                throw new IllegalStateException("The checkout no longer holds the selected pull request.");
+            }
+            refuseIfHeldByRunningSession(session, main, own);
+            return registry.mint(ReviewScopeRegistry.spec(ReviewScope.Kind.WORKTREE, main.path(),
+                    Optional.of(own.path()), pr.baseOid(), branch,
+                    Optional.of(new ReviewScope.PullRequestRef(pr.target().number(), Optional.of(pr.target().url()))),
+                    Optional.of(session.id()), Optional.of(ReviewBase.Origin.PULL_REQUEST_PINNED)));
         });
     }
 

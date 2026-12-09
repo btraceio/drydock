@@ -1,6 +1,7 @@
 package app.drydock.git;
 
 import app.drydock.app.LoginShellEnvironment;
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.ProcessTimeoutException;
@@ -346,17 +347,26 @@ public final class GhCliService implements AutoCloseable {
      * failing.
      */
     public CompletableFuture<Optional<String>> pullRequestBody(Path root, int number) {
-        return CompletableFuture.supplyAsync(() -> locate().flatMap(gh -> pullRequestBodyWith(gh, root, number)),
+        return pullRequestBody(root, number, Optional.empty());
+    }
+
+    public CompletableFuture<Optional<String>> pullRequestBody(Path root, int number, Optional<String> repository) {
+        return CompletableFuture.supplyAsync(() -> locate().flatMap(gh -> pullRequestBodyWith(gh, root, number, repository)),
                 executor);
     }
 
     /** The body lookup with {@code gh} already resolved; static so the argv is testable with a scripted gh. */
     static Optional<String> pullRequestBodyWith(Path gh, Path root, int number) {
-        if (number <= 0) {
+        return pullRequestBodyWith(gh, root, number, Optional.empty());
+    }
+
+    static Optional<String> pullRequestBodyWith(Path gh, Path root, int number, Optional<String> repository) {
+        if (number <= 0 || repository.filter(value -> !validRepository(value)).isPresent()) {
             return Optional.empty();
         }
-        ProcessResult result = runIn(root,
-                List.of(gh.toString(), "pr", "view", String.valueOf(number), "--json", "body"));
+        List<String> command = new ArrayList<>(List.of(gh.toString(), "pr", "view", String.valueOf(number), "--json", "body"));
+        repository.ifPresent(value -> command.addAll(List.of("--repo", value)));
+        ProcessResult result = runIn(root, command);
         if (result == null) {
             return Optional.empty();
         }
@@ -706,6 +716,54 @@ public final class GhCliService implements AutoCloseable {
         }
         return parseBranchPullRequests("[" + result.stdout() + "]", false).stream()
                 .filter(pr -> pr.number() == number).findFirst();
+    }
+
+    /** An exact PR lookup for review; both commits come from the repository in the URL. */
+    public record ReviewPullRequest(PullRequestTarget target, String title, String baseOid, String headOid) {
+        public ReviewPullRequest {
+            Objects.requireNonNull(target, "target");
+            Objects.requireNonNull(title, "title");
+            if (!baseOid.matches("[0-9a-f]{40}") || !headOid.matches("[0-9a-f]{40}")) {
+                throw new IllegalArgumentException("GitHub did not return full PR commit IDs.");
+            }
+        }
+    }
+
+    public CompletableFuture<ReviewPullRequest> reviewPullRequest(Path root, PullRequestTarget target) {
+        return CompletableFuture.supplyAsync(() -> reviewPullRequestWith(locate().orElseThrow(() ->
+                new IllegalStateException("The GitHub CLI (gh) is not installed.")), root, target), executor);
+    }
+
+    static ReviewPullRequest reviewPullRequestWith(Path gh, Path root, PullRequestTarget target) {
+        ProcessResult result = runIn(root, List.of(gh.toString(), "pr", "view", String.valueOf(target.number()),
+                "--repo", target.repository(), "--json", "url,title,state,baseRefOid,headRefOid"));
+        if (result == null || result.exitCode() != 0) {
+            throw new IllegalStateException("Could not read " + target.url() + (result == null
+                    ? ": gh did not complete." : ": " + ProcessRunner.excerpt(result.stderr())));
+        }
+        return parseReviewPullRequest(target, result.stdout());
+    }
+
+    static ReviewPullRequest parseReviewPullRequest(PullRequestTarget target, String json) {
+        try {
+            if (JsonParser.parse(json) instanceof JsonObject pr
+                    && pr.get("url") instanceof JsonString url
+                    && pr.get("title") instanceof JsonString title
+                    && pr.get("state") instanceof JsonString state
+                    && pr.get("baseRefOid") instanceof JsonString base
+                    && pr.get("headRefOid") instanceof JsonString head) {
+                if (!target.samePullRequest(PullRequestTarget.fromUrl(url.value()))) {
+                    throw new IllegalStateException("GitHub returned a different pull request for " + target.url());
+                }
+                if (!"OPEN".equals(state.value())) {
+                    throw new IllegalStateException("Only open pull requests can be reviewed: " + target.url());
+                }
+                return new ReviewPullRequest(target, title.value(), base.value(), head.value());
+            }
+        } catch (JsonParseException | IllegalArgumentException e) {
+            throw new IllegalStateException("GitHub returned invalid PR details for " + target.url(), e);
+        }
+        throw new IllegalStateException("GitHub returned incomplete PR details for " + target.url());
     }
 
     /**

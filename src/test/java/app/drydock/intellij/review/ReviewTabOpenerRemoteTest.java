@@ -82,6 +82,7 @@ class ReviewTabOpenerRemoteTest {
             @Override public void prepareContent(Project project, String id) { calls.add("content: " + id); }
             @Override public void saveDocuments(Project project) { calls.add("saveDocuments"); }
             @Override public void reloadTab(Project project) { calls.add("reloadTab"); }
+            @Override public void showScope(Project project, ReviewScope scope) { calls.add("showScope"); }
             @Override public void openWorkbench(Project project) { calls.add("openWorkbench"); }
         };
         ReviewTabOpener.ScopeSource scopes = (checkout, link) -> {

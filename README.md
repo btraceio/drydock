@@ -19,7 +19,12 @@ toolbar of every window, and an **Agents** tab on the Welcome screen).
 - **Git & GitHub awareness** — repository status, review (branch-vs-main scope
   in the Commit tool window, findings as gutter cards in the diff viewer), and
   the finish flow: merge locally or push + PR. Checked-out pull requests are
-  named as the PRs they are, whoever opened them.
+  named as the PRs they are, whoever opened them. **Review PR by URL…** in the
+  Drydock title bar starts a Section Review or Educational Tour for an open
+  GitHub.com PR in a registered local project. It refuses a stale or modified
+  PR worktree without resetting it. Sphinx is also offered when the project's
+  default review agent supports it and its GitHub remotes identify the PR's
+  repository unambiguously.
 - **MCP tools for your sessions** — sessions Drydock starts can call back into
   the plugin: read and reply to the review comments you left on a diff, create
   worktrees and open sessions in them (bounded; a session an agent started

@@ -1,5 +1,6 @@
 package app.drydock.git;
 
+import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GhCliService.PrInfo.PrLifecycle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -35,6 +36,25 @@ class GhCliPullRequestTargetTest {
         assertEquals(PrLifecycle.CLOSED, result.state());
         assertEquals(List.of("pr", "view", "898", "--json", "number,state,isDraft,headRefName,title,url",
                 "--repo", "github.com/DataDog/java-profiler"), Files.readAllLines(dir.resolve("args")));
+    }
+
+    @Test
+    void urlReviewRequiresAnOpenExactMatchAndBothCommitIds(@TempDir Path dir) throws Exception {
+        var target = PullRequestTarget.fromReviewUrl("https://github.com/Owner/Repo/pull/81/files#diff-a");
+        String base = "a".repeat(40);
+        String head = "b".repeat(40);
+        String json = """
+                {"title":"From fork","state":"OPEN","isDraft":true,"url":"https://github.com/owner/repo/pull/81",
+                 "baseRefOid":"%s","headRefOid":"%s"}
+                """.formatted(base, head);
+        var pr = GhCliService.reviewPullRequestWith(gh(dir, json, 0), dir, target);
+        assertEquals(new GhCliService.ReviewPullRequest(target, "From fork", base, head), pr);
+        assertEquals(List.of("pr", "view", "81", "--repo", "github.com/Owner/Repo", "--json",
+                "url,title,state,baseRefOid,headRefOid"), Files.readAllLines(dir.resolve("args")));
+        for (String invalid : List.of(json.replace("owner/repo", "other/repo"), json.replace("/81", "/18"),
+                json.replace("OPEN", "MERGED"), json.replace("OPEN", "CLOSED"), json.replace(base, "origin/main"))) {
+            assertThrows(IllegalStateException.class, () -> GhCliService.parseReviewPullRequest(target, invalid));
+        }
     }
 
     @Test
