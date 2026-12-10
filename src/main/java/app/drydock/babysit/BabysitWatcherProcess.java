@@ -1,5 +1,6 @@
 package app.drydock.babysit;
 
+import app.drydock.process.ExecutableNames;
 import app.drydock.process.ProcessRunner;
 
 import java.io.IOException;
@@ -74,9 +75,16 @@ public final class BabysitWatcherProcess {
         return List.copyOf(command);
     }
 
-    /** {@code <java.home>/bin/java}: the runtime this JVM runs on. */
+    /**
+     * {@code <java.home>/bin/java} ({@code java.exe} on Windows): the runtime
+     * this JVM runs on.
+     */
     public static Path javaExecutable() {
-        return Path.of(System.getProperty("java.home"), "bin", "java");
+        Path bin = Path.of(System.getProperty("java.home"), "bin");
+        return ExecutableNames.candidates(bin, "java").stream()
+                .filter(Files::isRegularFile)
+                .findFirst()
+                .orElse(bin.resolve("java"));
     }
 
     /**
