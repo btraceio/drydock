@@ -16,6 +16,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
+import java.awt.Container;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -200,6 +201,25 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         ReviewFlowMarks marks = new ReviewFlowMarks(PropertiesComponent.getInstance(getProject()));
         marks.storeSeen("scope-1", Set.of("live", "gone"), List.of("live"));
         assertEquals(Set.of("live"), marks.seen("scope-1"));
+    }
+
+    public void testPreviousHunkSitsBesideNextHunk() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                ReviewWorkbenchEditorPlatformTest.NO_ACTIONS);
+        try {
+            assertEquals("Previous Hunk", view.back.getText());
+            assertSame(view.next.getParent(), view.back.getParent());
+            Container row = view.next.getParent();
+            assertEquals(row.getComponentZOrder(view.back) + 1, row.getComponentZOrder(view.next));
+            view.next.doClick();
+            assertTrue(view.back.isEnabled());
+            view.back.doClick();
+            assertEquals(A_0, current(flow));
+        } finally {
+            Disposer.dispose(view);
+        }
     }
 
     public void testTheQueueShowsTheCurrentHunkAndAPickGoesToIt() {

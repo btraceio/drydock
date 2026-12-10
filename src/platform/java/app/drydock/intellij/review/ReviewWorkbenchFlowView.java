@@ -81,7 +81,7 @@ import java.util.function.Consumer;
  * processor on {@link #FLOW_PLACE}, whose settings fold the unchanged code
  * around the hunk, and its viewers are decorated like a section card's
  * ({@link Actions#decorator}). Below the diff are the comment composer and
- * the footer: Next (J), Comment (C), Flag (F), Back (K). After the last
+ * the footer: Previous (K) and Next (J) side by side, Comment (C), Flag (F). After the last
  * hunk the centre shows the finish screen: its counts, Approve (an
  * approved verdict for every seen hunk not approved yet), and in a pull
  * request review Review &amp; Post…. EDT.
@@ -100,7 +100,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     static final String COMMENT = "Comment";
     static final String FLAG = "Flag";
     static final String UNFLAG = "Unflag";
-    static final String BACK = "Back";
+    static final String BACK = "Previous Hunk";
     static final String MOVING_ON = "Moving on marks this hunk seen";
     static final String OPEN_IN_EDITOR = "Open in Editor";
     static final String FLAGGED = "Flagged";
@@ -269,7 +269,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         next.setToolTipText("Mark this hunk seen and show the next one (J)");
         comment.setToolTipText("Comment on this hunk's changed lines (C)");
         flag.setToolTipText("Flag this hunk to come back to (F)");
-        back.setToolTipText("Show the previous hunk (K)");
+        back.setToolTipText("Mark this hunk seen and show the previous one (K)");
         next.addActionListener(e -> flow.next());
         comment.addActionListener(e -> openComposer());
         flag.addActionListener(e -> flow.toggleFlag());
@@ -282,6 +282,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         ReviewTypography.apply(notice, ReviewTypography.Role.META);
         JPanel left = new JPanel(new HorizontalLayout(JBUI.scale(8)));
         left.setOpaque(false);
+        // Previous beside Next: the two ways through the queue sit together, in reading order.
+        left.add(back);
         left.add(next);
         left.add(comment);
         left.add(flag);
@@ -291,7 +293,6 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
                 JBUI.Borders.empty(8, 16)));
         footer.add(left, BorderLayout.WEST);
         footer.add(hint, BorderLayout.CENTER);
-        footer.add(back, BorderLayout.EAST);
         JPanel south = new JPanel(new BorderLayout());
         south.add(composer, BorderLayout.NORTH);
         south.add(footer, BorderLayout.SOUTH);
