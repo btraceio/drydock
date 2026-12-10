@@ -1,6 +1,7 @@
 package app.drydock.intellij.remote;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.SshCommandBuilder;
@@ -16,7 +17,6 @@ import app.drydock.workspace.CommandRunner;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -108,10 +108,11 @@ public final class RemoteWorkflowPublication {
                     nsDir + "/pending", pendingDir), deadline) == null) {
                 return new Failed("remote pending directory unavailable");
             }
-            scratch = Files.createTempDirectory("drydock-wf-",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            Path tempRoot = Path.of(System.getProperty("java.io.tmpdir"));
+            scratch = Files.createTempDirectory(tempRoot, "drydock-wf-",
+                    OwnerOnlyFiles.attributes(tempRoot, OwnerOnlyFiles.DIRECTORY));
             Path local = Files.write(scratch.resolve(ARCHIVE_NAME), archive.bytes());
-            Files.setPosixFilePermissions(local, PosixFilePermissions.fromString("rw-------"));
+            OwnerOnlyFiles.apply(local, OwnerOnlyFiles.FILE);
             if (cancel.isCancelled()) {
                 return new Cancelled();
             }

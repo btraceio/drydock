@@ -29,6 +29,7 @@ import app.drydock.agent.providers.pi.internal.PiSphinxProbe;
 import app.drydock.agent.providers.pi.internal.PiVersionProbe;
 import app.drydock.agent.spi.AgentProvider;
 import app.drydock.app.LoginShellEnvironment;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonWriter;
 
@@ -41,7 +42,6 @@ import java.lang.System.Logger.Level;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -357,8 +357,7 @@ public final class PiAgentProvider implements AgentProvider {
             return EditorAskLaunch.refused("The first turn could not be armed.");
         }
         try {
-            Files.createDirectories(receipts, PosixFilePermissions.asFileAttribute(
-                    PosixFilePermissions.fromString("rwx------")));
+            Files.createDirectories(receipts, OwnerOnlyFiles.attributes(receipts, OwnerOnlyFiles.DIRECTORY));
         } catch (IOException | RuntimeException e) {
             observer.close();
             return EditorAskLaunch.refused("Pi receipt directory could not be prepared.");

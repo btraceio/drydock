@@ -1,5 +1,6 @@
 package app.drydock.workspace;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.ProcessTimeoutException;
@@ -20,7 +21,6 @@ import java.lang.System.Logger.Level;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -308,7 +308,7 @@ public final class ProxyBootstrap {
         // 0600 before a single byte is written: the derived config still
         // carries the gateway headers, and a shared-readable temp file would
         // leak them to every local user for the copy's duration.
-        Files.setPosixFilePermissions(staged, PosixFilePermissions.fromString("rw-------"));
+        OwnerOnlyFiles.apply(staged, OwnerOnlyFiles.FILE);
         Files.writeString(staged, JsonWriter.write(derived), StandardCharsets.UTF_8);
         return staged;
     }

@@ -1,5 +1,7 @@
 package app.drydock.editorqa;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -12,9 +14,6 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -533,17 +532,8 @@ public final class EditorAskHistoryStore implements AutoCloseable {
      */
     static void writeAtomically(Path target, byte[] bytes) throws IOException {
         Path dir = target.getParent();
-        boolean posix = dir.getFileSystem().supportedFileAttributeViews().contains("posix");
-        if (posix) {
-            Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        } else {
-            Files.createDirectories(dir);
-        }
-        FileAttribute<?>[] attrs = posix
-                ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(Set.of(
-                        PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))}
-                : new FileAttribute<?>[0];
-        Path temp = Files.createTempFile(dir, "ask", ".tmp", attrs);
+        Files.createDirectories(dir, OwnerOnlyFiles.attributes(dir, OwnerOnlyFiles.DIRECTORY));
+        Path temp = Files.createTempFile(dir, "ask", ".tmp", OwnerOnlyFiles.attributes(dir, OwnerOnlyFiles.FILE));
         try {
             try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE)) {
                 ByteBuffer buffer = ByteBuffer.wrap(bytes);

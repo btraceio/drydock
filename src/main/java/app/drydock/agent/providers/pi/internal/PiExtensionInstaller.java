@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.pi.internal;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -7,11 +9,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Writes an extension pi loads with {@code -e} -- native MCP registration
@@ -36,12 +34,6 @@ import java.util.Set;
  * (AGENTS.md).</p>
  */
 public final class PiExtensionInstaller {
-
-    private static final FileAttribute<?> OWNER_ONLY =
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-
-    private static final Set<PosixFilePermission> OWNER_ONLY_DIRECTORY =
-            PosixFilePermissions.fromString("rwx------");
 
     private final Path stateDirectory;
     private final String fileName;
@@ -90,9 +82,9 @@ public final class PiExtensionInstaller {
         Path directory = extensionFile().getParent();
         Files.createDirectories(directory.getParent());
         try {
-            Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIRECTORY));
+            Files.createDirectory(directory, OwnerOnlyFiles.attributes(directory, OwnerOnlyFiles.DIRECTORY));
         } catch (FileAlreadyExistsException existing) {
-            Files.setPosixFilePermissions(directory, OWNER_ONLY_DIRECTORY);
+            OwnerOnlyFiles.apply(directory, OwnerOnlyFiles.DIRECTORY);
         }
         Path target = extensionFile();
         writeAtomically(target, source);
@@ -109,7 +101,7 @@ public final class PiExtensionInstaller {
         Path temp = target.resolveSibling(target.getFileName() + "." + ProcessHandle.current().pid()
                 + "." + Thread.currentThread().threadId() + ".tmp");
         Files.deleteIfExists(temp);
-        Files.createFile(temp, OWNER_ONLY);
+        Files.createFile(temp, OwnerOnlyFiles.attributes(temp, OwnerOnlyFiles.FILE));
         try {
             Files.writeString(temp, content, StandardCharsets.UTF_8);
             try {

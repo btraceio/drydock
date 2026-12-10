@@ -7,9 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
-import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,12 +17,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import app.drydock.agent.api.EvalTokenResolver;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.ProcessTimeoutException;
@@ -240,9 +237,6 @@ public class ClaudeEvalContainer {
     private static final String BASE_URL_KEY = "ANTHROPIC_BASE_URL";
     private static final String HELPER_TTL_KEY = "CLAUDE_CODE_API_KEY_HELPER_TTL_MS";
 
-    private static final FileAttribute<Set<PosixFilePermission>> OWNER_ONLY =
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-
     /** {@code gitdir: <path>} in a worktree's {@code .git} file. */
     private static final Pattern GITDIR_LINE = Pattern.compile("^gitdir:\\s+(.+)$");
 
@@ -442,11 +436,8 @@ public class ClaudeEvalContainer {
                 + "export " + AUTH_TOKEN_ENV + "=\"$(cat " + shellQuote(tokenFile.toString()) + ")\"\n"
                 + innerCommand + "\n",
                 StandardCharsets.UTF_8);
-        try {
-            Files.setPosixFilePermissions(entrypoint, PosixFilePermissions.fromString("rwx------"));
-        } catch (UnsupportedOperationException ignored) {
-            // Non-POSIX FS: the container's sh will still read it; the exec bit is cosmetic then.
-        }
+        // A no-op on a non-POSIX FS: the container's sh still reads it; the exec bit is cosmetic then.
+        OwnerOnlyFiles.apply(entrypoint, "rwx------");
 
         Path mainRepoRoot = resolveMainRepoRoot(worktree);
         StringBuilder cmd = new StringBuilder("docker run --rm -it");
@@ -947,11 +938,8 @@ public class ClaudeEvalContainer {
     private static void writeOwnerOnly(Path target, String content) throws IOException {
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         Files.writeString(temp, content, StandardCharsets.UTF_8);
-        try {
-            Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException ignored) {
-            // Non-POSIX FS: best-effort; the file is in an owner-only dir.
-        }
+        // A no-op on a non-POSIX FS: best-effort there; the file is in an owner-only dir.
+        OwnerOnlyFiles.apply(temp, OwnerOnlyFiles.FILE);
         try {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {

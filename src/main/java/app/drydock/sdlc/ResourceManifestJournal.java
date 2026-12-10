@@ -1,5 +1,7 @@
 package app.drydock.sdlc;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -11,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -154,8 +155,7 @@ public final class ResourceManifestJournal {
                 + "\n";
         Path dir = file.toAbsolutePath().getParent();
         Files.createDirectories(dir);
-        Path tmp = Files.createTempFile(dir, ".rmj-", ".tmp",
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Path tmp = Files.createTempFile(dir, ".rmj-", ".tmp", OwnerOnlyFiles.attributes(dir, OwnerOnlyFiles.FILE));
         try {
             try (var ch = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
                 ch.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));

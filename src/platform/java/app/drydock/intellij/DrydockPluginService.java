@@ -54,6 +54,7 @@ import app.drydock.intellij.session.BabysitMonitorService;
 import app.drydock.intellij.session.PluginBabysitToolContext;
 import app.drydock.intellij.tasks.BabysitEscalations;
 import app.drydock.intellij.tasks.SessionPullRequestLookup;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.projects.SharedProject;
 import app.drydock.review.RemoteReviewDataSource;
 import app.drydock.review.RemoteSnapshotCache;
@@ -80,7 +81,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -962,8 +962,7 @@ public final class DrydockPluginService implements Disposable {
                     (host, exclude) -> { throw new IOException("remote port probe not wired"); },
                     (id, host, port) -> false, System::nanoTime, d -> Thread.sleep(d));
             Path credentials = baseDir.resolve("remote-credentials");
-            Files.createDirectories(credentials, PosixFilePermissions.asFileAttribute(
-                    PosixFilePermissions.fromString("rwx------")));
+            Files.createDirectories(credentials, OwnerOnlyFiles.attributes(credentials, OwnerOnlyFiles.DIRECTORY));
             RemoteCredentialGenerations generations =
                     new RemoteCredentialGenerations(CommandRunner.PRODUCTION, credentials, Clock.systemUTC());
             RemoteRenamer renamer = this::renameRemoteFromAgent;
