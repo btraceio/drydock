@@ -9,6 +9,7 @@ import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
@@ -261,7 +262,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
     }
 
     /** A stand-in live process: prints one line, then idles — never a Drydock agent. */
-    private static final List<String> LIVE_AGENT = List.of("/bin/sh", "-c", "printf 'up\\n'; sleep 60");
+    private static final List<String> LIVE_AGENT = FakeProgram.steps("print=up\\n", "sleep=60");
 
     /** The no-op end listener a start's owner needs. */
     private static final AgentExecutionListener OWNER = new AgentExecutionListener() {

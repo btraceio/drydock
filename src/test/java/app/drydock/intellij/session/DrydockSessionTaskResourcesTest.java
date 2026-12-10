@@ -10,6 +10,7 @@ import app.drydock.intellij.agent.LaunchClaims;
 import app.drydock.intellij.review.SessionMcpAccess;
 import app.drydock.state.JsonApplicationStateRepository;
 import app.drydock.tasks.*;
+import app.drydock.testing.FakeProgram;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -128,7 +129,7 @@ class DrydockSessionTaskResourcesTest {
             @Override public Optional<List<String>> buildTransferSummaryCommand(Path wd, String id, String prompt) {
                 String answer = prompt.replace("<current goal>", "goal").replace("<what is done>", "completed")
                         .replace("<concrete next steps>", "next").replace("<constraints, failures, or none>", "none");
-                return Optional.of(List.of("/usr/bin/printf", "%s", answer));
+                return Optional.of(FakeProgram.command("print", answer));
             }
         };
         provider.delivery = McpDelivery.CONFIG_FILE;

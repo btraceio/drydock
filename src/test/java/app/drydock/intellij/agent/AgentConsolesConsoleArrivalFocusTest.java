@@ -9,6 +9,7 @@ import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -108,7 +109,7 @@ public class AgentConsolesConsoleArrivalFocusTest extends HeavyPlatformTestCase 
                 Optional.empty(), false));
         seeded.add(id);
         var future = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), getProject(), new AgentExecutionListener() { });
+                FakeProgram.command("sleep", "30"), getProject(), new AgentExecutionListener() { });
         waitFor(future::isDone);
         return future.get(1, TimeUnit.SECONDS);
     }

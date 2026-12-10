@@ -1,6 +1,7 @@
 package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.execution.process.KillableProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
@@ -85,11 +86,11 @@ public class SessionHostRetentionPlatformTest extends HeavyPlatformTestCase {
         }
     }
 
-    private ManagedSessionId start(String script, Path trigger) throws Exception {
+    private ManagedSessionId start(String... steps) throws Exception {
         ManagedSessionId id = ManagedSessionId.newId();
         started.add(id);
         var future = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", script, trigger.toString()), getProject(), new AgentExecutionListener() {
+                FakeProgram.steps(steps), getProject(), new AgentExecutionListener() {
                     @Override
                     public void executionTerminated(ManagedSessionId sessionId, boolean stop, Integer code) {
                         exits.put(sessionId, code);

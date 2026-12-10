@@ -1,5 +1,7 @@
 package app.drydock.lsp;
 
+import app.drydock.testing.FakeProgram;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,8 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The one real-process contract test of the tier (spec section 9): the
  * process class's own behavior — cat echo round-trip, spawn failure,
  * stdin-EOF exit, bounded forced kill of a child that ignores EOF,
- * idempotent and interruption-safe close — pinned with local binaries
- * only, never a language server.
+ * idempotent and interruption-safe close — pinned with a local child
+ * only ({@link FakeProgram}: this JVM's own {@code java}, so it runs on
+ * every host), never a language server.
  */
 class LspServerProcessTest {
 
@@ -32,7 +35,7 @@ class LspServerProcessTest {
     @Test
     @Timeout(30)
     void catEchoesBytesBackAndExitsCleanlyOnStdinEof() throws Exception {
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/cat"), null);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("cat"), null);
         try {
             byte[] payload = "Content-Length: 7\r\n\r\n{\"id\":1}".getBytes(StandardCharsets.UTF_8);
             server.stdin().write(payload);
@@ -77,7 +80,7 @@ class LspServerProcessTest {
         // destroyForcibly() can end it. Grace (1 s) + kill join (2 s) +
         // drainer join (2 s) is the internal worst case; the test ceiling
         // leaves margin for a slow machine without hiding a regression.
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/sleep", "600"), null);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("sleep", "600"), null);
 
         long start = System.nanoTime();
         server.close();
@@ -93,7 +96,12 @@ class LspServerProcessTest {
     @Test
     @Timeout(30)
     void closeIsIdempotentAndFastWhenAlreadyClosed() throws Exception {
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/cat"), null);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("cat"), null);
+        // An echoed byte proves the child is up and reading, so the graceful close's EOF is what ends it,
+        // not a race with the JVM's own start-up.
+        server.stdin().write('x');
+        server.stdin().flush();
+        assertEquals('x', server.stdout().read());
 
         long start = System.nanoTime();
         server.close();
@@ -109,7 +117,7 @@ class LspServerProcessTest {
     @Test
     @Timeout(30)
     void interruptedCloseRestoresTheFlagAndStillReleasesTheChild() throws Exception {
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/sleep", "600"), null);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("sleep", "600"), null);
         Throwable[] failure = new Throwable[1];
         Thread closer = new Thread(() -> {
             try {
@@ -136,10 +144,11 @@ class LspServerProcessTest {
     @Test
     @Timeout(30)
     void startsInTheGivenWorkingDirectory(@TempDir Path dir) throws Exception {
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/pwd"), dir);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("pwd"), dir);
         try {
             String pwd = new String(server.stdout().readAllBytes(), StandardCharsets.UTF_8).strip();
-            assertEquals(dir.toRealPath().toString(), pwd);
+            // The same directory, however the child spells it (Windows may hand it the short 8.3 form).
+            assertEquals(dir.toRealPath(), Path.of(pwd).toRealPath());
         } finally {
             server.close();
         }
@@ -151,7 +160,7 @@ class LspServerProcessTest {
         // A shell would fold the spaces and execute the semicolon; an
         // argument list must deliver the string byte for byte.
         String argument = "two  spaces; printf boom";
-        LspServerProcess server = LspServerProcess.start(List.of("/bin/echo", argument), null);
+        LspServerProcess server = LspServerProcess.start(FakeProgram.command("args", argument), null);
         try {
             String echoed = new String(server.stdout().readAllBytes(), StandardCharsets.UTF_8).strip();
             assertEquals(argument, echoed);

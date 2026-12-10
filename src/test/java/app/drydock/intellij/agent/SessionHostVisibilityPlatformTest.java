@@ -1,6 +1,7 @@
 package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorProvider;
@@ -88,7 +89,7 @@ public class SessionHostVisibilityPlatformTest extends HeavyPlatformTestCase {
         ManagedSessionId id = ManagedSessionId.newId();
         started.add(id);
         var future = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), getProject(), new AgentExecutionListener() { });
+                FakeProgram.command("sleep", "30"), getProject(), new AgentExecutionListener() { });
         waitFor(future::isDone);
         future.get(1, TimeUnit.SECONDS);
         return id;

@@ -1,6 +1,9 @@
 package app.drydock.git;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.FakeProgram;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Integration tests against real temporary Git repositories (plan section
@@ -830,7 +834,7 @@ class GitStatusServiceTest {
     @Test
     void aKilledProcessIsUnknownBecauseTheChildRanBeforeItDied() {
         GitCommandFailedException failure = assertThrows(GitCommandFailedException.class,
-                () -> GitStatusService.run(List.of("/bin/sleep", "30"),
+                () -> GitStatusService.run(FakeProgram.command("sleep", "30"),
                         new ProcessRunner.Options(null, Duration.ofMillis(200), false, Map.of())));
 
         assertEquals(-1, failure.exitCode());
@@ -842,7 +846,7 @@ class GitStatusServiceTest {
         AtomicReference<GitCommandFailedException> caught = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             try {
-                GitStatusService.run(List.of("/bin/sleep", "30"),
+                GitStatusService.run(FakeProgram.command("sleep", "30"),
                         new ProcessRunner.Options(null, Duration.ofSeconds(30), false, Map.of()));
             } catch (GitCommandFailedException e) {
                 caught.set(e);

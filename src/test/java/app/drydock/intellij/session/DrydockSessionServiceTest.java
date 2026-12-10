@@ -75,6 +75,8 @@ import app.drydock.state.JsonApplicationStateRepository;
 import app.drydock.tasks.TaskGuidance;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskRuns;
+import app.drydock.testing.FakeProgram;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.BoxShell;
 import app.drydock.workspace.CommandRunner;
 import app.drydock.workspace.WorkspacesCli;
@@ -85,6 +87,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -2088,7 +2091,7 @@ class DrydockSessionServiceTest {
                         .replace("<what is done>", completed)
                         .replace("<concrete next steps>", "next")
                         .replace("<constraints, failures, or none>", "none");
-                return Optional.of(List.of("/usr/bin/printf", "%s", answer));
+                return Optional.of(FakeProgram.command("print", answer));
             }
         };
         RecordingProvider targetProvider = new RecordingProvider(
@@ -2139,7 +2142,7 @@ class DrydockSessionServiceTest {
                         .replace("<what is done>", "completed")
                         .replace("<concrete next steps>", "next")
                         .replace("<constraints, failures, or none>", "none");
-                return Optional.of(List.of("/usr/bin/printf", "%s", answer));
+                return Optional.of(FakeProgram.command("print", answer));
             }
         };
     }
