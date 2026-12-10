@@ -4,7 +4,9 @@ import app.drydock.domain.Repository;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.RepositorySettings;
 import app.drydock.domain.SshRemote;
+import app.drydock.git.GhCliService;
 import app.drydock.git.JiraConnection;
+import app.drydock.git.JiraIssue;
 import app.drydock.projects.SharedProject;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskGraph;
@@ -119,6 +121,30 @@ class TaskMirroringResolveTest {
     private static DelayedTaskRow row(List<String> mirrors) {
         return new DelayedTaskRow(new TaskState.TaskView(TaskId.of("root"), TaskState.Presentation.READY,
                 List.of(), List.of()), "Root", RepositoryId.newId(), Optional.empty(), false, List.of(), mirrors);
+    }
+
+    @Test
+    void aMirroredTaskIsTriagedAsItsIssueRowWouldBeWhileItIsOpen() {
+        String issue = "https://github.com/o/r/issues/41";
+        String ticket = "https://acme.atlassian.net/browse/K-7";
+
+        NewTaskPreset github = TaskMirroring.triagePreset(row(List.of("https://example.com/notes", issue, ticket)))
+                .orElseThrow();
+        assertEquals(NewTaskPreset.triage(new GhCliService.OpenIssue(41, "Root", Optional.of(issue), List.of(),
+                List.of(), Optional.empty())), github, "the first issue mirror, named by the task's title");
+        assertTrue(github.identity().orElseThrow().contains(issue), "the session reads the issue at its URL");
+
+        NewTaskPreset jira = TaskMirroring.triagePreset(row(List.of(ticket))).orElseThrow();
+        assertEquals(NewTaskPreset.triage(new JiraIssue("K-7", "Root", ticket, List.of(), Optional.empty())), jira);
+
+        assertTrue(TaskMirroring.offersTriage(row(List.of(issue))));
+        assertFalse(TaskMirroring.offersTriage(row(List.of())), "nothing to triage without a mirror");
+        assertFalse(TaskMirroring.offersTriage(row(List.of("https://github.com/o/r/pull/3"))),
+                "a pull request is not an issue mirror");
+        DelayedTaskRow closed = new DelayedTaskRow(new TaskState.TaskView(TaskId.of("root"),
+                TaskState.Presentation.TERMINAL, List.of(), List.of()), "Root", RepositoryId.newId(),
+                Optional.empty(), false, List.of(), List.of(issue));
+        assertFalse(TaskMirroring.offersTriage(closed), "a done or dropped task's issue is not triaged");
     }
 
     @Test

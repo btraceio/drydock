@@ -105,6 +105,7 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
             case MIRROR_TO_GITHUB -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.GITHUB);
             case MIRROR_TO_JIRA -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.JIRA);
             case OPEN_MIRRORS -> !row.mirrors().isEmpty();
+            case TRIAGE_MIRROR -> TaskMirroring.offersTriage(row);
             default -> DelayedTaskActions.applicable(row.presentation()).contains(item);
         };
         var menu = new com.intellij.openapi.actionSystem.Presentation();

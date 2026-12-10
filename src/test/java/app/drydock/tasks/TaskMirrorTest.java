@@ -97,6 +97,11 @@ class TaskMirrorTest {
         assertEquals(Optional.of("PROJ-7"), TaskMirror.jiraKeyOf(jira));
         assertEquals(Optional.of("OPS_2-41"), TaskMirror.jiraKeyOf(dataCenter));
         assertEquals(Optional.empty(), TaskMirror.jiraKeyOf("not a url"));
+        assertEquals(Optional.of(12), TaskMirror.githubIssueNumberOf(github));
+        assertEquals(Optional.of(12), TaskMirror.githubIssueNumberOf("https://GitHub.com/DataDog/drydock/issues/12/"));
+        assertEquals(Optional.empty(), TaskMirror.githubIssueNumberOf(jira));
+        assertEquals(Optional.empty(), TaskMirror.githubIssueNumberOf("https://github.com/DataDog/drydock/pull/12"));
+        assertEquals(Optional.empty(), TaskMirror.githubIssueNumberOf("https://github.com/o/r/issues/99999999999"));
         assertTrue(TaskMirror.hasMirror(List.of(github), TaskMirror.Kind.GITHUB));
         assertFalse(TaskMirror.hasMirror(List.of(github), TaskMirror.Kind.JIRA));
     }

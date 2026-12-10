@@ -6,6 +6,7 @@ import app.drydock.delayedtasks.TaskStoreWatcher;
 import app.drydock.domain.Repository;
 import app.drydock.domain.RepositoryId;
 import app.drydock.git.GhCliService;
+import app.drydock.git.JiraIssue;
 import app.drydock.git.JiraConnection;
 import app.drydock.git.JiraIssueWriter;
 import app.drydock.github.GitHubIssueMirrorService;
@@ -24,6 +25,7 @@ import app.drydock.tasks.TaskMirrorRun;
 import app.drydock.tasks.TaskNode.DelayedTaskRow;
 import app.drydock.tasks.TaskPriority;
 import app.drydock.tasks.TaskSnapshot;
+import app.drydock.tasks.TaskState;
 
 import com.intellij.ide.BrowserUtil;
 import com.intellij.notification.Notification;
@@ -104,6 +106,46 @@ public final class TaskMirroring {
     /** Pure: offer creation if at least one selected task lacks a mirror to this tracker. */
     public static boolean offersMirror(List<DelayedTaskRow> rows, TaskMirror.Kind kind) {
         return rows.stream().anyMatch(row -> !TaskMirror.hasMirror(row.mirrors(), kind));
+    }
+
+    /**
+     * The triage a task's mirror offers (pure): the first GitHub issue or Jira ticket the task is
+     * mirrored into, triaged exactly as that issue's row in the project's Issues section would be.
+     * The issue is named by the task's title, which is what its mirror was created from; the triage
+     * session reads the issue itself through the URL its identity carries. Empty when the task has no
+     * such mirror.
+     */
+    static Optional<NewTaskPreset> triagePreset(DelayedTaskRow row) {
+        for (String url : row.mirrors()) {
+            Optional<Integer> number = TaskMirror.githubIssueNumberOf(url);
+            if (number.isPresent()) {
+                return Optional.of(NewTaskPreset.triage(new GhCliService.OpenIssue(number.get(), row.title(),
+                        Optional.of(url), List.of(), List.of(), Optional.empty())));
+            }
+            Optional<String> key = TaskMirror.jiraKeyOf(url);
+            if (key.isPresent()) {
+                return Optional.of(NewTaskPreset.triage(new JiraIssue(key.get(), row.title(), url, List.of(),
+                        Optional.empty())));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Whether a task offers Triage (pure): it is mirrored into a GitHub issue or Jira ticket and is
+     * not closed. A done or dropped task's issue is not triaged, as the Issues section lists open
+     * issues only.
+     */
+    public static boolean offersTriage(DelayedTaskRow row) {
+        return row.presentation() != TaskState.Presentation.TERMINAL && triagePreset(row).isPresent();
+    }
+
+    /** Triage for the issue the task is mirrored into: the New task dialog its issue row opens (EDT). */
+    public static void triage(Project from, DelayedTaskRow row) {
+        if (offersTriage(row)) {
+            triagePreset(row).ifPresent(preset -> TaskLauncher.triageMirror(from, row.repository(), row.title(),
+                    preset));
+        }
     }
 
     /** Opens every recorded mirror of the task in the browser. */

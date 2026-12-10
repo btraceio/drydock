@@ -351,6 +351,10 @@
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$OpenMirrors"
                 text="Open Mirrored Issue"
                 description="Open the GitHub issue or Jira ticket this task is mirrored into"/>
+        <action id="Drydock.DelayedTask.TriageMirror"
+                class="app.drydock.intellij.delayedtasks.DelayedTaskActions$TriageMirror"
+                text="Triage Mirrored Issue…"
+                description="Validate and prioritize the GitHub issue or Jira ticket this task is mirrored into"/>
         <action id="Drydock.DelayedTask.Refresh"
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$Refresh"
                 text="Refresh"

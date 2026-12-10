@@ -19,6 +19,7 @@ import app.drydock.git.JiraIssue;
 import app.drydock.git.WorktreeService;
 import app.drydock.github.GitHubLinkService;
 import app.drydock.delayedtasks.DelayedTaskService;
+import app.drydock.delayedtasks.DelayedTaskStart;
 import app.drydock.delayedtasks.TaskLaunchBinding;
 import app.drydock.delayedtasks.TaskNotifications;
 import app.drydock.intellij.DrydockPluginService;
@@ -860,6 +861,29 @@ public final class TaskLauncher {
     /** Opens a main-checkout task prefilled to validate and prioritize a Jira issue. */
     static void triage(Project from, Path mainRoot, JiraIssue issue) {
         open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.triage(issue));
+    }
+
+    /**
+     * Opens the triage task for the issue a Tasks-layer task is mirrored into: the triage
+     * {@code preset} its issue row would open, in the main checkout of the task's project. The
+     * project resolves in the background (it reads the shared projects file); an unregistered or
+     * remote project is refused in a dialog, as Start Session refuses it.
+     */
+    static void triageMirror(Project from, RepositoryId repository, String taskTitle, NewTaskPreset preset) {
+        ProgressManager.getInstance().run(new Task.Backgroundable(from, "Preparing triage…", true) {
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                Path mainRoot = DelayedTaskStart.mainRootOf(repository);
+                if (mainRoot == null) {
+                    ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(from,
+                            "The project of '" + taskTitle + "' is not registered here as a local project; "
+                                    + "open it in Drydock first.", "Drydock"),
+                            ModalityState.nonModal(), from.getDisposed());
+                    return;
+                }
+                prepareAndShow(from, Optional.of(mainRoot), Optional.empty(), Optional.empty(), preset);
+            }
+        });
     }
 
     /** As {@link #open(Project, Optional, Optional)}, with the dialog preset ({@code Start ▸}'s menu, an issue). */

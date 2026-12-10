@@ -84,7 +84,7 @@ public final class DelayedTaskActions {
      * presentation, so it never appears in {@link #applicable} -- the Cancel
      * action resolves the CURRENT published plan record (P4.12). */
     public enum Item { START, CLAIM, CANCEL, EDIT_DIALOG, EDIT, DROP, CONFIRM, REOPEN, GOTO_BLOCKER_SESSION, MIRROR_TO_GITHUB,
-        MIRROR_TO_JIRA, OPEN_MIRRORS, REFRESH }
+        MIRROR_TO_JIRA, OPEN_MIRRORS, TRIAGE_MIRROR, REFRESH }
 
     /** The selected delayed-task row, for the task-node actions (T20a). */
     public static final DataKey<DelayedTaskRow> SELECTED_TASK = DataKey.create("drydock.delayedTask.node");
@@ -112,7 +112,8 @@ public final class DelayedTaskActions {
                 new Entry(Confirm.ID, new Confirm()), new Entry(Reopen.ID, new Reopen()),
                 new Entry(GotoBlockerSession.ID, new GotoBlockerSession()),
                 new Entry(MirrorToGitHub.ID, new MirrorToGitHub()), new Entry(MirrorToJira.ID, new MirrorToJira()),
-                new Entry(OpenMirrors.ID, new OpenMirrors()), new Entry(Refresh.ID, new Refresh()) };
+                new Entry(OpenMirrors.ID, new OpenMirrors()), new Entry(TriageMirror.ID, new TriageMirror()),
+                new Entry(Refresh.ID, new Refresh()) };
     }
 
     /** Pure: which menu items apply, read off the presentation {@link TaskState}
@@ -647,6 +648,22 @@ public final class DelayedTaskActions {
             e.getPresentation().setEnabled(applies);
         }
         @Override void dispatch(Project project, DelayedTaskRow row) { TaskMirroring.openMirrors(row); }
+    }
+
+    /** Triage: the triage session the mirrored issue's own row in the Issues section starts. */
+    public static final class TriageMirror extends TaskNodeAction {
+        public static final String ID = "Drydock.DelayedTask.TriageMirror";
+        public TriageMirror() { super(Item.TRIAGE_MIRROR, "Triage Mirrored Issue…",
+                "Validate and prioritize the GitHub issue or Jira ticket this task is mirrored into",
+                AllIcons.Actions.Show); }
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            DelayedTaskRow row = e.getData(SELECTED_TASK);
+            boolean applies = row != null && TaskMirroring.offersTriage(row);
+            e.getPresentation().setVisible(applies || !e.isFromContextMenu());
+            e.getPresentation().setEnabled(applies);
+        }
+        @Override void dispatch(Project project, DelayedTaskRow row) { TaskMirroring.triage(project, row); }
     }
 
     /** Go to blocker session: the session that runs this task's blocker (D11). */
