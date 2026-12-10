@@ -1,5 +1,6 @@
 package app.drydock.intellij.review;
 
+import app.drydock.git.DiffService;
 import app.drydock.intellij.review.workbench.model.FlowModel;
 import app.drydock.intellij.review.workbench.model.OutboxModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
@@ -83,7 +84,12 @@ import java.util.function.Consumer;
 final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
 
     static final String FLOW_PLACE = "DrydockReviewFlow";
-    static final int CONTEXT_RANGE = 4;
+    /**
+     * The unchanged lines shown around a change: git's own review context, so the whole hunk the
+     * agent was shown stays unfolded. A finding may sit on any of its context rows, and an inlay
+     * inside a collapsed fold is not painted.
+     */
+    static final int CONTEXT_RANGE = DiffService.REVIEW_CONTEXT_LINES;
     static final String NEXT = "Next Hunk";
     static final String FINISH = "Finish";
     static final String COMMENT = "Comment";

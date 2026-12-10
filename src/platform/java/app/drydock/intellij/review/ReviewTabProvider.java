@@ -889,10 +889,14 @@ final class ReviewTabProvider {
     }
 
     /**
-     * A hunk diff's decorations (pure): every unresolved finding on the
-     * hunk's rows, CONFIRMED and DISMISSED included so Undo stays reachable,
-     * and none of the file's other findings on code the diff folds away.
-     * The row keys and the fallback are the hunk's own.
+     * A hunk diff's decorations (pure): every unresolved finding of the file
+     * whose home is this hunk ({@link #homeHunk}), CONFIRMED and DISMISSED
+     * included so Undo stays reachable. A finding on one of the hunk's rows
+     * places exactly; one anchored to a line no hunk shows (agents may
+     * anchor out-of-diff code or a line the diff since moved) is still
+     * shown, on its nearest hunk, at the hunk's fallback with the drift hint
+     * - never silently dropped. The row keys and the fallback are the
+     * hunk's own.
      */
     static ReviewDiffInlays.Decorations hunkDecorations(ReviewTabModel.FileRow row, int hunkIndex,
                                                         List<ReviewAnnotation> scopeFindings) {
@@ -905,10 +909,73 @@ final class ReviewTabProvider {
         }
         List<ReviewAnnotation> onHunk = scopeFindings.stream()
                 .filter(finding -> finding.file().equals(row.path()) && !finding.resolved())
-                .filter(finding -> rowKeys.contains(finding.startKey()))
+                .filter(finding -> homeHunk(row.diff(), finding.startKey()) == hunkIndex)
                 .toList();
         return new ReviewDiffInlays.Decorations(row.path(), rowKeys,
                 ReviewFindingPlacement.firstHunkFallback(hunkOnly), onHunk);
+    }
+
+    /**
+     * The hunk of {@code file} a finding anchored at {@code key} is shown on
+     * (pure): the hunk holding that row; else the hunk nearest to its line
+     * on the key's side (the earlier one on a tie); else, for a key that
+     * does not parse or a side no hunk has lines on, the first hunk. -1 for
+     * a file without hunks.
+     */
+    static int homeHunk(UnifiedDiff.FileDiff file, String key) {
+        List<UnifiedDiff.Hunk> hunks = file.hunks();
+        if (hunks.isEmpty()) {
+            return -1;
+        }
+        for (int i = 0; i < hunks.size(); i++) {
+            for (UnifiedDiff.Line line : hunks.get(i).lines()) {
+                if (line.lineKey().equals(key)) {
+                    return i;
+                }
+            }
+        }
+        if (key == null || key.length() < 2 || (key.charAt(0) != 'n' && key.charAt(0) != 'o')) {
+            return 0;
+        }
+        int target;
+        try {
+            target = Integer.parseInt(key.substring(1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+        char side = key.charAt(0);
+        int best = 0;
+        long bestDistance = Long.MAX_VALUE;
+        for (int i = 0; i < hunks.size(); i++) {
+            long distance = distance(hunks.get(i), side, target);
+            if (distance < bestDistance) {
+                best = i;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    /** How far {@code target} is from {@code hunk}'s lines on {@code side} (pure); max when it has none there. */
+    private static long distance(UnifiedDiff.Hunk hunk, char side, int target) {
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        for (UnifiedDiff.Line line : hunk.lines()) {
+            String key = line.lineKey();
+            if (key.length() > 1 && key.charAt(0) == side) {
+                try {
+                    int number = Integer.parseInt(key.substring(1));
+                    min = Math.min(min, number);
+                    max = Math.max(max, number);
+                } catch (NumberFormatException e) {
+                    // a malformed row key gives this hunk no position on the side
+                }
+            }
+        }
+        if (min == Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        return target < min ? min - target : target > max ? target - max : 0;
     }
 
     /**
