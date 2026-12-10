@@ -99,7 +99,16 @@ class PiSessionStoreTest {
 
     @Test
     void encodeCwdDirFallsBackToNormalizeForNonexistentPath() {
-        assertEquals("--repo-a--", PiSessionStore.encodeCwdDir(Path.of("/repo/a")));
+        Path cwd = Path.of("/repo/a").toAbsolutePath();
+        assertEquals(PiSessionStore.encodeCanonicalCwd(cwd.toString()), PiSessionStore.encodeCwdDir(cwd));
+    }
+
+    /** pi's own rule: drop one leading separator, then every slash, backslash and colon is a dash. */
+    @Test
+    void encodingMatchesPiForPosixAndWindowsSpellings() {
+        assertEquals("--repo-a--", PiSessionStore.encodeCanonicalCwd("/repo/a"));
+        assertEquals("--C--Users-me-repo--", PiSessionStore.encodeCanonicalCwd("C:\\Users\\me\\repo"));
+        assertEquals("---server-share-repo--", PiSessionStore.encodeCanonicalCwd("\\\\server\\share\\repo"));
     }
 
     @Test

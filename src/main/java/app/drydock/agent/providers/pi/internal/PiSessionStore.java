@@ -66,19 +66,22 @@ public final class PiSessionStore implements CandidateSource {
      * literal string passed to it (e.g. on macOS {@code /tmp} resolves to
      * {@code /private/tmp}). So the path is canonicalized via {@link
      * Path#toRealPath} first (falling back to {@code toAbsolutePath().normalize()}
-     * if the path does not exist / cannot be resolved), then the leading
-     * {@code /} is dropped, remaining {@code /} replaced with {@code -}, and
-     * the result wrapped in {@code --}...{@code --}. Getting this wrong makes
-     * discovery silently find nothing.</p>
+     * if the path does not exist / cannot be resolved), then exactly as pi's
+     * {@code getDefaultSessionDirPath} does it: one leading {@code /} or
+     * {@code \} is dropped, every remaining {@code /}, {@code \} and
+     * {@code :} becomes {@code -}, and the result is wrapped in
+     * {@code --}...{@code --}. On Windows that turns
+     * {@code C:\Users\me\repo} into {@code --C--Users-me-repo--}. Getting
+     * this wrong makes discovery silently find nothing.</p>
      */
     public static String encodeCwdDir(Path cwd) {
-        Path real = canonicalize(cwd);
-        String s = real.toString();
-        if (s.startsWith("/")) {
-            s = s.substring(1);
-        }
-        s = s.replace("/", "-");
-        return "--" + s + "--";
+        return encodeCanonicalCwd(canonicalize(cwd).toString());
+    }
+
+    /** {@link #encodeCwdDir}'s string step, for an already canonical cwd spelled the host's way (pure). */
+    static String encodeCanonicalCwd(String cwd) {
+        String s = cwd.startsWith("/") || cwd.startsWith("\\") ? cwd.substring(1) : cwd;
+        return "--" + s.replaceAll("[/\\\\:]", "-") + "--";
     }
 
     /**
