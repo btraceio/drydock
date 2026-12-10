@@ -204,6 +204,10 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     private boolean posting;
     private boolean sending;
     private boolean approving;
+    /** The digests the last Approve asked for, until the state that follows the write says which it took. */
+    private List<String> approvalAsked = List.of();
+    /** The state Approve was pressed under: only a newer one can show the write's outcome. */
+    private WorkbenchState approvalAskedIn;
 
     ReviewWorkbenchFlowView(Project project, ReviewWorkbenchFlow flow, Actions actions) {
         super(new BorderLayout());
@@ -502,6 +506,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         int unseen = total - seen;
         unseenText.setText(unseen + (unseen == 1 ? " hunk" : " hunks") + " not seen yet.");
         unseenRow.setVisible(unseen > 0);
+        settleApproval();
         int toApprove = queue.toApprove(flow.seen()).size();
         approve.setText(approving ? APPROVING : approveLabel(toApprove));
         approve.setEnabled(!approving && toApprove > 0);
@@ -652,16 +657,54 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return;
         }
         approving = true;
+        approvalAsked = List.of();
+        WorkbenchState askedIn = flow.state();
         finishNotice.setText("");
         renderFinish();
         actions.approve(digests).whenComplete((refusal, error) -> onEdt(() -> {
             approving = false;
-            finishNotice.setText(error != null ? "Approving failed: " + ReviewTabProvider.rootMessage(error)
-                    : refusal == null || refusal.isEmpty()
-                            ? "Approved " + digests.size() + (digests.size() == 1 ? " hunk." : " hunks.")
-                            : refusal.get());
+            if (error != null) {
+                finishNotice.setText("Approving failed: " + ReviewTabProvider.rootMessage(error));
+            } else if (refusal != null && refusal.isPresent()) {
+                finishNotice.setText(refusal.get());
+            } else {
+                // Written, but not every digest need have been taken: the state that follows says.
+                finishNotice.setText("");
+                approvalAsked = digests;
+                approvalAskedIn = askedIn;
+            }
             renderFinish();
         }));
+    }
+
+    /**
+     * Reports what the last Approve came to, once a state newer than the one
+     * it was pressed under has arrived. The write skips a hunk whose code
+     * changed since the review was read, and dates its verdicts against the
+     * base as it is now, which a base that moved since the last reload makes
+     * stale at once: either way the hunk is still to approve, and saying
+     * "Approved" over a button that still offers it explains nothing.
+     */
+    private void settleApproval() {
+        if (approvalAsked.isEmpty() || flow.state() == approvalAskedIn) {
+            return;
+        }
+        List<String> asked = approvalAsked;
+        approvalAsked = List.of();
+        approvalAskedIn = null;
+        int left = (int) flow.queue().toApprove(flow.seen()).stream().filter(asked::contains).count();
+        finishNotice.setText(approvalNotice(asked.size() - left, left));
+    }
+
+    /** The notice after an Approve (pure): how many hunks it took, and why the rest are still to approve. */
+    static String approvalNotice(int approved, int left) {
+        String done = approved == 0 ? "" : "Approved " + approved + (approved == 1 ? " hunk." : " hunks.");
+        if (left == 0) {
+            return done;
+        }
+        return (done.isEmpty() ? "" : done + " ") + left + (left == 1 ? " hunk was" : " hunks were")
+                + " not approved: the code or the review's base changed since this review was read. "
+                + "Refresh the review, then approve again.";
     }
 
     private void post() {

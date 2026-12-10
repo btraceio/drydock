@@ -71,10 +71,15 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
             List.of(row("src/A.java", A0, A1), row("src/B.java", B0)), 2, 0);
 
     private static WorkbenchState state() {
+        return state(Set.of());
+    }
+
+    /** The fixture's state with an approved, current verdict on each of {@code approved}'s digests. */
+    private static WorkbenchState state(Set<String> approved) {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, ROWS, WorkbenchState.Filter.ALL,
                 Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
                 SectionsModel.Snapshot.EMPTY, new WorkbenchState.SectionsChoice(
-                        Optional.of(WorkbenchState.Navigator.FILES), Optional.empty()));
+                        Optional.of(WorkbenchState.Navigator.FILES), Optional.empty()), approved);
     }
 
     private final AtomicReference<String> scope = new AtomicReference<>("scope-1");
@@ -267,10 +272,45 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
 
             written.complete(Optional.empty());
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals("the outcome waits for the state that follows the write", "",
+                    view.finishNotice.getText());
+
+            flow.render(state(Set.of(HunkDigest.of("src/A.java", A0))));
             assertEquals("Approved 1 hunk.", view.finishNotice.getText());
+            assertEquals("Approve", view.approve.getText());
+            assertFalse(view.approve.isEnabled());
         } finally {
             Disposer.dispose(view);
         }
+    }
+
+    public void testAnApprovalTheNextStateDoesNotShowIsReportedWithWhatToDo() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        CompletableFuture<Optional<String>> written = new CompletableFuture<>();
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                new ReviewWorkbenchFlowViewActions(new ArrayList<>(), written));
+        try {
+            flow.next(); // A_0 seen
+            flow.finish();
+            view.approve.doClick();
+            written.complete(Optional.empty());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            flow.render(state()); // the write's state: the hunk is still not approved
+            assertEquals(ReviewWorkbenchFlowView.approvalNotice(0, 1), view.finishNotice.getText());
+            assertEquals("Approve 1 Seen Hunk", view.approve.getText());
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
+    public void testTheApprovalNoticeCountsWhatWasTakenAndWhatWasNot() {
+        assertEquals("Approved 2 hunks.", ReviewWorkbenchFlowView.approvalNotice(2, 0));
+        assertEquals("1 hunk was not approved: the code or the review's base changed since this review was "
+                + "read. Refresh the review, then approve again.", ReviewWorkbenchFlowView.approvalNotice(0, 1));
+        assertTrue(ReviewWorkbenchFlowView.approvalNotice(1, 2)
+                .startsWith("Approved 1 hunk. 2 hunks were not approved"));
     }
 
     public void testApproveIsOffWithNothingSeenAndNamesTheCount() {
