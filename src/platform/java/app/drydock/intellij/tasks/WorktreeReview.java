@@ -738,6 +738,9 @@ public final class WorktreeReview {
         launch.whenComplete((started, error) -> {
             if (started != null) {
                 REVIEW_SESSIONS.add(started.id());
+                if (sphinxPrompt.isPresent()) {
+                    SphinxFindingsRelay.arm(started.id());
+                }
             }
             settled.complete(null);
         });

@@ -229,6 +229,9 @@
              refreshed when its turn ends: no window watches its worktree. -->
         <listener class="app.drydock.intellij.agent.HostedFileRefresher"
                   topic="app.drydock.intellij.agent.SessionActivityListener"/>
+        <!-- A Sphinx review's session is asked to post its report's findings when its turn ends. -->
+        <listener class="app.drydock.intellij.tasks.SphinxFindingsRelay"
+                  topic="app.drydock.intellij.agent.SessionActivityListener"/>
         <!-- Every catalog change, so a babysitter's escalation raises its
              balloon once, whether or not a Drydock tool window is open. -->
         <listener class="app.drydock.intellij.tasks.BabysitEscalations"

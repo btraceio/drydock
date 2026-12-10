@@ -61,7 +61,7 @@ class WorktreeReviewTest {
         PullRequestTarget pr = new PullRequestTarget("github.com/owner/repo", 7);
         ManagedAgentSession linkedTask = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), "Fix pr-7", AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/pr-7")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/pr-7").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).targetPullRequest(Optional.of(pr)).build();
 
         assertEquals(WorktreeReview.Occupancy.FREE, WorktreeReview.occupancy(Optional.empty(), pr, id -> true));
@@ -80,9 +80,9 @@ class WorktreeReviewTest {
     void sphinxPromptFollowsTheBranchsPullRequest() {
         SphinxReviewSupport support = new SphinxReviewSupport();
 
-        assertEquals(Optional.of("/sphinx review pr 1074"),
+        assertEquals(Optional.of("/sphinx review pr 1074 --report --json"),
                 WorktreeReview.sphinxPrompt(Optional.of(support), Optional.of(1074)));
-        assertEquals(Optional.of("/sphinx review"),
+        assertEquals(Optional.of("/sphinx review --report --json"),
                 WorktreeReview.sphinxPrompt(Optional.of(support), Optional.empty()));
         assertEquals(Optional.empty(),
                 WorktreeReview.sphinxPrompt(Optional.empty(), Optional.of(1074)));
@@ -93,7 +93,7 @@ class WorktreeReviewTest {
         Optional<Integer> number = PrCheckoutService.pullRequestNumberOf("pr-0");
 
         assertTrue(number.isEmpty());
-        assertEquals(Optional.of("/sphinx review"),
+        assertEquals(Optional.of("/sphinx review --report --json"),
                 WorktreeReview.sphinxPrompt(Optional.of(new SphinxReviewSupport()), number));
     }
 
@@ -153,11 +153,11 @@ class WorktreeReviewTest {
 
     private final List<String> submitted = new ArrayList<>();
     private final ReviewScope scope = new ReviewScopeRegistry().mint(ReviewScopeRegistry.spec(
-            ReviewScope.Kind.BRANCH, Path.of("/repo"), Optional.empty(), "main", "feat",
+            ReviewScope.Kind.BRANCH, Path.of("/repo").toAbsolutePath(), Optional.empty(), "main", "feat",
             Optional.empty(), Optional.empty()));
     private final ManagedAgentSession running = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
             RepositoryId.newId(), "Task", AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-            SessionWorkspace.inRepository(Path.of("/repo")), Instant.EPOCH).status(SessionStatus.INACTIVE).build();
+            SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()), Instant.EPOCH).status(SessionStatus.INACTIVE).build();
 
     private ReviewRequest request(PromptOutcome result) {
         return new ReviewRequest(CompletableFuture.completedFuture(null), () -> Optional.of(s -> CompletableFuture.completedFuture(scope)),
@@ -169,7 +169,7 @@ class WorktreeReviewTest {
 
     private static ReviewIntent intent(ReviewIntent.Origin origin) {
         // No session on the intent: the explicit Run must bind it to the session that owns the checkout.
-        return ReviewIntent.local(RepositoryId.newId(), new ReviewIntent.Local(Path.of("/repo")), Optional.empty(),
+        return ReviewIntent.local(RepositoryId.newId(), new ReviewIntent.Local(Path.of("/repo").toAbsolutePath()), Optional.empty(),
                 origin, ReviewTour.Kind.SECTIONS);
     }
 
