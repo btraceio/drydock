@@ -397,6 +397,25 @@ final class ReviewToolCodec {
      * override and resolution are theirs -- an agent re-stating its finding
      * must not quietly undo them.
      */
+    /** The author a finding from a Sphinx review's report carries: its cards and the queue name it. */
+    public static final String SPHINX_AUTHOR = "Sphinx";
+
+    /**
+     * Who a finding is shown as found by: {@code reviewer}, or {@link #SPHINX_AUTHOR} for one the
+     * agent copied from a Sphinx report ({@code source: "sphinx"}). Any other source is refused,
+     * so no finding can pass itself off as the human's own.
+     */
+    static String findingAuthor(JsonObject obj, String reviewer) throws McpToolException {
+        Optional<String> source = optionalString(obj, "source");
+        if (source.isEmpty()) {
+            return reviewer;
+        }
+        if ("sphinx".equals(source.get())) {
+            return SPHINX_AUTHOR;
+        }
+        throw new McpToolException("finding source must be \"sphinx\" or left out: " + source.get());
+    }
+
     static ReviewAnnotation findingFromJson(String scopeId, JsonObject obj, String author,
                                             Optional<ReviewAnnotation> existing)
             throws McpToolException {

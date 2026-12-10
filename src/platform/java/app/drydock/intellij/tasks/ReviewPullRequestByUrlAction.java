@@ -74,6 +74,14 @@ public final class ReviewPullRequestByUrlAction extends DumbAwareAction {
                     + "https://github.com/owner/repository/pull/123.", TITLE);
             return;
         }
+        review(from, target);
+    }
+
+    /**
+     * Reviews {@code target} as a pasted URL would be, from the project match on: the session
+     * menu's Review PR enters here with the PR its session already names. EDT.
+     */
+    static void review(Project from, PullRequestTarget target) {
         background(from, "Matching the PR to a Drydock project…", indicator -> {
             DrydockPluginService plugin = DrydockPluginService.getInstance();
             plugin.initialization().get(60, TimeUnit.SECONDS);

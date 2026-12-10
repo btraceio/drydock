@@ -115,10 +115,10 @@ class AgentIdentityPipelineTest {
 
     @Test
     void thePrefixSourcesDeletesThenExecs() {
-        String prefix = AgentIdentityPipeline.prefix(Path.of("/base/identity/env/abc.env"), "claude --do");
+        Path env = Path.of("/base/identity/env/abc.env");
+        String prefix = AgentIdentityPipeline.prefix(env, "claude --do");
 
-        assertEquals("set -ea; . '/base/identity/env/abc.env'; rm -f '/base/identity/env/abc.env'; exec claude --do",
-                prefix);
+        assertEquals("set -ea; . '" + env + "'; rm -f '" + env + "'; exec claude --do", prefix);
     }
 
     /** A pipeline whose credential command is a canned line of output. */

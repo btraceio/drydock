@@ -6,6 +6,7 @@ import app.drydock.domain.RepositoryId;
 import app.drydock.mcp.TaskToolContext;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskId;
+import app.drydock.testing.Hosts;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
@@ -48,7 +49,7 @@ public class TaskStoreWatcherPlatformTest extends BasePlatformTestCase {
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        root = Files.createTempDirectory("drydock-watch-store");
+        root = Hosts.longName(Files.createTempDirectory("drydock-watch-store"));
         VfsRootAccess.allowRootAccess(getTestRootDisposable(), root.toString());
         service = new DelayedTaskService(root, Runnable::run, List::of, List::of);
         awaitWatched(c -> c.snapshot().documents().isEmpty() && c.saveConflicts().isEmpty()

@@ -20,7 +20,7 @@ class ManagedAgentSessionBuilderTest {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Session 1",
                 AgentBinding.unlaunched(AgentKind.CLAUDE),
-                new SessionWorkspace(Path.of("/tmp/wt"), Optional.of(Path.of("/tmp/wt")), true),
+                new SessionWorkspace(Path.of("/tmp/wt").toAbsolutePath(), Optional.of(Path.of("/tmp/wt").toAbsolutePath()), true),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .build();
     }
@@ -69,8 +69,8 @@ class ManagedAgentSessionBuilderTest {
         ManagedAgentSession created = session();
 
         assertEquals(AgentKind.CLAUDE, created.agentKind());
-        assertEquals(Path.of("/tmp/wt"), created.workingDirectory());
-        assertEquals(Optional.of(Path.of("/tmp/wt")), created.worktreeRoot());
+        assertEquals(Path.of("/tmp/wt").toAbsolutePath(), created.workingDirectory());
+        assertEquals(Optional.of(Path.of("/tmp/wt").toAbsolutePath()), created.worktreeRoot());
         assertEquals(true, created.branchCreatedHere());
     }
 

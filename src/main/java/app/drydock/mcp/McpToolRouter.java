@@ -530,10 +530,12 @@ public final class McpToolRouter {
                                 .put("scopeId", schemaString("Review scope handle."))
                                 .put("findings", schemaArray("Array of {id, anchor?{file, "
                                         + "startKey, endKey?}, severity, confidence, title?, body, "
-                                        + "evidence?, patch?, deviatesFrom?, asks?, withheldBy?}. Leave "
+                                        + "evidence?, patch?, deviatesFrom?, asks?, withheldBy?, source?}. Leave "
                                         + "anchor out for a finding about the change as a whole (its "
                                         + "approach, a missing test, the PR description), which no line "
-                                        + "carries; such a finding is never withheld.")),
+                                        + "carries; such a finding is never withheld. source: \"sphinx\" "
+                                        + "for a finding copied from a Sphinx review's report, so the "
+                                        + "reviewer sees Sphinx found it; omit it for your own.")),
                         "scopeId", "findings"),
                 descriptor("review_answer",
                         "Answers a human message in a finding's thread. proposeSeverity and proposeResolve "
@@ -925,7 +927,8 @@ public final class McpToolRouter {
             Optional<ReviewAnnotation> existing = context.findingsOf(scope.id()).stream()
                     .filter(finding -> finding.id().equals(id))
                     .findFirst();
-            decoded.add(ReviewToolCodec.findingFromJson(scope.id(), obj, author, existing));
+            decoded.add(ReviewToolCodec.findingFromJson(scope.id(), obj, ReviewToolCodec.findingAuthor(obj, author),
+                    existing));
         }
         rejectMisplacedWithheldFindings(scope, decoded);
         // Decoded in full before anything is stored: a batch with one bad

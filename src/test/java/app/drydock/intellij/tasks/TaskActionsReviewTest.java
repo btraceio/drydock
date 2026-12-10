@@ -35,13 +35,13 @@ class TaskActionsReviewTest {
 
     private final List<String> prompts = new ArrayList<>();
     private final ReviewScope scope = new ReviewScopeRegistry().mint(ReviewScopeRegistry.spec(
-            ReviewScope.Kind.BRANCH, Path.of("/wt/task"), Optional.empty(), "main", "feat",
+            ReviewScope.Kind.BRANCH, Path.of("/wt/task").toAbsolutePath(), Optional.empty(), "main", "feat",
             Optional.empty(), Optional.empty()));
 
     private static TaskNode.TaskRow row(Optional<PullRequestTarget> associatedPr) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Fix login", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).targetPullRequest(associatedPr).build();
         return new TaskNode.TaskRow(session, Optional.empty(), true, Optional.empty(),
                 new TaskPlacement.ThisWindow(), false, false);
@@ -71,7 +71,7 @@ class TaskActionsReviewTest {
         assertTrue(intent.pullRequestTarget().isEmpty(), "incidental PR metadata stays local");
         assertEquals(ReviewIntent.Origin.TASK_ACTION, intent.origin());
         assertEquals(Optional.of(row.session().id()), intent.session());
-        assertEquals(new ReviewIntent.Local(Path.of("/wt/task")), intent.checkout());
+        assertEquals(new ReviewIntent.Local(Path.of("/wt/task").toAbsolutePath()), intent.checkout());
         assertEquals(Optional.of(pr), TaskActions.quickReviewIntent(row, Optional.of(pr)).pullRequestTarget(),
                 "only an explicit selection picks the PR method");
     }

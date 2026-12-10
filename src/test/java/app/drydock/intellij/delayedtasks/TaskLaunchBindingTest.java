@@ -6,6 +6,7 @@ import app.drydock.delayedtasks.TaskLaunchBinding;
 import app.drydock.delayedtasks.TaskLaunchBinding.BindingRefusal;
 import app.drydock.domain.*;
 import app.drydock.intellij.actions.SessionDialogs;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.*;
 import app.drydock.tasks.*;
@@ -26,6 +27,7 @@ import java.util.concurrent.*;
 import java.util.logging.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The T28b matrix: the accepted T28a pre-spawn binding over real store roots under
@@ -92,6 +94,7 @@ class TaskLaunchBindingTest {
     @Test
     @SuppressWarnings("unchecked")
     void aFailedBindWriteMeansZeroSpawnsAndNoPartialState(@TempDir Path dir) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(dir), "makes the store read-only through POSIX permissions");
         Stage stage = Stage.of(dir, "Fix the logout redirect");
         stage.permissions("r-xr-xr-x"); // the bind write cannot commit
         try {
@@ -164,6 +167,7 @@ class TaskLaunchBindingTest {
     //    T27b refused release stays pinned AS-IS: a vanished owner catalog keeps it live.
     @Test
     void staleCallbacksAreLoggedRefusalsAndTheRefusedReleaseStaysPinned(@TempDir Path dir) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(dir), "makes the store read-only through POSIX permissions");
         Stage stale = Stage.of(dir, "Fix the login redirect");
         byte[] before = Files.readAllBytes(stale.taskFile());
         assertDoesNotThrow(() -> stale.binding.launched(), "a stale callback never crashes");

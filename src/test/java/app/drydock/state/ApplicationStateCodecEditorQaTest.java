@@ -16,6 +16,7 @@ import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonArray;
 import app.drydock.state.json.JsonValue.JsonObject;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -44,7 +45,7 @@ class ApplicationStateCodecEditorQaTest {
      * existed (a subset of the members older builds wrote; everything else
      * decodes leniently). Deliberately carries no {@code purpose} member.
      */
-    private static final String PRE_PURPOSE_SESSION = """
+    private static final String PRE_PURPOSE_SESSION = Hosts.hostJson("""
             {"schemaVersion":2,"repositories":[],
              "sessions":[{"id":"%s","repositoryId":"%s","displayName":"old session",
               "agentKind":"claude","agentSessionId":null,"agentSessionName":null,
@@ -55,7 +56,7 @@ class ApplicationStateCodecEditorQaTest {
               "evalMode":false,"workflowId":null,"startedWithTask":false,"flagged":false}],
              "ui":{"selectedRepositoryId":null,"sidebarWidth":288.0,
                     "expandedRepositoryIds":[],"theme":"DARK"}}
-            """.formatted(SESSION_ID, REPO_ID);
+            """.formatted(SESSION_ID, REPO_ID));
 
     private static String sessionWithPurpose(String purposeLiteral) {
         return PRE_PURPOSE_SESSION.replace(
@@ -152,7 +153,7 @@ class ApplicationStateCodecEditorQaTest {
         return new ManagedAgentSession(
                 ManagedSessionId.of(SESSION_ID), RepositoryId.of(REPO_ID), "Drydock Q&A — repo",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty(), SessionMode.READ_ONLY),
-                new SessionWorkspace(Path.of(workingDirectory), Optional.empty(), true),
+                new SessionWorkspace(Path.of(workingDirectory).toAbsolutePath(), Optional.empty(), true),
                 // A durable status: transient ones normalize to IDLE on decode.
                 SessionStatus.IDLE, now, now, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty())
@@ -164,7 +165,7 @@ class ApplicationStateCodecEditorQaTest {
         return new ManagedAgentSession(
                 ManagedSessionId.of(SESSION_ID), RepositoryId.of(REPO_ID), "Session 1",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, now, now, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }

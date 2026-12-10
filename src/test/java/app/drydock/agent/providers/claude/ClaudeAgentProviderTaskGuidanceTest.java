@@ -12,8 +12,10 @@ import app.drydock.agent.providers.HostBinaryLocator;
 import app.drydock.agent.providers.claude.internal.ClaudeExecutableLocator;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SshRemote;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +54,8 @@ class ClaudeAgentProviderTaskGuidanceTest {
             Path.of("/Users/me/Application Support/Drydock/tasks-guidance/1");
 
     /** A guidance directory with an embedded quote, for the POSIX-escaping shape. */
-    private static final Path QUOTED_GUIDANCE = Path.of("/wt/it's \"quoted\" guid");
+    private static final String DQ = Hosts.fileNameQuote();
+    private static final Path QUOTED_GUIDANCE = Path.of("/wt/it's " + DQ + "quoted" + DQ + " guid");
 
     /** MCP access with a credential file: the other half of the flag's gate. */
     private static final Optional<McpAccess> SOME_MCP = Optional.of(new McpAccess(
@@ -111,7 +114,8 @@ class ClaudeAgentProviderTaskGuidanceTest {
         String command = newProviderNoExecutable().buildCreateCommand(
                 new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), SOME_MCP)
                         .withLaunchResources(guidance(QUOTED_GUIDANCE))).command();
-        assertEquals(ENV + "claude --plugin-dir '/wt/it'\\''s \"quoted\" guid'", command);
+        assertEquals(ENV + "claude --plugin-dir '" + QUOTED_GUIDANCE.getParent() + File.separator
+                + "it'\\''s " + DQ + "quoted" + DQ + " guid'", command);
     }
 
     /**
@@ -126,13 +130,14 @@ class ClaudeAgentProviderTaskGuidanceTest {
         String created = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid",
                 Path.of("/tmp"), Optional.empty(), SOME_MCP, false, false, Optional.of("--dash task"))
                 .withLaunchResources(both)).command();
-        assertEquals(ENV + "claude --add-dir '/wt/prereq' --plugin-dir '" + GUIDANCE + "' -- '--dash task'",
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/wt/prereq") + "' --plugin-dir '" + GUIDANCE
+                + "' -- '--dash task'",
                 created);
 
         String resumed = newProviderNoExecutable().buildResumeCommand(new ResumeContext(
                 Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"), Optional.empty(), SOME_MCP,
                 false, false, List.of(), Optional.of("pick up")).withLaunchResources(both)).command();
-        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '/wt/prereq' --plugin-dir '" + GUIDANCE
+        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '" + Path.of("/wt/prereq") + "' --plugin-dir '" + GUIDANCE
                 + "' -- 'pick up'", resumed);
     }
 
@@ -169,7 +174,7 @@ class ClaudeAgentProviderTaskGuidanceTest {
                 Path.of("/tmp"), Optional.empty(), SOME_MCP).withLaunchResources(
                         new LaunchResources(List.of(Path.of("/wt/prereq")), Optional.empty())));
         assertTrue(dirsOnly.supported());
-        assertEquals(ENV + "claude --add-dir '/wt/prereq'", dirsOnly.command());
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/wt/prereq") + "'", dirsOnly.command());
 
         // Same omission on a resume with no MCP access.
         LaunchPlan resumeNoMcp = provider.buildResumeCommand(new ResumeContext(Optional.of("abc-123"),

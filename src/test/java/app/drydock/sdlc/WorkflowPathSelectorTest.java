@@ -1,5 +1,6 @@
 package app.drydock.sdlc;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.sdlc.WorkflowPathSelector.Root;
 import app.drydock.sdlc.WorkflowPathSelector.SelectionException;
 import app.drydock.sdlc.WorkflowResolution.ProblemCategory;
@@ -7,6 +8,7 @@ import app.drydock.sdlc.WorkflowSelectionPlan.DirectoryEntry;
 import app.drydock.sdlc.WorkflowSelectionPlan.Entry;
 import app.drydock.sdlc.WorkflowSelectionPlan.FileEntry;
 import app.drydock.sdlc.WorkflowSelectionPlan.LinkEntry;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Static containment fixtures only; nothing here claims immunity to a hostile concurrent writer. */
 class WorkflowPathSelectorTest {
@@ -43,6 +46,7 @@ class WorkflowPathSelectorTest {
     }
 
     private void link(String rel, String text) throws IOException {
+        Hosts.assumeSymlinks(repo);
         Path p = repo.resolve(rel);
         Files.createDirectories(p.getParent());
         Files.createSymbolicLink(p, Path.of(text));
@@ -62,6 +66,7 @@ class WorkflowPathSelectorTest {
 
     @Test
     void skillDirectoryIsSelectedCompletelyWithExecutableBitAndWithoutReadingBytes() throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repo), "selects POSIX executable bits and unreadable files");
         file("skills/s/SKILL.md", "x");
         file("skills/s/sub/data.bin", "y");
         Path run = file("skills/s/run.sh", "#!/bin/sh");
@@ -212,6 +217,7 @@ class WorkflowPathSelectorTest {
 
     @Test
     void specialFilesAndWrongTypesAreRejected() throws Exception {
+        Hosts.assumePosixShell();
         file("s/a", "a");
         Process mk = new ProcessBuilder("mkfifo", repo.resolve("s/pipe").toString()).start();
         assertEquals(0, mk.waitFor(), "mkfifo must be available on the test host");

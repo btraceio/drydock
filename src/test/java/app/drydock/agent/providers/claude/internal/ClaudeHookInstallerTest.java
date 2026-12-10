@@ -225,7 +225,9 @@ class ClaudeHookInstallerTest {
         installer.install();
 
         String settings = Files.readString(installer.settingsFile());
-        assertTrue(settings.contains("'" + base.resolve("hooks").resolve("drydock-activity.sh") + "'"),
+        // JSON escapes a Windows path's backslashes; a POSIX path has none.
+        String script = base.resolve("hooks").resolve("drydock-activity.sh").toString().replace("\\", "\\\\");
+        assertTrue(settings.contains("'" + script + "'"),
                 "script path should be shell-single-quoted inside the JSON command: " + settings);
 
         // And the script itself still resolves its activity dir from $0.

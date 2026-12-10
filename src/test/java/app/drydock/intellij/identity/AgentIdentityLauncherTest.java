@@ -7,6 +7,7 @@ import app.drydock.agent.identity.AgentIdentitySpec;
 import app.drydock.agent.providers.terminal.TerminalAgentProvider;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.RepositoryId;
+import app.drydock.testing.Hosts;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,6 +57,7 @@ class AgentIdentityLauncherTest {
 
     @Test
     void anEnabledRepositoryWrapsTheCommandInTheSourcingPrefix(@TempDir Path base) throws Exception {
+        Hosts.assumePosixHost("agent identity is POSIX-only: the launcher skips it on this host");
         enable();
         AgentIdentityLauncher launcher = new AgentIdentityLauncher(
                 new AgentIdentityPipeline((command, directory) -> AgentIdentitySpec.parse("GH_TOKEN=tok\n"),
@@ -78,6 +80,7 @@ class AgentIdentityLauncherTest {
 
     @Test
     void anEnabledRepositoryWithABlankCommandRunsTheDefaultMintingScript(@TempDir Path base) throws Exception {
+        Hosts.assumePosixHost("agent identity is POSIX-only: the launcher skips it on this host");
         store.put(key(".enabled"), "true"); // no command stored: blank is the default location
         List<String> run = new ArrayList<>();
         AgentIdentityLauncher launcher = new AgentIdentityLauncher(
@@ -94,6 +97,7 @@ class AgentIdentityLauncherTest {
 
     @Test
     void aCredentialHelperFailsLoudlyWhenOriginLookupFails(@TempDir Path base) {
+        Hosts.assumePosixHost("agent identity is POSIX-only: the launcher skips it on this host");
         enable();
         AgentIdentityLauncher launcher = new AgentIdentityLauncher(
                 new AgentIdentityPipeline((command, directory) -> AgentIdentitySpec.parse(
@@ -109,6 +113,7 @@ class AgentIdentityLauncherTest {
 
     @Test
     void aFailedMintFailsThePreparationLoudly(@TempDir Path base) {
+        Hosts.assumePosixHost("agent identity is POSIX-only: the launcher skips it on this host");
         enable();
         AgentIdentityLauncher launcher = new AgentIdentityLauncher(
                 new AgentIdentityPipeline((command, directory) -> {

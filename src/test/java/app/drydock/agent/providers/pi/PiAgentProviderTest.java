@@ -18,8 +18,10 @@ import app.drydock.agent.providers.pi.internal.PiExecutableLocator;
 import app.drydock.agent.providers.pi.internal.PiInitialPromptExtensionSource;
 import app.drydock.agent.providers.pi.internal.PiMcpExtensionSource;
 import app.drydock.domain.SshRemote;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
+import app.drydock.testing.Hosts;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Value;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class PiAgentProviderTest {
 
@@ -126,7 +129,7 @@ class PiAgentProviderTest {
                         Optional.empty(), Optional.empty(), true));
         String command = plan.command();
         assertTrue(command.contains("DRYDOCK_EVAL=1 "), command);
-        assertTrue(withoutActivity(command).endsWith("pi -e '/tmp/pi/drydock-eval.ts'"), command);
+        assertTrue(withoutActivity(command).endsWith("pi -e '" + Path.of("/tmp/pi/drydock-eval.ts") + "'"), command);
     }
 
     @Test
@@ -323,7 +326,9 @@ class PiAgentProviderTest {
         Path receipts = state.resolve("pi/editor-ask/launch-0001");
         assertTrue(accepted.accepted(), accepted.refusal());
         assertTrue(Files.isDirectory(receipts));
-        assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(receipts));
+        if (OwnerOnlyFiles.posix(receipts)) {
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(receipts));
+        }
         assertTrue(accepted.plan().command().contains(receipts.toString()));
         accepted.observer().orElseThrow().close();
         assertFalse(Files.exists(receipts));
@@ -356,7 +361,7 @@ class PiAgentProviderTest {
     void nodePrefixBypassesTheShebangWhenBothResolve(@TempDir Path dir) throws Exception {
         Path fakeNode = Files.createFile(dir.resolve("node"));
         Path fakePi = Files.createFile(dir.resolve("pi"));
-        Files.setPosixFilePermissions(fakePi, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(fakePi.toFile().setExecutable(true));
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
         };
@@ -386,7 +391,7 @@ class PiAgentProviderTest {
         Path fakeNode = Files.createFile(dir.resolve("node"));
         Path fakePi = Files.createFile(dir.resolve("pi"));
         Files.writeString(fakePi, "#!/bin/sh\ncase \"$0\" in\n esac\n");
-        Files.setPosixFilePermissions(fakePi, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(fakePi.toFile().setExecutable(true));
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
         };
@@ -415,7 +420,7 @@ class PiAgentProviderTest {
         Path nodeDirectory = Files.createDirectory(dir.resolve("node-bin"));
         Path fakeNode = Files.createFile(nodeDirectory.resolve("node"));
         Path fakePi = Files.writeString(dir.resolve("pi"), "#!/bin/sh\n");
-        Files.setPosixFilePermissions(fakePi, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(fakePi.toFile().setExecutable(true));
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
         };
@@ -444,7 +449,8 @@ class PiAgentProviderTest {
         Path fakeNode = Files.createFile(dir.resolve("node"));
         Path launcher = Files.createFile(dir.resolve("real-pi"));
         Files.writeString(launcher, "#!/bin/sh\nexec real-pi-bin\n");
-        Files.setPosixFilePermissions(launcher, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(launcher.toFile().setExecutable(true));
+        Hosts.assumeSymlinks(dir);
         Path fakePi = Files.createSymbolicLink(dir.resolve("pi"), launcher);
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
@@ -487,7 +493,7 @@ class PiAgentProviderTest {
         Path fakeNode = Files.createFile(dir.resolve("node"));
         Path fakePi = Files.createFile(dir.resolve("pi"));
         Files.writeString(fakePi, "#!/usr/bin/env node\nimport {} from \"node:module\";\n");
-        Files.setPosixFilePermissions(fakePi, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(fakePi.toFile().setExecutable(true));
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
         };
@@ -510,7 +516,7 @@ class PiAgentProviderTest {
     @Test
     void piAloneWhenNodeUnresolved(@TempDir Path dir) throws Exception {
         Path fakePi = Files.createFile(dir.resolve("pi"));
-        Files.setPosixFilePermissions(fakePi, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(fakePi.toFile().setExecutable(true));
         HostBinaryLocator noNode = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.empty(); }
         };
@@ -579,7 +585,7 @@ class PiAgentProviderTest {
     @Test
     void preOnePiIsUnavailableAndExplainsTheRequirement(@TempDir Path state) throws Exception {
         Path executable = Files.createFile(state.resolve("pi"));
-        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(executable.toFile().setExecutable(true));
         PiAgentProvider p = new PiAgentProvider(new PiExecutableLocator(executable),
                 () -> PiCapabilities.of("0.99.0"));
         p.init(new AgentContext(state, state.resolve("activity"), ForkJoinPool.commonPool()));
@@ -592,7 +598,7 @@ class PiAgentProviderTest {
     @Test
     void oneXPiIsAvailable(@TempDir Path state) throws Exception {
         Path executable = Files.createFile(state.resolve("pi"));
-        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(executable.toFile().setExecutable(true));
         PiAgentProvider p = new PiAgentProvider(new PiExecutableLocator(executable),
                 () -> PiCapabilities.of("1.0.0"));
         p.init(new AgentContext(state, state.resolve("activity"), ForkJoinPool.commonPool()));
@@ -603,7 +609,7 @@ class PiAgentProviderTest {
     @Test
     void anUnreadableStartupVersionDoesNotPermanentlyHidePi(@TempDir Path state) throws Exception {
         Path executable = Files.createFile(state.resolve("pi"));
-        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(executable.toFile().setExecutable(true));
         AtomicInteger calls = new AtomicInteger();
         PiAgentProvider p = new PiAgentProvider(new PiExecutableLocator(executable),
                 () -> PiCapabilities.of(calls.incrementAndGet() == 1 ? "unknown" : "1.3.0"));
@@ -714,6 +720,7 @@ class PiAgentProviderTest {
      */
     @Test
     void aFailedWriteIsNotLatchedAndTheNextLaunchRetries(@TempDir Path parent) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(parent), "a read-only directory is made with POSIX permissions");
         Path state = Files.createDirectories(parent.resolve("state"));
         Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("r-xr-xr-x"));
         PiAgentProvider p = bridgeProvider(state);
@@ -891,7 +898,7 @@ class PiAgentProviderTest {
         String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
                 Optional.empty(), Optional.empty(), false, false, Optional.of("Add a farewell method"))).command();
         assertEquals("Add a farewell method", decodedInitialPrompt(command));
-        assertTrue(withoutActivity(command).endsWith(" -e '/tmp/pi/drydock-initial-prompt.ts'"), command);
+        assertTrue(withoutActivity(command).endsWith(" -e '" + Path.of("/tmp/pi/drydock-initial-prompt.ts") + "'"), command);
         assertFalse(command.contains(" -- 'Add a farewell method'"), command);
     }
 

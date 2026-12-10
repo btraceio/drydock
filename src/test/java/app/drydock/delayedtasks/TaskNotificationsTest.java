@@ -30,7 +30,7 @@ class TaskNotificationsTest {
     private static ManagedAgentSession session(String name) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), REPO, name,
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()), Instant.EPOCH).build();
     }
 
     private static TaskSnapshot snapshotWith(TaskId id, List<String> sessions) {

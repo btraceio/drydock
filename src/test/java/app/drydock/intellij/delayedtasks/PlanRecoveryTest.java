@@ -33,9 +33,9 @@ class PlanRecoveryTest {
     private static final RepositoryId REPO = RepositoryId.of("11111111-1111-1111-1111-111111111111");
     private static final String LIVE = "33333333-3333-3333-3333-333333333333",
             DEAD = "44444444-4444-4444-4444-444444444444";
-    private static final Path WORKTREE = Path.of("/tmp/worktrees/alpha");
+    private static final Path WORKTREE = Path.of("/tmp/worktrees/alpha").toAbsolutePath();
     private static final PlanLaunch.Origin ORIGIN = new PlanLaunch.Origin("win-7",
-            Path.of("/tmp/worktrees/plan"));
+            Path.of("/tmp/worktrees/plan").toAbsolutePath());
     private static final PlanLaunch.Selection SEL = new PlanLaunch.Selection(AgentKind.CLAUDE,
             REPO, "alpha-proj");
     private static final Repository ALPHA = new Repository(REPO, WORKTREE, "alpha", Instant.now(),

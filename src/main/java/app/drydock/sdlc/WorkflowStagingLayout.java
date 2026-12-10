@@ -1,5 +1,7 @@
 package app.drydock.sdlc;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -9,13 +11,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -32,7 +31,6 @@ public final class WorkflowStagingLayout {
     public static final String INSTRUCTION_FILE = "instructions.md";
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
-    private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rwx------");
 
     /** Published locations; {@code root} is the read-only namespace to hand to a lease. */
     public record Published(Path root, Path tree, Path instructionFile) {
@@ -56,7 +54,7 @@ public final class WorkflowStagingLayout {
         if (Files.isSymbolicLink(sessionDir)) {
             throw new IOException("session directory must not be a symlink: " + sessionDir);
         }
-        Files.createDirectories(sessionDir, PosixFilePermissions.asFileAttribute(OWNER_ONLY));
+        Files.createDirectories(sessionDir, OwnerOnlyFiles.attributes(sessionDir, OwnerOnlyFiles.DIRECTORY));
         Path target = sessionDir.resolve(name);
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new FileAlreadyExistsException(target.toString());
@@ -80,11 +78,11 @@ public final class WorkflowStagingLayout {
             }
             Path instr = pending.resolve(INSTRUCTION_FILE);
             Files.write(instr, instructions.getBytes(StandardCharsets.UTF_8));
-            Files.setPosixFilePermissions(instr, PosixFilePermissions.fromString("r--r--r--"));
+            OwnerOnlyFiles.apply(instr, "r--r--r--");
             dirs.add(pending);
             dirs.sort(Comparator.comparingInt(Path::getNameCount).reversed());
             for (Path d : dirs) {
-                Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("r-xr-xr-x"));
+                OwnerOnlyFiles.apply(d, "r-xr-xr-x");
             }
             try {
                 Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE);
@@ -118,7 +116,7 @@ public final class WorkflowStagingLayout {
         }
         for (Path p : all) {
             if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
-                Files.setPosixFilePermissions(p, OWNER_ONLY);
+                OwnerOnlyFiles.apply(p, OwnerOnlyFiles.DIRECTORY);
             }
         }
         for (Path p : all) {
@@ -128,7 +126,7 @@ public final class WorkflowStagingLayout {
 
     private static void makeWritable(Path root) throws IOException {
         if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            Files.setPosixFilePermissions(root, OWNER_ONLY);
+            OwnerOnlyFiles.apply(root, OwnerOnlyFiles.DIRECTORY);
             try (Stream<Path> children = Files.list(root)) {
                 for (Path c : children.toList()) {
                     makeWritable(c);
@@ -145,7 +143,7 @@ public final class WorkflowStagingLayout {
         ensureDir(tree, parentOf(f.path()), dirs);
         Path out = tree.resolve(f.path());
         Files.write(out, content, StandardOpenOption.CREATE_NEW);
-        Files.setPosixFilePermissions(out, PosixFilePermissions.fromString(f.executable() ? "r-xr-xr-x" : "r--r--r--"));
+        OwnerOnlyFiles.apply(out, f.executable() ? "r-xr-xr-x" : "r--r--r--");
     }
 
     private static String parentOf(String path) {

@@ -18,9 +18,19 @@ class SshRemoteTest {
         Path root = remote.placeholderRoot();
         assertTrue(root.isAbsolute());
         assertEquals(root.normalize(), root);
-        assertEquals(Path.of("/.drydock-remote/user%40build.example.com/srv/repos/app"), root);
+        assertEquals(SshRemote.PLACEHOLDER_PREFIX.resolve("user%40build.example.com").resolve("srv/repos/app"), root);
         // Stable: same inputs, same root (dedupe key).
         assertEquals(root, new SshRemote("user@build.example.com", "/srv/repos/app").placeholderRoot());
+    }
+
+    @Test
+    void thePlaceholderPrefixIsAbsoluteAndKeepsThePersistedPosixForm() {
+        assertTrue(SshRemote.PLACEHOLDER_PREFIX.isAbsolute(), "got " + SshRemote.PLACEHOLDER_PREFIX);
+        assertEquals(".drydock-remote", SshRemote.PLACEHOLDER_PREFIX.getFileName().toString());
+        if (Path.of("/").isAbsolute()) {
+            assertEquals(Path.of("/.drydock-remote"), SshRemote.PLACEHOLDER_PREFIX,
+                    "repository roots persisted on macOS/Linux carry this exact prefix");
+        }
     }
 
     @Test
@@ -34,7 +44,7 @@ class SshRemoteTest {
     void placeholderRootEncodesHostPathSafely() {
         // A hostile host alias must not escape the /.drydock-remote subtree.
         Path root = new SshRemote("a/../../etc", "/x").placeholderRoot();
-        assertTrue(root.startsWith(Path.of("/.drydock-remote")), "got " + root);
+        assertTrue(root.startsWith(SshRemote.PLACEHOLDER_PREFIX), "got " + root);
         assertEquals(root.normalize(), root);
     }
 
@@ -52,7 +62,7 @@ class SshRemoteTest {
 
     @Test
     void repositoryConvenienceConstructorIsLocal() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x"), "x",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x").toAbsolutePath(), "x",
                 java.time.Instant.EPOCH, java.time.Instant.EPOCH, RepositorySettings.DEFAULT);
         assertFalse(repo.isRemote());
     }

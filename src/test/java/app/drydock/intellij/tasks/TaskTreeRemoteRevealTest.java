@@ -33,7 +33,7 @@ class TaskTreeRemoteRevealTest {
     private static TaskNode.TaskRow row(boolean remote, boolean running) {
         ManagedAgentSession local = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Fix login", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
         ManagedAgentSession session = remote
                 ? local.toBuilder().workspaceBox(Optional.of(

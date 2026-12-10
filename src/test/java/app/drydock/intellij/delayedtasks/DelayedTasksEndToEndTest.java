@@ -11,6 +11,7 @@ import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
 import app.drydock.tasks.*;
+import app.drydock.testing.Hosts;
 
 import com.intellij.notification.Notification;
 import com.intellij.openapi.application.ApplicationManager;
@@ -55,7 +56,7 @@ public class DelayedTasksEndToEndTest extends DelayedTasksEndToEndFixture {
     // tree-facing snapshot, and a conflicting unsaved buffer still refuses the reload (D6/P5).
     public void testASourceFileEditFlowsIntoTheTreeSnapshotAndAnUnsavedBufferRefusesTheReload()
             throws Exception {
-        root = Files.createTempDirectory("drydock-t43b-watch");
+        root = Hosts.longName(Files.createTempDirectory("drydock-t43b-watch"));
         VfsRootAccess.allowRootAccess(getTestRootDisposable(), root.toString());
         service = new DelayedTaskService(root, threads, List::of, List::of);
         awaitWatched(c -> c.snapshot().documents().isEmpty() && c.saveConflicts().isEmpty()
@@ -121,7 +122,7 @@ public class DelayedTasksEndToEndTest extends DelayedTasksEndToEndFixture {
     // Matrix 3: after the prerequisite's FORGET, a dependent session's already-resolved
     // worktree context survives per the accepted retained semantics (D13/P4).
     public void testRetainedWorktreeContextSurvivesThePrerequisiteForget() throws Exception {
-        root = Files.createTempDirectory("drydock-t43b-retained");
+        root = Hosts.longName(Files.createTempDirectory("drydock-t43b-retained"));
         Path store = Files.createDirectories(root.resolve("store"));
         Path prereqWt = Files.createDirectories(root.resolve("prereq-wt"));
         Path owner = Files.createDirectories(store.resolve(RepositoryId.newId().toString()));

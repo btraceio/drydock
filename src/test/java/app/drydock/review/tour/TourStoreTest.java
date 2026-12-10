@@ -99,6 +99,6 @@ class TourStoreTest {
 
     @Test
     void siblingOfSitsNextToTheStateFile() {
-        assertEquals(Path.of("/x/review-tours.json"), TourStore.siblingOf(Path.of("/x/state.json")));
+        assertEquals(Path.of("/x/review-tours.json").toAbsolutePath(), TourStore.siblingOf(Path.of("/x/state.json").toAbsolutePath()));
     }
 }

@@ -1,6 +1,7 @@
 package app.drydock.agent.providers;
 
 import app.drydock.app.LoginShellEnvironment;
+import app.drydock.process.ExecutableNames;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -65,9 +66,10 @@ public class HostBinaryLocator {
                 if (dir.isBlank()) {
                     continue;
                 }
-                Path candidate = Path.of(dir).resolve(name);
-                if (isExecutableFile(candidate)) {
-                    return Optional.of(candidate);
+                for (Path candidate : ExecutableNames.candidates(Path.of(dir), name)) {
+                    if (isExecutableFile(candidate)) {
+                        return Optional.of(candidate);
+                    }
                 }
             }
         }

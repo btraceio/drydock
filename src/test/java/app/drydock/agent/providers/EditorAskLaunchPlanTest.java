@@ -18,6 +18,7 @@ import app.drydock.agent.spi.AgentProvider.EditorAskLaunch;
 import app.drydock.agent.spi.AgentProvider.EditorAskPiece;
 import app.drydock.agent.spi.AgentProvider.EditorAskRequest;
 import app.drydock.editorqa.EditorAskRecord;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -107,6 +108,7 @@ class EditorAskLaunchPlanTest {
     // ---- Claude ----
 
     private ClaudeAgentProvider claude(Path dir, boolean mcpFlag, boolean installHooks) throws Exception {
+        Hosts.assumePosixShell();
         Path stub = dir.resolve("claude");
         Files.writeString(stub, """
                 #!/bin/sh

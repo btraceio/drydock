@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ApplicationStateStoreEditorQaTest {
 
-    private static final Path CHECKOUT = Path.of("/tmp/checkouts/daring-minty-hedgehog");
+    private static final Path CHECKOUT = Path.of("/tmp/checkouts/daring-minty-hedgehog").toAbsolutePath();
 
     // ---- racing first asks ---------------------------------------------------
 
@@ -123,8 +123,8 @@ class ApplicationStateStoreEditorQaTest {
     void differentCheckoutsGetDifferentRowsEvenWithTheSameBasename() {
         RecordingRepository repository = new RecordingRepository();
         ApplicationStateStore store = ApplicationStateStore.forRepository(repository);
-        Path left = Path.of("/tmp/worktrees/one/repo");
-        Path right = Path.of("/tmp/worktrees/two/repo");
+        Path left = Path.of("/tmp/worktrees/one/repo").toAbsolutePath();
+        Path right = Path.of("/tmp/worktrees/two/repo").toAbsolutePath();
 
         store.ensureMarkedSession(markedRow(ManagedSessionId.newId(), left));
         store.ensureMarkedSession(markedRow(ManagedSessionId.newId(), right));

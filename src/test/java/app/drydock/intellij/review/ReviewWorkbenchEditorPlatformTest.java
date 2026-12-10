@@ -314,6 +314,31 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
         }
     }
 
+    public void testAComposerOpensAPaneTheUserCollapsedAndClosingItFoldsItBack() {
+        List<ReviewWorkbenchFlow> flows = new ArrayList<>();
+        ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
+                flowHost(flows, this::inbox));
+        try {
+            ReviewWorkbenchFlow flow = flows.getFirst();
+            ReviewWorkbenchInbox inbox = (ReviewWorkbenchInbox) editor.inboxPane.content();
+            flow.render(oneFindingTourState());
+            editor.inboxPane.setCollapsed(true, true); // the user folds the findings away
+
+            // The gutter "+" and Comment on Selection open the composer here: it must be seen.
+            inbox.openComposer(new ReviewWorkbenchInbox.Composer(
+                    new DiffSelection.Range("A.java", "n10", "n12", false)));
+            assertFalse("a comment started from the diff opens the pane", editor.inboxPane.isCollapsed());
+            assertTrue(inbox.isVisible());
+
+            inbox.closeComposer();
+            assertTrue("closing the composer gives the user their collapse back", editor.inboxPane.isCollapsed());
+        } finally {
+            Disposer.dispose(editor);
+            // The user's collapse is persisted: leave the next editor its default.
+            PropertiesComponent.getInstance().unsetValue(ReviewWorkbenchEditor.INBOX_COLLAPSED_KEY);
+        }
+    }
+
     public void testAnInboxVisibilityFlipRelayoutsTheSplitterAtOnce() {
         if (GraphicsEnvironment.isHeadless()) {
             return; // the relayout is only observable in a peer-created (packable) hierarchy

@@ -76,6 +76,8 @@ final class TaskMenu {
         ASSOCIATE_PR,
         /** Set or clear the human's follow-up flag; the label follows the session's current flag. */
         FLAG,
+        /** Review the session's pull request (its assigned one, else its branch's open one) as Review PR by URL does. */
+        REVIEW_PULL_REQUEST,
         /** Start a babysitter for the session's open branch PR; only a local, untargeted session with no engagement. */
         BABYSIT_PR,
         /** Start a babysitter for the pull request assigned to the session; a targeted session's only start. */
@@ -355,12 +357,13 @@ final class TaskMenu {
     }
 
     /**
-     * The babysitting section: start one -- the branch's PR, or the assigned
-     * one for a targeted session -- or stop the one the row takes part in.
-     * Pure over the carried row.
+     * The pull-request section: review the session's PR, start babysitting
+     * it -- the branch's PR, or the assigned one for a targeted session -- or
+     * stop the engagement the row takes part in. Pure over the carried row.
      */
     private static List<Item> babysitting(TaskRow row) {
-        return section(BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
+        return section(TaskActions.reviewablePullRequest(row).isPresent() ? Item.REVIEW_PULL_REQUEST : null,
+                BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
                 BabysitActions.offersAssignedStart(row) ? Item.BABYSIT_ASSIGNED_PR : null,
                 BabysitActions.stoppable(row) ? Item.STOP_BABYSITTING : null);
     }

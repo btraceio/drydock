@@ -9,6 +9,7 @@ import app.drydock.intellij.tasks.TaskMirroring;
 import app.drydock.tasks.TaskNode.DelayedTaskRow;
 import app.drydock.tasks.TaskState.Presentation;
 import app.drydock.tasks.*;
+import app.drydock.testing.Hosts;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.notification.NotificationType;
@@ -35,6 +36,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.*;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -53,6 +55,13 @@ import java.util.stream.Stream;
  * missing-snapshot dispatch parks the publication field, restored in a finally.
  */
 public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
+
+    /** This locks the store through POSIX permissions, which Windows does not have. */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.posixPermissions() || !Set.of("testDispatchRidesTheSeamAndCancelAndFailureAreVisible",
+                "testGotoBlockerSessionRefusesVisiblyFromTheCachedSnapshot").contains(getName()));
+    }
 
     /** The repository for rows whose repository is irrelevant to the behavior tested. */
     private static final RepositoryId ANYWHERE = RepositoryId.newId();
@@ -105,6 +114,7 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
             case MIRROR_TO_GITHUB -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.GITHUB);
             case MIRROR_TO_JIRA -> TaskMirroring.offersMirror(List.of(row), TaskMirror.Kind.JIRA);
             case OPEN_MIRRORS -> !row.mirrors().isEmpty();
+            case TRIAGE_MIRROR -> TaskMirroring.offersTriage(row);
             default -> DelayedTaskActions.applicable(row.presentation()).contains(item);
         };
         var menu = new com.intellij.openapi.actionSystem.Presentation();
@@ -192,10 +202,15 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
         await(() -> !shown.isEmpty(), "the no-live-blocker refusal");
         assertTrue("no live blocker refuses", shown.get(0).contains("no blocker that a live session is running"));
         IsolatedCatalog.seed(session(live, "runs the blocker"));
-        plugin.taskService().snapshot().get(30, TimeUnit.SECONDS); // one fresh scan: the session is live
-        assertTrue("the session is live", plugin.taskService().liveSessionIds().contains(live.toString()));
-        perm("---------");
-        IsolatedCatalog.remove(live); // live in the cached view, gone from the catalog
+        try {
+            plugin.taskService().snapshot().get(30, TimeUnit.SECONDS); // one fresh scan: the session is live
+            assertTrue("the session is live", plugin.taskService().liveSessionIds().contains(live.toString()));
+            perm("---------");
+        } finally {
+            // Live in the cached view, gone from the catalog. Removed even when the setup above fails:
+            // the catalog persists in the sandbox, and a leftover session breaks later runs' counts.
+            IsolatedCatalog.remove(live);
+        }
         try {
             AnAction action = ActionManager.getInstance().getAction(DelayedTaskActions.GotoBlockerSession.ID);
             var menu = new com.intellij.openapi.actionSystem.Presentation();
@@ -335,7 +350,7 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
     private static ManagedAgentSession session(ManagedSessionId id, String title) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), title,
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + title)), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/wt/" + title).toAbsolutePath()), Instant.EPOCH).build();
     }
     private TaskId task(String title) {
         var outcome = plugin.taskService().create(title, List.of(), RepositoryId.newId()).join();

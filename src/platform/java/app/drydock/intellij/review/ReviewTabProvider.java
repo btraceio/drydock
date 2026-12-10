@@ -251,6 +251,11 @@ final class ReviewTabProvider {
     // ---- the review workbench (spec §3) ----
     /** The workbench panes fed with every state (EDT only). */
     private final List<WorkbenchView> workbenchViews = new ArrayList<>();
+    /** The workbench editors shown every load status (EDT only): the tool window that has the label is hidden. */
+    private final List<Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>>> statusViews = new ArrayList<>();
+    /** The status last rendered, empty once READY (EDT only); a newly attached editor starts from it. */
+    private Optional<ReviewWorkbenchEditor.LoadStatus> lastStatus =
+            Optional.of(new ReviewWorkbenchEditor.LoadStatus(true, ReviewTabStatus.LOADING.message()));
     /** The file of the hunk a workbench flow shows, if any; the inbox's This File scope follows it. */
     private volatile String shownFile;
     /** The workbench inbox's tab and scope; set on the EDT, read when the state is rebuilt. */
@@ -416,6 +421,7 @@ final class ReviewTabProvider {
         shownFile = null;
         changedSincePending = false;
         workbenchViews.clear();
+        statusViews.clear();
         workbenchState = null;
         mismatchMemo.reset();
         wired.set(false);
@@ -447,7 +453,9 @@ final class ReviewTabProvider {
                     ReviewTabStatus.BACKEND_NOT_READY.message()));
             return;
         }
-        Path base = basePath();
+        // The checkout under review: the one a review start recorded for this window (a session's
+        // worktree, possibly not this window's own checkout), else the window's own.
+        Path base = requestedScope(backend).map(ReviewScope::diffRoot).orElseGet(this::basePath);
         if (base == null || !ReviewTabVisibility.covers(plugin, base)) {
             // Q8's in-window half: the factory hides the window in projects
             // with no covering session; if the platform does not re-evaluate
@@ -473,8 +481,8 @@ final class ReviewTabProvider {
                     }
                     // Read at completion, not at the start: a review start that recorded its scope while
                     // this load was resolving must still win over the checkout's other scopes.
-                    ReviewScope scope = requestedScope(backend, base).orElse(resolved);
-                    ReviewTabProvider.this.checkoutRoot = checkoutRoot(scope.diffRoot(), base,
+                    ReviewScope scope = requestedScope(backend).orElse(resolved);
+                    ReviewTabProvider.this.checkoutRoot = checkoutRoot(scope.diffRoot(), basePath(),
                             ReviewTabProvider::realPathOrNull);
                     ReviewTabProvider.this.scope = scope;
                     onEdt(() -> nameWorkbench(scope));
@@ -491,14 +499,12 @@ final class ReviewTabProvider {
 
     /**
      * The scope a review start recorded for this window ({@link ReviewTabOpener#requestedScope}),
-     * as the registry holds it now, when it is still registered and is this checkout's. Off the EDT:
-     * compares real paths.
+     * as the registry holds it now, when it is still registered. It may be another checkout's than
+     * the window's: a worktree review session's console is commonly a tab in the main window.
      */
-    private Optional<ReviewScope> requestedScope(ReviewBackend backend, Path base) {
-        Path real = realPathOrNull(base);
+    private Optional<ReviewScope> requestedScope(ReviewBackend backend) {
         return ReviewTabOpener.requestedScope(project)
-                .flatMap(requested -> backend.scopeRegistry().byId(requested.id()))
-                .filter(requested -> real != null && real.equals(realPathOrNull(requested.diffRoot())));
+                .flatMap(requested -> backend.scopeRegistry().byId(requested.id()));
     }
 
     /**
@@ -765,9 +771,37 @@ final class ReviewTabProvider {
     private void renderStatus(ReviewTabStatus state, String text) {
         lastState = state;
         renderStatusText(state == ReviewTabStatus.READY ? null : text);
+        lastStatus = loadStatus(state, text);
+        for (Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>> view : List.copyOf(statusViews)) {
+            view.accept(lastStatus);
+        }
         if (state != ReviewTabStatus.LOADING) {
             finishRefreshes();
         }
+    }
+
+    /** What the workbench says for a load state (pure): nothing once READY, else the state's text. */
+    static Optional<ReviewWorkbenchEditor.LoadStatus> loadStatus(ReviewTabStatus state, String text) {
+        if (state == ReviewTabStatus.READY || text == null || text.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(new ReviewWorkbenchEditor.LoadStatus(state == ReviewTabStatus.LOADING, text));
+    }
+
+    /**
+     * Shows {@code project}'s live review's load status in a workbench editor until {@code parent}
+     * is disposed, starting with the current one. False when the project has no live Review content. EDT.
+     */
+    static boolean hostedStatus(Project project, Disposable parent,
+                                Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>> view) {
+        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
+        if (provider == null || provider.disposed.get()) {
+            return false;
+        }
+        provider.statusViews.add(view);
+        Disposer.register(parent, () -> provider.statusViews.remove(view));
+        view.accept(provider.lastStatus);
+        return true;
     }
 
     /** Runs and forgets every waiting workbench Refresh's {@code done}. EDT only. */
@@ -855,10 +889,14 @@ final class ReviewTabProvider {
     }
 
     /**
-     * A hunk diff's decorations (pure): every unresolved finding on the
-     * hunk's rows, CONFIRMED and DISMISSED included so Undo stays reachable,
-     * and none of the file's other findings on code the diff folds away.
-     * The row keys and the fallback are the hunk's own.
+     * A hunk diff's decorations (pure): every unresolved finding of the file
+     * whose home is this hunk ({@link #homeHunk}), CONFIRMED and DISMISSED
+     * included so Undo stays reachable. A finding on one of the hunk's rows
+     * places exactly; one anchored to a line no hunk shows (agents may
+     * anchor out-of-diff code or a line the diff since moved) is still
+     * shown, on its nearest hunk, at the hunk's fallback with the drift hint
+     * - never silently dropped. The row keys and the fallback are the
+     * hunk's own.
      */
     static ReviewDiffInlays.Decorations hunkDecorations(ReviewTabModel.FileRow row, int hunkIndex,
                                                         List<ReviewAnnotation> scopeFindings) {
@@ -871,10 +909,73 @@ final class ReviewTabProvider {
         }
         List<ReviewAnnotation> onHunk = scopeFindings.stream()
                 .filter(finding -> finding.file().equals(row.path()) && !finding.resolved())
-                .filter(finding -> rowKeys.contains(finding.startKey()))
+                .filter(finding -> homeHunk(row.diff(), finding.startKey()) == hunkIndex)
                 .toList();
         return new ReviewDiffInlays.Decorations(row.path(), rowKeys,
                 ReviewFindingPlacement.firstHunkFallback(hunkOnly), onHunk);
+    }
+
+    /**
+     * The hunk of {@code file} a finding anchored at {@code key} is shown on
+     * (pure): the hunk holding that row; else the hunk nearest to its line
+     * on the key's side (the earlier one on a tie); else, for a key that
+     * does not parse or a side no hunk has lines on, the first hunk. -1 for
+     * a file without hunks.
+     */
+    static int homeHunk(UnifiedDiff.FileDiff file, String key) {
+        List<UnifiedDiff.Hunk> hunks = file.hunks();
+        if (hunks.isEmpty()) {
+            return -1;
+        }
+        for (int i = 0; i < hunks.size(); i++) {
+            for (UnifiedDiff.Line line : hunks.get(i).lines()) {
+                if (line.lineKey().equals(key)) {
+                    return i;
+                }
+            }
+        }
+        if (key == null || key.length() < 2 || (key.charAt(0) != 'n' && key.charAt(0) != 'o')) {
+            return 0;
+        }
+        int target;
+        try {
+            target = Integer.parseInt(key.substring(1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+        char side = key.charAt(0);
+        int best = 0;
+        long bestDistance = Long.MAX_VALUE;
+        for (int i = 0; i < hunks.size(); i++) {
+            long distance = distance(hunks.get(i), side, target);
+            if (distance < bestDistance) {
+                best = i;
+                bestDistance = distance;
+            }
+        }
+        return best;
+    }
+
+    /** How far {@code target} is from {@code hunk}'s lines on {@code side} (pure); max when it has none there. */
+    private static long distance(UnifiedDiff.Hunk hunk, char side, int target) {
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        for (UnifiedDiff.Line line : hunk.lines()) {
+            String key = line.lineKey();
+            if (key.length() > 1 && key.charAt(0) == side) {
+                try {
+                    int number = Integer.parseInt(key.substring(1));
+                    min = Math.min(min, number);
+                    max = Math.max(max, number);
+                } catch (NumberFormatException e) {
+                    // a malformed row key gives this hunk no position on the side
+                }
+            }
+        }
+        if (min == Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        return target < min ? min - target : target > max ? target - max : 0;
     }
 
     /**
@@ -1003,17 +1104,21 @@ final class ReviewTabProvider {
     /** The notification group a posted review is reported in. */
     static final String REVIEW_NOTIFICATIONS = "Drydock review";
 
-    /** What the pre-submit checks found: why gh cannot post, the fresh-head note, the PR's diff when its head moved. */
-    private record SubmitChecks(Optional<String> unavailable, String note, UnifiedDiff freshDiff) {
+    /** What the pre-submit checks found: why gh cannot post, the fresh-head note, GitHub's diff of the PR (null when unread). */
+    private record SubmitChecks(Optional<String> unavailable, String note, UnifiedDiff freshDiff,
+                                boolean ownPullRequest) {
     }
 
     /**
-     * The PR lane's Submit Review (EDT): the gh check and the fresh-head
-     * check off the EDT, then the submit dialog over the plan -- built
-     * against the reviewed diff, or against the PR's current diff when its
-     * head moved, so a comment a newer push displaced is refused rather than
-     * posted onto other code. Completes with the message to show when no
-     * dialog opens, empty when it did.
+     * The PR lane's Submit Review (EDT): the gh check, the fresh-head check
+     * and GitHub's own diff of the PR, off the EDT, then the submit dialog
+     * over the plan -- built against GitHub's diff, so a comment GitHub
+     * would refuse (a context line outside its 3-line hunks, a range across
+     * two of its hunks, a line a newer push displaced) is listed as not
+     * posting instead of failing the whole review; only when that diff
+     * cannot be read is it built against the reviewed diff, with a note.
+     * Completes with the message to show when no dialog opens, empty when
+     * it did.
      */
     CompletableFuture<Optional<String>> openSubmit() {
         ReviewScope current = scope;
@@ -1033,21 +1138,25 @@ final class ReviewTabProvider {
         UnifiedDiff reviewed = new UnifiedDiff(rows.files().stream().map(ReviewTabModel.FileRow::diff).toList());
         CompletableFuture<SubmitChecks> checks = reviews.unavailableReason(root).thenCompose(reason -> {
             if (reason.isPresent()) {
-                return CompletableFuture.completedFuture(new SubmitChecks(reason, "", null));
+                return CompletableFuture.completedFuture(new SubmitChecks(reason, "", null, false));
             }
             return CompletableFuture.supplyAsync(() -> {
                 Optional<String> remote = reviews.currentHeadSha(root, number, current.explicitPullRequest()).join();
                 Optional<String> local = gitStatus.commitForRefBlocking(current.worktree().orElse(root), "HEAD");
                 PrSubmission.FreshHead head = PrSubmission.classify(remote, local);
-                if (head.state() != PrSubmission.FreshHead.State.MOVED) {
-                    return new SubmitChecks(Optional.empty(), head.note(), null);
-                }
+                boolean own = reviews.authoredByViewer(root, number, current.explicitPullRequest()).join()
+                        .orElse(false);
+                // GitHub takes an inline comment only on a line of its own diff of the PR, whose
+                // context (3 lines) and hunk boundaries differ from the diff as reviewed (12 lines of
+                // context), and refuses the whole review over one comment outside it. So anchors are
+                // always checked against GitHub's diff, whether or not the head moved.
                 Optional<String> diffText = reviews.pullRequestDiff(root, number, current.explicitPullRequest()).join();
-                return diffText.isEmpty()
-                        ? new SubmitChecks(Optional.empty(),
-                                PrSubmission.FreshHead.uncertain("the pull request's current diff could not be read").note(),
-                                null)
-                        : new SubmitChecks(Optional.empty(), head.note(), DiffService.parseUnified(diffText.get()));
+                if (diffText.isEmpty()) {
+                    return new SubmitChecks(Optional.empty(),
+                            PrSubmission.FreshHead.uncertain("the pull request's diff could not be read").note(), null,
+                            own);
+                }
+                return new SubmitChecks(Optional.empty(), head.note(), DiffService.parseUnified(diffText.get()), own);
             }, plugin.executor());
         });
         return checks.thenApply(found -> {
@@ -1057,13 +1166,13 @@ final class ReviewTabProvider {
                     ? SubmitPlan.of(findings, decisions, PrSubmission.diffIndex(reviewed, "this diff"),
                             PrSubmission.lineText(reviewed))
                     : SubmitPlan.of(findings, decisions, PrSubmission.diffIndex(found.freshDiff(),
-                            "the PR's current head"));
+                            "the pull request's diff on GitHub"));
             onEdt(() -> {
                 if (disposed.get() || project.isDisposed()) {
                     return;
                 }
                 new ReviewSubmitDialog(project, number, plan, found.unavailable(), found.note(),
-                        SubmitPlan.untriagedCount(findings),
+                        SubmitPlan.untriagedCount(findings), found.ownPullRequest(),
                         (finalPlan, edited, overridden, event, summary) -> post(current, number,
                                 finalPlan.withBodies(edited).withBodyFallback(PrSubmission.overriddenNotes(overridden,
                                         annotations.forScope(current.id()), PrSubmission.lineText(reviewed))),

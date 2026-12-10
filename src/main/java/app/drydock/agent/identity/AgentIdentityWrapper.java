@@ -1,5 +1,7 @@
 package app.drydock.agent.identity;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -7,11 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
-import java.util.Set;
 
 /**
  * Installs the session {@code gh} wrapper into {@code <base>/identity/bin/gh}.
@@ -33,16 +31,7 @@ public final class AgentIdentityWrapper {
     static final String RESOURCE = "/app/drydock/agentidentity/gh-wrapper.sh";
 
     /** File mode for the installed script: executable, but only by its owner. */
-    private static final FileAttribute<?> OWNER_EXECUTABLE =
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
-
-    /**
-     * The bin directory exists solely to hold the wrapper executable: an
-     * owner-only directory keeps its listing to the owning user, whatever the
-     * umask would have allowed.
-     */
-    private static final Set<PosixFilePermission> OWNER_ONLY_DIRECTORY =
-            PosixFilePermissions.fromString("rwx------");
+    private static final String OWNER_EXECUTABLE = "rwx------";
 
     private AgentIdentityWrapper() {
     }
@@ -64,19 +53,24 @@ public final class AgentIdentityWrapper {
         if (Files.notExists(target)) {
             Path temp = bin.resolve("gh.tmp");
             Files.deleteIfExists(temp);
-            Files.createFile(temp, OWNER_EXECUTABLE);
+            Files.createFile(temp, OwnerOnlyFiles.attributes(temp, OWNER_EXECUTABLE));
             Files.write(temp, script);
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         }
         return bin;
     }
 
+    /**
+     * The bin directory exists solely to hold the wrapper executable: an
+     * owner-only directory keeps its listing to the owning user, whatever the
+     * umask would have allowed.
+     */
     private static void createBinDirectory(Path bin) throws IOException {
         Files.createDirectories(bin.getParent());
         try {
-            Files.createDirectory(bin, PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIRECTORY));
+            Files.createDirectory(bin, OwnerOnlyFiles.attributes(bin, OwnerOnlyFiles.DIRECTORY));
         } catch (FileAlreadyExistsException existing) {
-            Files.setPosixFilePermissions(bin, OWNER_ONLY_DIRECTORY);
+            OwnerOnlyFiles.apply(bin, OwnerOnlyFiles.DIRECTORY);
         }
     }
 

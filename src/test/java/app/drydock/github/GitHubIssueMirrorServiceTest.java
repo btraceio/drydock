@@ -24,18 +24,18 @@ class GitHubIssueMirrorServiceTest {
 
     @Test
     void withoutARepositorySettingGhFillsTheRepositoryFromTheCheckout() {
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "repos/{owner}/{repo}/issues",
-                        "--input", "/tmp/drydock-issue-1.json"),
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST", "repos/{owner}/{repo}/issues",
+                        "--input", PAYLOAD.toString()),
                 GitHubIssueMirrorService.command(GH, Optional.empty(), PAYLOAD));
     }
 
     @Test
     void aConfiguredRepositoryNamesTheEndpointAndAHostSelectsTheHostname() {
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "repos/DataDog/drydock/issues",
-                        "--input", "/tmp/drydock-issue-1.json"),
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST", "repos/DataDog/drydock/issues",
+                        "--input", PAYLOAD.toString()),
                 GitHubIssueMirrorService.command(GH, Optional.of("DataDog/drydock"), PAYLOAD));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "--hostname", "ghe.example.com",
-                        "repos/team/repo/issues", "--input", "/tmp/drydock-issue-1.json"),
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST", "--hostname", "ghe.example.com",
+                        "repos/team/repo/issues", "--input", PAYLOAD.toString()),
                 GitHubIssueMirrorService.command(GH, Optional.of("ghe.example.com/team/repo"), PAYLOAD));
     }
 
@@ -91,7 +91,7 @@ class GitHubIssueMirrorServiceTest {
         Fake fake = new Fake();
         Path root = Path.of("/work/a");
         var prepared = service(fake).prepareBlocking(root, Optional.empty());
-        assertEquals(List.of(List.of("/usr/bin/gh", "api", "--method", "GET", "repos/{owner}/{repo}")), fake.argv);
+        assertEquals(List.of(List.of(GH.toString(), "api", "--method", "GET", "repos/{owner}/{repo}")), fake.argv);
         assertEquals(List.of(root), fake.dirs);
         GitHubIssueMirrorService.Confirmed confirmed =
                 assertInstanceOf(GitHubIssueMirrorService.Confirmed.class, prepared);
@@ -103,11 +103,11 @@ class GitHubIssueMirrorServiceTest {
     void preparationWithAnOverrideNamesTheEndpointAndAnEnterpriseHostSelectsTheHostname() {
         Fake fake = new Fake();
         service(fake).prepareBlocking(Path.of("/w"), Optional.of("DataDog/drydock"));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "GET", "repos/DataDog/drydock"), fake.argv.get(0));
+        assertEquals(List.of(GH.toString(), "api", "--method", "GET", "repos/DataDog/drydock"), fake.argv.get(0));
         fake.answer = new ProcessResult(0,
                 "{\"full_name\": \"team/repo\", \"html_url\": \"https://ghe.example.com/team/repo\"}", "");
         var prepared = service(fake).prepareBlocking(Path.of("/w"), Optional.of("ghe.example.com/team/repo"));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "GET", "--hostname", "ghe.example.com",
+        assertEquals(List.of(GH.toString(), "api", "--method", "GET", "--hostname", "ghe.example.com",
                 "repos/team/repo"), fake.argv.get(1));
         assertEquals("ghe.example.com/team/repo",
                 assertInstanceOf(GitHubIssueMirrorService.Confirmed.class, prepared).route());
@@ -158,7 +158,7 @@ class GitHubIssueMirrorServiceTest {
         var created = service(fake).createResult(Path.of("/w"), Optional.of("github.com/o/r"), "t", "b");
         assertEquals(new GitHubIssueMirrorService.Created(3, "https://github.com/o/r/issues/3"), created);
         List<String> argv = fake.argv.get(0);
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "--hostname", "github.com",
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST", "--hostname", "github.com",
                 "repos/o/r/issues", "--input"), argv.subList(0, 8));
 
         fake.failure = new ProcessTimeoutException(List.of("gh"), Duration.ofSeconds(30));

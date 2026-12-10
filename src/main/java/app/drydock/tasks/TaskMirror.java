@@ -192,6 +192,25 @@ public final class TaskMirror {
     }
 
     /**
+     * The issue number a GitHub issue mirror address points at ({@code 12}
+     * for {@code https://github.com/owner/repo/issues/12}), or empty for
+     * anything else: a Jira ticket, a plain URL, a malformed address.
+     */
+    public static Optional<Integer> githubIssueNumberOf(String url) {
+        return path(url).flatMap(path -> {
+            Matcher github = GITHUB_ISSUE.matcher(path);
+            if (!github.matches()) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(Integer.parseInt(github.group(1)));
+            } catch (NumberFormatException tooLong) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    /**
      * Every recorded mirror address, normalized, to the task that records
      * it: the issue-to-task half of the link. Should two tasks record the
      * same address, the first in snapshot order keeps it.

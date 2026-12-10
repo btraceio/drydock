@@ -1,6 +1,7 @@
 package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.util.Disposer;
 import com.intellij.terminal.TerminalExecutionConsole;
@@ -53,7 +54,7 @@ public class SessionPanePlatformTest extends BasePlatformTestCase {
 
     private AgentExecution start() throws Exception {
         var started = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), getProject(), owner);
+                FakeProgram.command("sleep", "30"), getProject(), owner);
         waitFor(started::isDone);
         return started.get(1, TimeUnit.SECONDS);
     }

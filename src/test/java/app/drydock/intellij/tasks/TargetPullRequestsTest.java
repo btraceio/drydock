@@ -35,7 +35,7 @@ class TargetPullRequestsTest {
     private static ManagedAgentSession session(Optional<PullRequestTarget> target) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "arbitrary title",
                 AgentBinding.unlaunched(AgentKind.PI),
-                new SessionWorkspace(Path.of("/missing/worktree"), Optional.empty(), false), Instant.EPOCH)
+                new SessionWorkspace(Path.of("/missing/worktree").toAbsolutePath(), Optional.empty(), false), Instant.EPOCH)
                 .targetPullRequest(target).build();
     }
 

@@ -51,7 +51,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class TaskMenuFactsPlatformTest extends BasePlatformTestCase {
 
-    private static final Path ROOT = Path.of("/work/profiling-backend");
+    private static final Path ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
     private static final TaskId TASK_ID = TaskId.of("fix-alloc-k3f9");
     private static final RepositoryId REPO = RepositoryId.newId();

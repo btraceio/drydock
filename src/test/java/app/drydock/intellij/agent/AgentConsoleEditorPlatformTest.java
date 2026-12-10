@@ -1,6 +1,7 @@
 package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -132,7 +133,7 @@ public class AgentConsoleEditorPlatformTest extends BasePlatformTestCase {
         FileEditor[] opened = new FileEditor[0];
         try {
             var started = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                    List.of("/bin/sh", "-c", "sleep 30"), getProject(), owner);
+                    FakeProgram.command("sleep", "30"), getProject(), owner);
             waitFor(started::isDone);
             var console = started.get(1, TimeUnit.SECONDS).console().orElseThrow();
             controller.show(id);

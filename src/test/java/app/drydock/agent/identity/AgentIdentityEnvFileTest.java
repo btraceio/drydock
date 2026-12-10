@@ -1,6 +1,7 @@
 package app.drydock.agent.identity;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.process.OwnerOnlyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class AgentIdentityEnvFileTest {
 
@@ -26,6 +28,7 @@ class AgentIdentityEnvFileTest {
 
     @Test
     void theEnvFileIsWrittenOwnerOnlyInsideAnOwnerOnlyDirectory(@TempDir Path base) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(base), "POSIX permissions only exist on a POSIX filesystem");
         AgentIdentityEnvFile writer = new AgentIdentityEnvFile(base);
 
         Path file = writer.write(session, Map.of("GH_TOKEN", "tok"));
@@ -44,6 +47,7 @@ class AgentIdentityEnvFileTest {
 
     @Test
     void anExistingIdentityParentIsRestrictedToOwnerOnly(@TempDir Path base) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(base), "POSIX permissions only exist on a POSIX filesystem");
         Path identity = base.resolve("identity");
         Files.createDirectories(identity);
         Files.setPosixFilePermissions(identity, PosixFilePermissions.fromString("rwxrwxrwx"));

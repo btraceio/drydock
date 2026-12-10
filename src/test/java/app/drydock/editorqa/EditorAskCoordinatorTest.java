@@ -30,6 +30,7 @@ import app.drydock.editorqa.EditorAskPorts.Wiring;
 import app.drydock.editorqa.EditorAskRecord.Status;
 import app.drydock.editorqa.EditorAskRecord.TextRange;
 import app.drydock.state.ApplicationStateRepository;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -268,6 +269,7 @@ class EditorAskCoordinatorTest {
     void symlinkSpellingOfTheSameCheckoutIsOneCheckout() throws Exception {
         start(null);
         Path real = checkout("real");
+        Hosts.assumeSymlinks(tmp);
         Path link = Files.createSymbolicLink(tmp.resolve("link"), real);
         assertTrue(submitAndGet(ask(real, "q1")).accepted());
         assertTrue(submitAndGet(ask(link.toRealPath(), "q2")).accepted());

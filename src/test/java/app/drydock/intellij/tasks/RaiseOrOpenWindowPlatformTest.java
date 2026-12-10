@@ -1,6 +1,7 @@
 package app.drydock.intellij.tasks;
 
 import app.drydock.intellij.agent.JumpPlan;
+import app.drydock.testing.Hosts;
 
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.Project;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -25,6 +27,12 @@ import java.util.UUID;
  * for the restore at the next IDE start.
  */
 public class RaiseOrOpenWindowPlatformTest extends BasePlatformTestCase {
+
+    /** This creates a symbolic link, which this host may refuse (Windows without Developer Mode). */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.symlinksSupported() || !Set.of("testScanCanonicalizesBeforeComparing").contains(getName()));
+    }
 
     public void testScanFindsTheTestProjectShowingItsBaseDirectory() throws Exception {
         String basePath = getProject().getBasePath();

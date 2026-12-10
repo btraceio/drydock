@@ -1,5 +1,6 @@
 package app.drydock.workspace;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.state.json.JsonParser;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The ProxyBootstrap contract on a fake runner: the idempotent bootstrap
@@ -130,7 +132,10 @@ class ProxyBootstrapTest {
                 String destination = argv.get(argv.size() - 1);
                 if (destination.endsWith(":" + BOX_HOME + "/.omlx_proxy")) {
                     stagedPath = Path.of(argv.get(2));
-                    stagedPermissions = Files.getPosixFilePermissions(stagedPath);
+                    // Read where the host has POSIX permissions; the 0600 test
+                    // below asserts them and runs only there.
+                    stagedPermissions = OwnerOnlyFiles.posix(stagedPath)
+                            ? Files.getPosixFilePermissions(stagedPath) : null;
                     if (stagedConfigHex == null) {
                         stagedConfigHex = shaHex(stagedPath);
                     }
@@ -623,6 +628,7 @@ class ProxyBootstrapTest {
 
     @Test
     void theStagedConfigIs0600AndDeletedAfterwards(@TempDir Path dir) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(dir), "asserts the staged config's POSIX mode");
         Path localProxy = dir.resolve("omlx_proxy");
         Path localConfig = dir.resolve(".omlx_proxy");
         writeArtifacts(localProxy, localConfig);

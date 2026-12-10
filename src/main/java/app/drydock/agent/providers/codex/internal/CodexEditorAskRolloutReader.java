@@ -21,6 +21,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -62,6 +63,14 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
     public static final int MAX_FILES = 128;
     private static final int CHUNK = 64 * 1024;
     private static final int MAX_STARTED_TURNS = 256;
+    /**
+     * How much of a rollout's start stands in for its identity where the
+     * filesystem reports no file key (Windows: NIO's {@code fileKey()} is
+     * always null there). A rollout is append-only, so its first bytes never
+     * change; a replacement starts with a different header (its own timestamp
+     * and thread ID lead the first line).
+     */
+    private static final int IDENTITY_BYTES = 4096;
 
     private final CodexRolloutStore store;
     private final Path cwd;
@@ -112,12 +121,15 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
     private static final class FileState {
         final RolloutMeta meta;
         final Object fileKey;
+        /** The rollout's first bytes, kept only when {@link #fileKey} is null. */
+        final byte[] head;
         long offset;
         final LinkedHashSet<String> startedTurns = new LinkedHashSet<>();
 
-        FileState(RolloutMeta meta, Object fileKey, long offset) {
+        FileState(RolloutMeta meta, Object fileKey, byte[] head, long offset) {
             this.meta = meta;
             this.fileKey = fileKey;
+            this.head = head;
             this.offset = offset;
         }
     }
@@ -269,7 +281,16 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
                 rejected.add(path);
                 continue;
             }
-            files.put(path, new FileState(meta.get(), fileKeyOf(path), 0));
+            Object fileKey = fileKeyOf(path);
+            byte[] head = null;
+            if (fileKey == null) {
+                Optional<byte[]> read = headOf(path);
+                if (read.isEmpty()) {
+                    continue;
+                }
+                head = read.get();
+            }
+            files.put(path, new FileState(meta.get(), fileKey, head, 0));
         }
     }
 
@@ -282,6 +303,13 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
             size = attrs.size();
             if (!Objects.equals(f.fileKey, attrs.fileKey())) {
+                fault = "rollout rotated";
+                return;
+            }
+            // Without a file key the start of the file stands in for it. A file now shorter than
+            // what was read is reported as truncated below, as it is where keys exist: its start
+            // was rewritten too, so comparing it first would call every truncation a rotation.
+            if (f.fileKey == null && size >= f.offset && !Arrays.equals(f.head, headOf(path, f.head.length))) {
                 fault = "rollout rotated";
                 return;
             }
@@ -461,6 +489,26 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
             return Files.size(p);
         } catch (IOException e) {
             return -1;
+        }
+    }
+
+    /** Up to {@link #IDENTITY_BYTES} of {@code p}'s start; empty when it cannot be read. */
+    private static Optional<byte[]> headOf(Path p) {
+        try {
+            return Optional.of(headOf(p, IDENTITY_BYTES));
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** {@code p}'s first {@code length} bytes, or all of them when it is shorter. */
+    private static byte[] headOf(Path p, int length) throws IOException {
+        try (FileChannel ch = FileChannel.open(p, StandardOpenOption.READ)) {
+            ByteBuffer buf = ByteBuffer.allocate((int) Math.min(length, ch.size()));
+            while (buf.hasRemaining() && ch.read(buf, buf.position()) > 0) {
+                // read until full or end of file
+            }
+            return Arrays.copyOf(buf.array(), buf.position());
         }
     }
 

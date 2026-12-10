@@ -3,6 +3,7 @@ package app.drydock.tasks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -121,7 +122,7 @@ class TaskGuidanceTest {
         // exactly the two layout files, nothing else in the version tree
         try (var entries = Files.walk(dir)) {
             List<String> files = entries.filter(Files::isRegularFile)
-                    .map(path -> dir.relativize(path).toString())
+                    .map(path -> dir.relativize(path).toString().replace(File.separatorChar, '/'))
                     .sorted()
                     .toList();
             assertEquals(List.of(".claude-plugin/plugin.json",

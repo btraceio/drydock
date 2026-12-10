@@ -326,7 +326,7 @@ class SessionEndsTest {
     private static ManagedAgentSession remoteRow(ManagedSessionId id, SessionStatus status) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Remote " + id,
                 new AgentBinding(AgentKind.CLAUDE, Optional.of("agent-session-of-" + id), Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/never/local")),
+                SessionWorkspace.inRepository(Path.of("/never/local").toAbsolutePath()),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(status)
                 .lastOpenedAt(OPENED_AT)
@@ -337,7 +337,7 @@ class SessionEndsTest {
     private static ManagedAgentSession localRow(ManagedSessionId id) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Local " + id,
                 new AgentBinding(AgentKind.CLAUDE, Optional.of("agent-session-of-" + id), Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/local")),
+                SessionWorkspace.inRepository(Path.of("/tmp/local").toAbsolutePath()),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(SessionStatus.RUNNING)
                 .lastOpenedAt(OPENED_AT)
@@ -348,7 +348,7 @@ class SessionEndsTest {
     private static ManagedAgentSession localEvalRow(ManagedSessionId id) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Local eval " + id,
                 new AgentBinding(AgentKind.CLAUDE, Optional.of("agent-session-of-" + id), Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/local")),
+                SessionWorkspace.inRepository(Path.of("/tmp/local").toAbsolutePath()),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(SessionStatus.RUNNING)
                 .lastOpenedAt(OPENED_AT)

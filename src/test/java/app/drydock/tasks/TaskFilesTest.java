@@ -1,6 +1,7 @@
 package app.drydock.tasks;
 
 import app.drydock.domain.RepositoryId;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -202,6 +203,7 @@ class TaskFilesTest {
         task(repoA, TASK_A);
         Path realTask = repoA.resolve(TASK_A + ".md");
         Path linkedRepo = root.resolve(REPO_B);
+        Hosts.assumeSymlinks(root);
         Files.createSymbolicLink(linkedRepo, repoA);
         Path linkedTask = repoA.resolve("link-task-x1y2.md");
         Files.createSymbolicLink(linkedTask, realTask);

@@ -30,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SessionDoneBulkTest {
 
-    private static final Path MAIN = Path.of("/work/profiling-backend");
-    private static final Path FIX = Path.of("/work/profiling-backend-fix");
+    private static final Path MAIN = Path.of("/work/profiling-backend").toAbsolutePath();
+    private static final Path FIX = Path.of("/work/profiling-backend-fix").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
 
     private static ManagedAgentSession session(Path workingDirectory) {
@@ -126,7 +126,7 @@ class SessionDoneBulkTest {
 
     @Test
     void aSessionUnderNoListedWorktreeIsNeverSelected() {
-        assertTrue(SessionDoneBulk.select(List.of(session(Path.of("/work/elsewhere"))), listing(),
+        assertTrue(SessionDoneBulk.select(List.of(session(Path.of("/work/elsewhere").toAbsolutePath())), listing(),
                 ignored -> false).isEmpty());
     }
 }

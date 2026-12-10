@@ -1,5 +1,7 @@
 package app.drydock.git;
 
+import app.drydock.testing.Hosts;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -199,6 +201,7 @@ class WorktreeServiceTest {
     @Test
     void removeBlockingWrapsABranchDeleteInterruptAsBranchNotDeletedException(@TempDir Path repoDir,
             @TempDir Path worktreeParent) throws Exception {
+        Hosts.assumePosixShell();
         Path repo = initCommittedRepo(repoDir);
         Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/slow-delete").get();
         Path fakeGit = worktreeParent.resolve("fake-git.sh");

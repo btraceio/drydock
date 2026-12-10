@@ -29,11 +29,17 @@ public record SphinxReviewSupport() {
      * that reads as one instruction avoids the line break submitting early.
      */
     public String reviewPullRequestPrompt(int number) {
-        return "/sphinx review pr " + number;
+        return "/sphinx review pr " + number + " " + REPORT_FLAGS;
     }
 
     /** As {@link #reviewPullRequestPrompt(int)}, for the working directory's own local changes. */
     public String reviewLocalChangesPrompt() {
-        return "/sphinx review";
+        return "/sphinx review " + REPORT_FLAGS;
     }
+
+    /**
+     * Asks sphinx for its findings as a formatted (JSON) report, which the session then copies
+     * into Drydock's review when Drydock asks it to after the review's turn.
+     */
+    static final String REPORT_FLAGS = "--report --json";
 }

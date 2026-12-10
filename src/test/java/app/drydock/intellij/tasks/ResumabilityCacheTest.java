@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResumabilityCacheTest {
 
-    private static final Path DIR = Path.of("/wt/dd-jmc-fix");
+    private static final Path DIR = Path.of("/wt/dd-jmc-fix").toAbsolutePath();
 
     /** Sessions built the way {@code TaskTreeRendererTest} builds them. */
     private static ManagedAgentSession session(ManagedSessionId id, String agentSessionId) {

@@ -38,7 +38,7 @@ class AssignedPullRequestStartTest {
     private static ManagedAgentSession session(RepositoryId repository) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), repository, "assigned",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/work/own-fix")), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/work/own-fix").toAbsolutePath()), Instant.EPOCH).build();
     }
 
     private static BranchPullRequest pr(int number, Optional<String> url) {
@@ -50,11 +50,11 @@ class AssignedPullRequestStartTest {
         RepositoryId own = RepositoryId.newId();
         RepositoryId other = RepositoryId.newId();
         ApplicationState state = ApplicationState.empty().withRepositories(List.of(
-                repository(other, Path.of("/work/other")), repository(own, Path.of("/work/own"))));
-        assertEquals(Optional.of(Path.of("/work/own")),
+                repository(other, Path.of("/work/other").toAbsolutePath()), repository(own, Path.of("/work/own").toAbsolutePath())));
+        assertEquals(Optional.of(Path.of("/work/own").toAbsolutePath()),
                 AssignedPullRequestStart.repositoryRootOf(state, session(own)));
         assertEquals(Optional.empty(), AssignedPullRequestStart.repositoryRootOf(
-                ApplicationState.empty().withRepositories(List.of(repository(other, Path.of("/work/other")))),
+                ApplicationState.empty().withRepositories(List.of(repository(other, Path.of("/work/other").toAbsolutePath()))),
                 session(own)));
     }
 

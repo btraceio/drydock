@@ -37,7 +37,7 @@ class PiSphinxProbeTest {
         Files.writeString(agentDir.resolve(Path.of("skills", "sphinx", "SKILL.md")), "---\nname: sphinx\n---\n");
         Optional<SphinxReviewSupport> probed = PiSphinxProbe.probe(agentDir);
         assertTrue(probed.isPresent());
-        assertEquals("/sphinx review pr 42", probed.get().reviewPullRequestPrompt(42));
+        assertEquals("/sphinx review pr 42 --report --json", probed.get().reviewPullRequestPrompt(42));
     }
 
     @Test

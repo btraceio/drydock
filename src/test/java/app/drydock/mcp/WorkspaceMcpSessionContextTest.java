@@ -19,8 +19,10 @@ import app.drydock.git.WorktreeService;
 import app.drydock.mcp.McpSessionContext.ExistingBranchWorktree;
 import app.drydock.mcp.McpSessionContext.RenameKind;
 import app.drydock.mcp.McpSessionContext.RenameOutcome;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.review.AnnotationStore;
 import app.drydock.review.tour.TourStore;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The headlessly testable half of {@link WorkspaceMcpSessionContext}: its path
@@ -95,6 +98,7 @@ class WorkspaceMcpSessionContextTest {
     void realWorktreesOfResolvesASymlinkSwappedUnderARecordedPath(@TempDir Path repoDir,
                                                                   @TempDir Path worktreeParent,
                                                                   @TempDir Path decoyParent) throws Exception {
+        Hosts.assumeSymlinks(decoyParent);
         Path repo = initCommittedRepo(repoDir);
         Path recorded = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/swap").get()
                 .toRealPath();
@@ -212,6 +216,7 @@ class WorkspaceMcpSessionContextTest {
     /** ...including through a symlink that lives inside the worktree but points out of it. */
     @Test
     void excerptRefusesASymlinkOutOfTheWorktree(@TempDir Path repoDir, @TempDir Path outside) throws Exception {
+        Hosts.assumeSymlinks(outside);
         Path repo = initCommittedRepo(repoDir);
         Path secret = outside.resolve("secret.txt");
         Files.writeString(secret, "top secret\n");
@@ -399,6 +404,7 @@ class WorkspaceMcpSessionContextTest {
                                                                @TempDir Path worktreesParent) throws Exception {
         Path repo = initCommittedRepo(repoDir);
         Path readOnly = Files.createDirectory(worktreesParent.resolve("read-only"));
+        assumeTrue(OwnerOnlyFiles.posix(readOnly), "POSIX permissions only exist on a POSIX filesystem");
         Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"));
         userConfig = worktreesIn(readOnly.resolve("worktrees"));
         WorkspaceMcpSessionContext context = contextFor(repo);

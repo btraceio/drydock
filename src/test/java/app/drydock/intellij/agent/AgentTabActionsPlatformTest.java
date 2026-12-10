@@ -9,6 +9,7 @@ import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
@@ -227,7 +228,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
     private static ManagedAgentSession stopped(String displayName, Optional<String> agentSessionId) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), displayName, AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + displayName)), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/" + displayName).toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
         return session.withAgentSessionId(agentSessionId);
     }
@@ -261,7 +262,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
     }
 
     /** A stand-in live process: prints one line, then idles — never a Drydock agent. */
-    private static final List<String> LIVE_AGENT = List.of("/bin/sh", "-c", "printf 'up\\n'; sleep 60");
+    private static final List<String> LIVE_AGENT = FakeProgram.steps("print=up\\n", "sleep=60");
 
     /** The no-op end listener a start's owner needs. */
     private static final AgentExecutionListener OWNER = new AgentExecutionListener() {
@@ -430,7 +431,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
 
     public void testADetachedLiveExecutionShowsAgentInTheRealHeaderButton() throws Exception {
         // The window-detached rule (A6, reconnect first): session A's agent
-        // runs globally — a real registry execution, a live /bin/sh process
+        // runs globally — a real registry execution, a live child process
         // through the registry's own start path — but no window shows it
         // (release), so the header and the popup offer Show agent: never
         // Deactivate from a detached view, never a start.

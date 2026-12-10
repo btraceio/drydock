@@ -36,6 +36,7 @@ import javax.swing.JRadioButton;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
@@ -151,6 +152,7 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     }
 
     static final String SEVERITY = "Severity:";
+    static final String COMPOSER_HINT = "What should change?";
 
     private final Actions actions;
     private final Clock clock;
@@ -231,6 +233,11 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
     private void buildComposer() {
         ReviewTypography.applyFont(composerText, ReviewTypography.Role.BODY);
         composerText.setMargin(JBUI.insets(4, 6));
+        // The pane is narrow: wrap instead of scrolling sideways, which also hid the
+        // buttons' first position under a scroll bar that appeared mid-sentence.
+        composerText.setLineWrap(true);
+        composerText.setWrapStyleWord(true);
+        composerText.getEmptyText().setText(COMPOSER_HINT);
         ButtonGroup chips = new ButtonGroup();
         severityRow.add(ReviewTypography.label(SEVERITY, ReviewTypography.Role.META));
         for (Severity severity : Severity.values()) {
@@ -251,9 +258,13 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         labels.add(composerNote);
         labels.add(severityRow);
         JBScrollPane text = new JBScrollPane(composerText);
-        // An outlined field: the scroll pane's own border is invisible in the dark themes.
+        text.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        // An outlined, filled field in the theme's own text-field colours: the plain
+        // border colour vanished against the dark themes' pane, leaving no visible box.
+        composerText.setBackground(UIUtil.getTextFieldBackground());
+        text.getViewport().setBackground(UIUtil.getTextFieldBackground());
         text.setBorder(JBUI.Borders.compound(JBUI.Borders.empty(ReviewTypography.M, 0),
-                JBUI.Borders.customLine(JBColor.border(), 1)));
+                JBUI.Borders.customLine(JBColor.namedColor("Component.borderColor", JBColor.border()), 1)));
         composerPanel.add(labels, BorderLayout.NORTH);
         composerPanel.add(text, BorderLayout.CENTER);
         composerPanel.add(buttons, BorderLayout.SOUTH);
@@ -321,7 +332,8 @@ final class ReviewWorkbenchInbox extends JPanel implements Disposable {
         }));
     }
 
-    private void closeComposer() {
+    /** Closes the composer, as its Cancel does. EDT. */
+    void closeComposer() {
         composer = null;
         composerPanel.setVisible(false);
         revalidate();

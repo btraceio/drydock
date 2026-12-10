@@ -13,13 +13,13 @@ class CodexExecutableLocatorTest {
     void explicitNonexistentPathResolvesToNotFound() {
         CodexExecutableLocator locator = new CodexExecutableLocator(Path.of("/nonexistent/codex"));
         assertTrue(locator.locate().isEmpty());
-        assertTrue(locator.describeSearched().contains("/nonexistent/codex"));
+        assertTrue(locator.describeSearched().contains(Path.of("/nonexistent/codex").toString()));
     }
 
     @Test
     void describeSearchedListsPathThenFallbacks() {
         CodexExecutableLocator locator = new CodexExecutableLocator(Path.of("/nonexistent/codex"));
         locator.locate();
-        assertEquals("configured path /nonexistent/codex", locator.describeSearched());
+        assertEquals("configured path " + Path.of("/nonexistent/codex"), locator.describeSearched());
     }
 }

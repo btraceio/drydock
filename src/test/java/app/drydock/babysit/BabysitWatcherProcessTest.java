@@ -25,10 +25,11 @@ class BabysitWatcherProcessTest {
                 Path.of("/jbr/bin/java"), Path.of("/plugin/lib/drydock-core.jar"), Path.of("/config/drydock"),
                 generation);
 
-        assertEquals(List.of("/usr/bin/nohup", "/jbr/bin/java", "-Xmx128m", "-XX:+UseSerialGC",
-                "-Djava.awt.headless=true", "-cp", "/plugin/lib/drydock-core.jar",
-                "app.drydock.babysit.BabysitWatcherMain", "/config/drydock", generation.toString()), command);
-        assertEquals("/jbr/bin/java", BabysitWatcherProcess.command(Optional.empty(), Path.of("/jbr/bin/java"),
+        assertEquals(List.of(Path.of("/usr/bin/nohup").toString(), Path.of("/jbr/bin/java").toString(),
+                "-Xmx128m", "-XX:+UseSerialGC", "-Djava.awt.headless=true",
+                "-cp", Path.of("/plugin/lib/drydock-core.jar").toString(), "app.drydock.babysit.BabysitWatcherMain",
+                Path.of("/config/drydock").toAbsolutePath().toString(), generation.toString()), command);
+        assertEquals(Path.of("/jbr/bin/java").toString(), BabysitWatcherProcess.command(Optional.empty(), Path.of("/jbr/bin/java"),
                 Path.of("/cp"), Path.of("/b"), generation).get(0));
     }
 

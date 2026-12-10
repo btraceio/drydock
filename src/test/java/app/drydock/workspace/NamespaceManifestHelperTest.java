@@ -2,6 +2,7 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,6 +38,7 @@ class NamespaceManifestHelperTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        Hosts.assumeBoxHelperRuns();
         home = dir(tmp.resolve("home"));
         ns = home.resolve(".local/share/drydock/inst1/sessions/s1");
         Files.createDirectories(home.resolve(".local/share"));

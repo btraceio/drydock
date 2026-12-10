@@ -32,8 +32,8 @@ class GitHubStackPrServiceTest {
     void commandPostsToThePlaceholderEndpointWithThePayloadFile() {
         List<String> argv = GitHubStackPrService.command(Path.of("/usr/bin/gh"), Optional.empty(),
                 Path.of("/tmp/payload.json"));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "repos/{owner}/{repo}/pulls",
-                "--input", "/tmp/payload.json"), argv);
+        assertEquals(List.of(Path.of("/usr/bin/gh").toString(), "api", "--method", "POST", "repos/{owner}/{repo}/pulls",
+                "--input", Path.of("/tmp/payload.json").toString()), argv);
     }
 
     @Test

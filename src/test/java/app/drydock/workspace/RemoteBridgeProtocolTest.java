@@ -2,9 +2,11 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,6 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Runs the bundled bridge through ProcessRunner (30 s bound) against loopback fake MCP servers. */
 class RemoteBridgeProtocolTest {
+
+    @BeforeEach
+    void boxHelperOnly() {
+        Hosts.assumeBoxHelperRuns();
+    }
 
     private static final Path BRIDGE = Path.of("src/main/resources/drydock/remote/drydock_mcp_bridge.py")
             .toAbsolutePath();

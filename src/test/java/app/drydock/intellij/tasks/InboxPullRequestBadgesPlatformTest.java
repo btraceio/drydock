@@ -35,7 +35,7 @@ public class InboxPullRequestBadgesPlatformTest extends BasePlatformTestCase {
 
     private static SessionItem item(Optional<PullRequestTarget> target, BranchPullRequest pr) {
         var session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "Session",
-                AgentBinding.unlaunched(AgentKind.PI), SessionWorkspace.inRepository(Path.of("/tmp/wt")), Instant.EPOCH)
+                AgentBinding.unlaunched(AgentKind.PI), SessionWorkspace.inRepository(Path.of("/tmp/wt").toAbsolutePath()), Instant.EPOCH)
                 .targetPullRequest(target).build();
         return new SessionItem(new TaskRow(session, Optional.empty(), false, Optional.of("brave-dewy-alpaca"),
                 new TaskPlacement.Idle(false), false, false, true, Optional.ofNullable(pr)),

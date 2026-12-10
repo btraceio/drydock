@@ -198,6 +198,21 @@ class McpToolRouterReviewTest {
         assertEquals("body text", stored.thread().get(0).text());
     }
 
+    /** A finding copied from a Sphinx report is shown as Sphinx's; no other source is accepted. */
+    @Test
+    void aSphinxSourcedFindingIsAuthoredBySphinxAndNoOtherSourceIsAccepted() throws Exception {
+        JsonObject sphinx = findingArgs("f_sphinx", "deviation", "from the report");
+        ((JsonObject) ((JsonArray) sphinx.get("findings")).elements().get(0)).put("source", new JsonString("sphinx"));
+        router.call(caller, "review_finding", sphinx);
+        assertEquals("Sphinx", context.findingsOf(SCOPE).get(0).author());
+        assertEquals("Sphinx", context.findingsOf(SCOPE).get(0).thread().get(0).author());
+
+        JsonObject human = findingArgs("f_you", "nit", "posing as the human");
+        ((JsonObject) ((JsonArray) human.get("findings")).elements().get(0)).put("source", new JsonString("You"));
+        assertThrows(McpToolException.class, () -> router.call(caller, "review_finding", human));
+        assertEquals(1, context.findingsOf(SCOPE).size(), "the refused batch writes nothing");
+    }
+
     /** Idempotent on finding id, so a re-run keeps the conversation. */
     @Test
     void aReRunUpsertsAndKeepsTheHumansThreadOverrideAndResolution() throws Exception {

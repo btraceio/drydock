@@ -6,6 +6,7 @@ import app.drydock.sdlc.WorkflowResolution.Invalid;
 import app.drydock.sdlc.WorkflowResolution.Missing;
 import app.drydock.sdlc.WorkflowResolution.ProblemCategory;
 import app.drydock.sdlc.WorkflowResolution.Selected;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -110,6 +111,7 @@ class ProjectWorkflowResolverTest {
     void configProblemsAreInvalidNotMissing() throws IOException {
         Path danglingCfg = repo("d", null);
         Files.createDirectories(danglingCfg.resolve(".sdlc"));
+        Hosts.assumeSymlinks(tmp);
         Files.createSymbolicLink(danglingCfg.resolve(".sdlc/config.json"), Path.of("nowhere.json"));
         assertEquals(ProblemCategory.SOURCE_UNREADABLE, invalid(resolve(danglingCfg, WorkflowTarget.ISSUE_TRIAGE)).problem().category());
 

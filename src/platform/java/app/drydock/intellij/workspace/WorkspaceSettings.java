@@ -5,7 +5,6 @@ import app.drydock.workspace.WorkspaceBoxNames;
 
 import com.intellij.ide.util.PropertiesComponent;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -180,11 +179,14 @@ public final class WorkspaceSettings {
 
     /**
      * Why the clone-path text cannot be saved: a full path or empty. Pure;
-     * shared by the repository settings dialog's Workspace Box section.
+     * shared by the repository settings dialog's Workspace Box section. The
+     * path is on the box, a Linux host, so "full" means it starts with
+     * {@code /} whatever this IDE runs on -- not this host's own rule, which
+     * on Windows would refuse every box path and accept {@code C:\}.
      */
     public static Optional<String> clonePathRefusal(String path) {
         String value = path == null ? "" : path.strip();
-        if (value.isEmpty() || Path.of(value).isAbsolute()) {
+        if (value.isEmpty() || value.startsWith("/")) {
             return Optional.empty();
         }
         return Optional.of("Enter a full path on the box, or leave it empty for auto-discovery.");

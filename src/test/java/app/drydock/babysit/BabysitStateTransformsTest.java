@@ -78,7 +78,7 @@ class BabysitStateTransformsTest {
 
     private ManagedAgentSession session(Optional<WorkspaceBoxBinding> box) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), repo, "watched",
-                AgentBinding.unlaunched(AgentKind.CLAUDE), SessionWorkspace.inRepository(Path.of("/repo")),
+                AgentBinding.unlaunched(AgentKind.CLAUDE), SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()),
                 Instant.parse("2026-11-18T10:15:30Z"))
                 .workspaceBox(box)
                 .build();
@@ -351,7 +351,7 @@ class BabysitStateTransformsTest {
     @Test
     void aTerminalSessionIsRefused() {
         ManagedAgentSession terminal = new ManagedAgentSession.Builder(ManagedSessionId.newId(), repo, "shell",
-                AgentBinding.unlaunched(AgentKind.TERMINAL), SessionWorkspace.inRepository(Path.of("/repo")),
+                AgentBinding.unlaunched(AgentKind.TERMINAL), SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()),
                 Instant.parse("2026-11-18T10:15:30Z")).build();
         ApplicationState state = ApplicationState.empty().withSessions(List.of(terminal));
 

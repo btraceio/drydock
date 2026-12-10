@@ -9,7 +9,7 @@ class SphinxReviewSupportTest {
     @Test
     void promptsAreTheSlashCommandsForEveryHarness() {
         SphinxReviewSupport support = new SphinxReviewSupport();
-        assertEquals("/sphinx review pr 9127", support.reviewPullRequestPrompt(9127));
-        assertEquals("/sphinx review", support.reviewLocalChangesPrompt());
+        assertEquals("/sphinx review pr 9127 --report --json", support.reviewPullRequestPrompt(9127));
+        assertEquals("/sphinx review --report --json", support.reviewLocalChangesPrompt());
     }
 }

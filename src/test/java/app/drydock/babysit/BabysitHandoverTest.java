@@ -179,7 +179,9 @@ class BabysitHandoverTest {
         Path argFile = base.resolve("holder.args");
         Files.writeString(argFile, "-cp \"" + System.getProperty("java.class.path").replace("\\", "\\\\") + "\"\n");
         Process holder = new ProcessBuilder(java, "@" + argFile, BabysitLockHolderProcess.class.getName(),
-                lock.toString()).redirectErrorStream(true).start();
+                // stderr stays apart: a JVM may print notices there ("Picked up
+                // JAVA_TOOL_OPTIONS: …") ahead of the holder's own line.
+                lock.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try {
             BufferedReader out = new BufferedReader(new InputStreamReader(holder.getInputStream(),
                     StandardCharsets.UTF_8));

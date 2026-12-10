@@ -2,6 +2,7 @@ package app.drydock.intellij.remote;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.mcp.RemoteAuthorizationPermit;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.SshCommandBuilder;
@@ -16,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -319,8 +319,7 @@ public final class RemoteCredentialGenerations {
             Path local = localDir.resolve(name);
             boolean remoteTouched = false;
             try {
-                Files.writeString(Files.createFile(local,
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))),
+                Files.writeString(Files.createFile(local, OwnerOnlyFiles.attributes(local, OwnerOnlyFiles.FILE)),
                         manifest(c), StandardCharsets.UTF_8, StandardOpenOption.WRITE);
                 if (cancelled.getAsBoolean() || !ssh(r.host(), MKDIR, ns)) {
                     return false;

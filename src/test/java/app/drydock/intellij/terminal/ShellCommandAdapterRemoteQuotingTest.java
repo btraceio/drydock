@@ -8,6 +8,7 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SshRemote;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -88,6 +89,7 @@ class ShellCommandAdapterRemoteQuotingTest {
     @Test
     void hostileNameBoxPathAndPromptSurviveAllQuotingLayersUnderShAndZsh(@TempDir Path dir)
             throws Exception {
+        Hosts.assumePosixShell();
         LaunchPlan plan = new ClaudeAgentProvider().buildCreateCommand(new CreateContext(
                 DISPLAY_NAME, SESSION_ID, Path.of("/tmp"), Optional.of(BOX), Optional.empty(),
                 false, false, Optional.of(PROMPT))

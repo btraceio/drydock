@@ -67,7 +67,7 @@ class ClaudeSphinxProbeTest {
                 """);
         Optional<SphinxReviewSupport> probed = ClaudeSphinxProbe.probe(file);
         assertTrue(probed.isPresent());
-        assertEquals("/sphinx review", probed.get().reviewLocalChangesPrompt());
+        assertEquals("/sphinx review --report --json", probed.get().reviewLocalChangesPrompt());
     }
 
     @Test

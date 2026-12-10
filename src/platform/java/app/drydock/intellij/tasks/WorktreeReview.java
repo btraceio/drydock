@@ -738,6 +738,9 @@ public final class WorktreeReview {
         launch.whenComplete((started, error) -> {
             if (started != null) {
                 REVIEW_SESSIONS.add(started.id());
+                if (sphinxPrompt.isPresent()) {
+                    SphinxFindingsRelay.arm(started.id());
+                }
             }
             settled.complete(null);
         });
@@ -772,9 +775,11 @@ public final class WorktreeReview {
                     // it, through the sanctioned opener the Changes link uses,
                     // without its empty-review offer: this session is preparing
                     // that review, and accepting the offer would start a second.
-                    // A URL review shows the exact scope its instruction names, in a new window and in
-                    // a reused one whose workbench may still show an earlier scope of this checkout.
-                    Optional<ReviewScope> shown = exactPr.isPresent() ? prompt.resolvedScope() : Optional.empty();
+                    // The workbench shows the exact scope the agent's instruction names: the worktree's,
+                    // even when this window is the main checkout's, and in a reused window whose workbench
+                    // may still show an earlier scope. A fixed (sphinx) prompt resolved none; the opener
+                    // then mints the session's own checkout's scope.
+                    Optional<ReviewScope> shown = prompt.resolvedScope();
                     ApplicationManager.getApplication().invokeLater(
                             () -> {
                                 if (window.isEmpty()) {

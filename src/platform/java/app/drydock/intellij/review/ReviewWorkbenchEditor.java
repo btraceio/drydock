@@ -23,6 +23,8 @@ import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.AnimatedIcon;
+import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.components.JBLabel;
@@ -44,6 +46,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -96,6 +99,17 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         }
     }
 
+    /**
+     * The live review's load status while it is not ready: {@code loading} for the first load or a
+     * reload in flight, otherwise why nothing can be shown (no session covers the checkout, the
+     * diff failed, the change is empty, …).
+     */
+    record LoadStatus(boolean loading, String text) {
+        LoadStatus {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
     /** Where the workbench gets the live review from. Production is {@link #liveHost()}. */
     interface Host {
         /**
@@ -113,6 +127,13 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         /** The outbox dock for a new workbench editor, until {@code parent} ends; empty when no review is live. EDT. */
         default Optional<JComponent> hostOutbox(Project project, Disposable parent) {
             return Optional.empty();
+        }
+
+        /**
+         * Shows the live review's load status in {@code view} until {@code parent} ends, starting with
+         * the current one; empty means ready. Does nothing when no review is live. EDT.
+         */
+        default void hostStatus(Project project, Disposable parent, Consumer<Optional<LoadStatus>> view) {
         }
 
         /** Whether a review can be asked for: the live review's scope is loaded. EDT, in memory only. */
@@ -159,12 +180,21 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
     private final JComponent inboxComponent;
     /** Whether the pane is collapsed by this view's empty-yield (not the user): only our own yield re-expands. */
     private boolean emptyYielded;
+    /**
+     * Whether an open composer expanded a pane the user had collapsed: a comment started from the
+     * diff (the gutter "+", Comment on Selection) must be visible, and closing it folds the pane back.
+     */
+    private boolean composerOpened;
     final OnePixelSplitter navSplitter = new OnePixelSplitter(false, NAV_KEY, 0.2f);
     final OnePixelSplitter inboxSplitter = new OnePixelSplitter(false, INBOX_KEY, 0.7f);
     final CollapsiblePane navigatorPane;
     final CollapsiblePane inboxPane;
     /** The dock under the panes, or an empty panel without a live review. */
     final JComponent outbox;
+    /** The load status under the header, hidden once the review is ready. */
+    final EditorNotificationPanel statusBanner = new EditorNotificationPanel(EditorNotificationPanel.Status.Info);
+    /** The queue, when a review is live. */
+    private final Optional<ReviewWorkbenchQueue> queue;
 
     ReviewWorkbenchEditor(Project project, ReviewWorkbenchFile file, Host host) {
         this.file = Objects.requireNonNull(file, "file");
@@ -181,8 +211,7 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
                 collapsed -> rememberCollapsed(NAV_COLLAPSED_KEY, collapsed));
         inboxPane = new CollapsiblePane(inboxSplitter, false, inboxComponent, "Findings", INBOX_MIN_WIDTH,
                 collapsed -> rememberCollapsed(INBOX_COLLAPSED_KEY, collapsed));
-        Optional<ReviewWorkbenchQueue> queue = flow.map(f -> new ReviewWorkbenchQueue(f,
-                navigatorPane.detachHeaderToggle()));
+        queue = flow.map(f -> new ReviewWorkbenchQueue(f, navigatorPane.detachHeaderToggle()));
         navigator.add(queue.<JComponent>map(q -> q).orElseGet(() -> emptyState(QUEUE_EMPTY_TEXT)),
                 BorderLayout.CENTER);
         inboxSplitter.setFirstComponent(centre);
@@ -244,7 +273,12 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         top.add(east, BorderLayout.EAST);
         JBPanel<?> panel = new JBPanel<>(new BorderLayout());
         reviews.setTargetComponent(panel);
-        panel.add(top, BorderLayout.NORTH);
+        statusBanner.setVisible(false);
+        JPanel north = new JPanel(new BorderLayout());
+        north.setOpaque(false);
+        north.add(top, BorderLayout.NORTH);
+        north.add(statusBanner, BorderLayout.SOUTH);
+        panel.add(north, BorderLayout.NORTH);
         panel.add(navSplitter, BorderLayout.CENTER);
         panel.add(outbox, BorderLayout.SOUTH);
         root = panel;
@@ -253,7 +287,25 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
             f.addListener(this::renderHeader);
             renderHeader();
         });
+        host.hostStatus(project, this, this::renderStatus);
         preferredFocus = queue.<Supplier<JComponent>>map(q -> q::focusTarget).orElse(() -> centre);
+    }
+
+    /**
+     * The load status (EDT): the banner under the header says why the panes are empty, with a
+     * spinner while loading, and the queue's empty text says the same; ready hides the banner.
+     */
+    void renderStatus(Optional<LoadStatus> status) {
+        if (status.isEmpty()) {
+            statusBanner.setVisible(false);
+            queue.ifPresent(q -> q.setEmptyText(QUEUE_EMPTY_TEXT));
+            return;
+        }
+        LoadStatus shown = status.get();
+        statusBanner.setText(shown.text());
+        statusBanner.icon(shown.loading() ? new AnimatedIcon.Default() : AllIcons.General.Warning);
+        statusBanner.setVisible(true);
+        queue.ifPresent(q -> q.setEmptyText(shown.text()));
     }
 
     /**
@@ -337,12 +389,22 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
      * a finding or the composer needs it. EDT.
      */
     private void updateInboxVisibility() {
-        WorkbenchState state = flow.map(ReviewWorkbenchFlow::state).orElse(null);
-        if (state == null || inboxPane == null) {
+        if (inboxPane == null) {
             return;
         }
-        boolean reachable = inboxShown(state)
-                || (inboxComponent instanceof ReviewWorkbenchInbox inbox && inbox.composer().isPresent());
+        boolean composing = inboxComponent instanceof ReviewWorkbenchInbox inbox && inbox.composer().isPresent();
+        if (composing && inboxPane.isCollapsed() && !emptyYielded) {
+            composerOpened = true;
+            inboxPane.setCollapsed(false, false); // the user's collapse stays recorded; this is a visit
+        } else if (!composing && composerOpened) {
+            composerOpened = false;
+            inboxPane.setCollapsed(true, false);
+        }
+        WorkbenchState state = flow.map(ReviewWorkbenchFlow::state).orElse(null);
+        if (state == null) {
+            return;
+        }
+        boolean reachable = inboxShown(state) || composing;
         if (reachable) {
             if (emptyYielded) {
                 emptyYielded = false;
@@ -463,6 +525,11 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
             @Override
             public void refresh(Project project, Runnable done) {
                 ReviewTabProvider.refresh(project, done);
+            }
+
+            @Override
+            public void hostStatus(Project project, Disposable parent, Consumer<Optional<LoadStatus>> view) {
+                ReviewTabProvider.hostedStatus(project, parent, view);
             }
 
             @Override

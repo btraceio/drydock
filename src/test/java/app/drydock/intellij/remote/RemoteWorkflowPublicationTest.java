@@ -12,6 +12,7 @@ import app.drydock.sdlc.Cancellation;
 import app.drydock.sdlc.WorkflowArchiveEncoder;
 import app.drydock.sdlc.WorkflowBundle;
 import app.drydock.sdlc.WorkflowLimits;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.CommandRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,6 +104,7 @@ class RemoteWorkflowPublicationTest {
 
     @Test
     void transferredArchiveHasTheEncodersHashLayoutExecBitAndLink() throws Exception {
+        Hosts.assumePosixShell();
         byte[][] seen = new byte[1][];
         Object[] mode = new Object[1];
         afterCopy = dest -> {
@@ -136,6 +138,7 @@ class RemoteWorkflowPublicationTest {
 
     @Test
     void partialCopyIsRejectedByHashBeforeAnyStaging() throws Exception {
+        Hosts.assumePosixShell();
         afterCopy = dest -> {
             try {
                 Files.write(dest, Arrays.copyOf(Files.readAllBytes(dest), 40));
@@ -151,6 +154,7 @@ class RemoteWorkflowPublicationTest {
 
     @Test
     void cancelAfterStageRemovesThePublishedTree() throws Exception {
+        Hosts.assumePosixShell();
         Cancellation cancel = Cancellation.none();
         afterStage = cancel::cancel;
         assertInstanceOf(RemoteWorkflowPublication.Cancelled.class, publish(cancel));
@@ -160,6 +164,7 @@ class RemoteWorkflowPublicationTest {
 
     @Test
     void cancelBetweenVerifiedCopyAndStageNeverRunsTheStager() throws Exception {
+        Hosts.assumePosixShell();
         Cancellation cancel = Cancellation.none();
         afterCopy = dest -> cancel.cancel();
         assertInstanceOf(RemoteWorkflowPublication.Cancelled.class, publish(cancel));

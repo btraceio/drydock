@@ -3,6 +3,7 @@ package app.drydock.mcp;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.mcp.McpSessionRegistry.Spawn;
 import app.drydock.state.json.JsonValue;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -204,6 +205,7 @@ class McpToolRouterSessionStartTest {
 
     @Test
     void acceptsASymlinkThatResolvesOntoAWorktree(@TempDir Path base) throws Exception {
+        Hosts.assumeSymlinks(base);
         // git worktree list reports realpaths, so an honest path through a
         // symlinked base must not be rejected. The realpath is what starts.
         Path link = Files.createSymbolicLink(base.resolve("link-to-try-a"), sibling);
@@ -216,6 +218,7 @@ class McpToolRouterSessionStartTest {
     @Test
     void refusesASymlinkThatResolvesOutsideEveryWorktree(@TempDir Path base) throws Exception {
         Path outside = Files.createDirectories(base.resolve("outside")).toRealPath();
+        Hosts.assumeSymlinks(base);
         Path link = Files.createSymbolicLink(base.resolve("link-to-outside"), outside);
 
         assertThrows(McpToolException.class,

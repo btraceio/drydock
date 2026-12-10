@@ -156,7 +156,7 @@ public class AgentConsolesStoppedJumpPlatformTest extends HeavyPlatformTestCase 
         AgentExecutionRegistry registry = AgentExecutionRegistry.getInstance();
         ManagedAgentSession session = new ManagedAgentSession.Builder(sessionId, RepositoryId.newId(),
                 "Ended", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/Ended")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/Ended").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build()
                 .withAgentSessionId(Optional.of("pi-conversation-ended"));
         SessionCommands.State paintedDetached = new SessionCommands.State(

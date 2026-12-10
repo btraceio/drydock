@@ -47,32 +47,32 @@ class DelayedTaskStartTest {
     // ---- the repository resolution (the shared-id fallback) --------------------
 
     private static Repository registered(RepositoryId id, String root) {
-        return new Repository(id, Path.of(root), "repo", Instant.EPOCH, Instant.EPOCH,
+        return new Repository(id, Path.of(root).toAbsolutePath(), "repo", Instant.EPOCH, Instant.EPOCH,
                 RepositorySettings.DEFAULT);
     }
 
     @Test
     void installCatalogRootWins() {
         RepositoryId id = RepositoryId.newId();
-        assertEquals(Path.of("/install/root"), DelayedTaskStart.rootOf(
+        assertEquals(Path.of("/install/root").toAbsolutePath(), DelayedTaskStart.rootOf(
                 List.of(registered(id, "/install/root")),
-                List.of(SharedProject.local(id, Path.of("/shared/root"), "repo", Instant.EPOCH)),
+                List.of(SharedProject.local(id, Path.of("/shared/root").toAbsolutePath(), "repo", Instant.EPOCH)),
                 id));
     }
 
     @Test
     void sharedListResolvesAnIdTheInstallNeverMinted() {
         RepositoryId id = RepositoryId.newId(); // the id task creation registered under
-        assertEquals(Path.of("/shared/root"), DelayedTaskStart.rootOf(
+        assertEquals(Path.of("/shared/root").toAbsolutePath(), DelayedTaskStart.rootOf(
                 List.of(registered(RepositoryId.newId(), "/other/root")),
-                List.of(SharedProject.local(id, Path.of("/shared/root"), "repo", Instant.EPOCH)),
+                List.of(SharedProject.local(id, Path.of("/shared/root").toAbsolutePath(), "repo", Instant.EPOCH)),
                 id));
     }
 
     @Test
     void remoteSharedProjectYieldsNoRoot() {
         RepositoryId id = RepositoryId.newId();
-        SharedProject remote = new SharedProject(id, Path.of("/placeholder"), "remote", Instant.EPOCH,
+        SharedProject remote = new SharedProject(id, Path.of("/placeholder").toAbsolutePath(), "remote", Instant.EPOCH,
                 Optional.of(new SshRemote("host", "/remote/path")));
         assertNull(DelayedTaskStart.rootOf(List.of(), List.of(remote), id));
     }
@@ -81,7 +81,7 @@ class DelayedTaskStartTest {
     void unknownIdYieldsNoRoot() {
         assertNull(DelayedTaskStart.rootOf(
                 List.of(registered(RepositoryId.newId(), "/install/root")),
-                List.of(SharedProject.local(RepositoryId.newId(), Path.of("/shared/root"),
+                List.of(SharedProject.local(RepositoryId.newId(), Path.of("/shared/root").toAbsolutePath(),
                         "repo", Instant.EPOCH)),
                 RepositoryId.newId()));
     }

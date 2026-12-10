@@ -57,7 +57,7 @@ public class RepositorySettingsDialogTest extends BasePlatformTestCase {
     }
 
     private SharedProject project(RepositoryId id) {
-        return SharedProject.local(id, Path.of("/work/profiling-backend"), "profiling-backend", ADDED);
+        return SharedProject.local(id, Path.of("/work/profiling-backend").toAbsolutePath(), "profiling-backend", ADDED);
     }
 
     /** Opens the dialog on the EDT, edits the workspace and identity fields, and saves. */
@@ -153,6 +153,8 @@ public class RepositorySettingsDialogTest extends BasePlatformTestCase {
         assertTrue(WorkspaceSettings.clonePathRefusal("src/profiling-backend").isPresent());
         assertTrue(WorkspaceSettings.clonePathRefusal("src/profiling-backend").orElseThrow()
                 .contains("full path"));
+        // The box is Linux whatever the IDE runs on: a Windows path names nothing there.
+        assertTrue(WorkspaceSettings.clonePathRefusal("C:\\src\\profiling-backend").isPresent());
     }
 
     public void testIdentityValidationAcceptsAnEnabledBlankCommand() {

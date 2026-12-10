@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BacklogIssueTest {
     private static final RepositoryId REPO = RepositoryId.newId();
-    private static final Path ROOT = Path.of("/work/repo");
+    private static final Path ROOT = Path.of("/work/repo").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-06-01T00:00:00Z");
 
     @Test
@@ -103,7 +103,7 @@ class BacklogIssueTest {
         var issue = BacklogIssue.github(List.of(github(7, NOW, "triaged")), REPO).getFirst();
         SharedProject project = SharedProject.local(REPO, ROOT, "repo", NOW);
         Inputs inputs = new Inputs(project, "repo", Optional.empty(), List.of(), AgentKind.PI, "origin/main",
-                List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/worktrees"), "jb", false,
+                List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/worktrees").toAbsolutePath(), "jb", false,
                 ignored -> Optional.of("project-model"), ignored -> List.of(), ignored -> ModelTiers.EMPTY,
                 ignored -> true, ignored -> false);
         var builtIn = BacklogLauncher.choice(inputs, AgentKind.PI, issue, "");
@@ -132,7 +132,7 @@ class BacklogIssueTest {
     @Test
     void titleMatchesAreCheckoutScopedButMirrorAddressesAreNot() {
         var issue = BacklogIssue.github(List.of(github(7, NOW, "triaged")), REPO).getFirst();
-        Path otherRoot = Path.of("/work/other");
+        Path otherRoot = Path.of("/work/other").toAbsolutePath();
         var otherRepo = new Repository(REPO, otherRoot, "other", NOW, NOW, RepositorySettings.DEFAULT);
         var session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), REPO, "#7 Other issue",
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),

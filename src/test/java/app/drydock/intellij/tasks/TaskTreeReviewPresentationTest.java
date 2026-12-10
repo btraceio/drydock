@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TaskTreeReviewPresentationTest {
 
-    private static final Path ROOT = Path.of("/work/profiling-backend");
+    private static final Path ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-11-05T10:00:00Z");
 
     @Test
@@ -110,7 +110,7 @@ class TaskTreeReviewPresentationTest {
         @Override public String displayName() { return "Fake " + kind; }
         @Override public void init(AgentContext ctx) { }
         @Override public Optional<Path> locateExecutable() {
-            return available ? Optional.of(Path.of("/bin/true")) : Optional.empty();
+            return available ? Optional.of(Path.of("/bin/true").toAbsolutePath()) : Optional.empty();
         }
         @Override public String describeSearched() { return "PATH"; }
         @Override public AgentCapabilities probeCapabilities() { return new AgentCapabilities(true, true, "1.0"); }

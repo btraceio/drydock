@@ -1,5 +1,6 @@
 package app.drydock.sdlc;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Real encoder output fed to the real bundled stager in temporary trees. */
 class WorkflowArchiveRoundTripTest {
@@ -37,6 +39,7 @@ class WorkflowArchiveRoundTripTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(tmp), "the staging tree is built from owner-only POSIX directories");
         home = Files.createDirectory(tmp.resolve("home"), priv());
         Path cur = home;
         for (String p : (NS + "/pending/p1").split("/")) {

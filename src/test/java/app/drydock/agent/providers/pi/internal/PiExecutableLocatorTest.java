@@ -13,13 +13,13 @@ class PiExecutableLocatorTest {
     void explicitNonexistentPathResolvesToNotFound() {
         PiExecutableLocator locator = new PiExecutableLocator(Path.of("/nonexistent/pi"));
         assertTrue(locator.locate().isEmpty());
-        assertTrue(locator.describeSearched().contains("/nonexistent/pi"));
+        assertTrue(locator.describeSearched().contains(Path.of("/nonexistent/pi").toString()));
     }
 
     @Test
     void describeSearchedListsPathThenFallbacks() {
         PiExecutableLocator locator = new PiExecutableLocator(Path.of("/nonexistent/pi"));
         locator.locate();
-        assertEquals("configured path /nonexistent/pi", locator.describeSearched());
+        assertEquals("configured path " + Path.of("/nonexistent/pi"), locator.describeSearched());
     }
 }

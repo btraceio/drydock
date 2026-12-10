@@ -29,9 +29,9 @@ class PullRequestTargetTest {
         var target = new PullRequestTarget("github.com/DataDog/java-profiler", 898);
         var session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "session",
                 AgentBinding.unlaunched(AgentKind.PI),
-                new SessionWorkspace(Path.of("/tmp/worktree"), Optional.empty(), false), Instant.EPOCH)
+                new SessionWorkspace(Path.of("/tmp/worktree").toAbsolutePath(), Optional.empty(), false), Instant.EPOCH)
                 .targetPullRequest(Optional.of(target)).build();
-        var changed = session.withDisplayName("new name").withWorkingDirectory(Path.of("/tmp/other"))
+        var changed = session.withDisplayName("new name").withWorkingDirectory(Path.of("/tmp/other").toAbsolutePath())
                 .withPr(PrState.MERGED, Optional.of(943)).withStatus(SessionStatus.IDLE);
         assertEquals(Optional.of(target), changed.targetPullRequest());
         assertEquals(Optional.of(943), changed.prNumber());

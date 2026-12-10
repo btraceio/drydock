@@ -5,6 +5,7 @@ import app.drydock.domain.*;
 import app.drydock.domain.SshRemote;
 import app.drydock.intellij.tasks.NewTaskPlan;
 import app.drydock.mcp.*;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.projects.SharedProject;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonObject;
@@ -29,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The T12b committed matrix: the accepted DelayedTaskService (T12a) over real
@@ -93,6 +95,7 @@ class DelayedTaskServiceTest {
     @Test
     void unwritableRootDegradesAndInitIsReattemptable(@TempDir Path dir) throws Exception {
         Path locked = Files.createDirectories(dir.resolve("locked"));
+        assumeTrue(OwnerOnlyFiles.posix(locked), "locks a directory through POSIX permissions");
         Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("---------"));
         try {
             try (DelayedTaskService service = new DelayedTaskService(locked.resolve("tasks"),

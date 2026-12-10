@@ -13,6 +13,7 @@ import app.drydock.projects.SharedProject;
 import app.drydock.tasks.NewTaskLauncherResult;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskStatus;
+import app.drydock.testing.Hosts;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -56,6 +57,12 @@ import java.util.stream.Stream;
  */
 public class SaveTaskLaterPlatformTest extends BasePlatformTestCase {
 
+    /** This fails a save through POSIX permissions, which Windows does not have. */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.posixPermissions() || !Set.of("testAFailedSaveSurfacesVisiblyAndARetryCompletesIt").contains(getName()));
+    }
+
     /** Every start control the save mode must switch off (P5), by field name. */
     private static final List<String> START_FIELDS = List.of("newWorktree", "mainCheckout", "branch", "start",
             "folder", "thisWindow", "ownWindow", "writes", "readOnly", "modelField", "change");
@@ -95,12 +102,12 @@ public class SaveTaskLaterPlatformTest extends BasePlatformTestCase {
     // 1+2. The toggle switches the exact start field set, the Start validation and the OK label.
     public void testTheSaveLaterSwitchTogglesTheExactStartFieldsValidationAndOkLabel() {
         onEdt(() -> {
-            NewTaskDialog plain = dialog(inputs(Path.of("/tmp/profiler"), List.of(pi()), false, null),
+            NewTaskDialog plain = dialog(inputs(Path.of("/tmp/profiler").toAbsolutePath(), List.of(pi()), false, null),
                     NewTaskPreset.empty());
             plain.diagSetInstructions("Fix the parser");
             OpenIssue issue = new OpenIssue(42, "Fix allocation accounting", Optional.empty(),
                     List.of(), List.of(), Optional.empty());
-            NewTaskDialog triage = dialog(inputs(Path.of("/tmp/profiler"), List.of(pi()), true, null),
+            NewTaskDialog triage = dialog(inputs(Path.of("/tmp/profiler").toAbsolutePath(), List.of(pi()), true, null),
                     NewTaskPreset.triage(issue));
             var summary = control(plain, "summary", JComponent.class);
             var tiers = control(triage, "tierRows", JComponent.class);
@@ -209,7 +216,7 @@ public class SaveTaskLaterPlatformTest extends BasePlatformTestCase {
     // which this contract forbids showing; the values it would capture are dialog.choice().
     public void testOrdinaryLaunchKeepsItsChoiceValuesAndWording() {
         onEdt(() -> {
-            NewTaskDialog dialog = dialog(inputs(Path.of("/tmp/profiler"), List.of(pi()), false, null),
+            NewTaskDialog dialog = dialog(inputs(Path.of("/tmp/profiler").toAbsolutePath(), List.of(pi()), false, null),
                     NewTaskPreset.empty());
             dialog.diagSetInstructions("Fix the parser");
             var launch = dialog.choice();
@@ -238,7 +245,7 @@ public class SaveTaskLaterPlatformTest extends BasePlatformTestCase {
         return new NewTaskPlan.Inputs(SharedProject.local(RepositoryId.newId(), projectRoot, "profiler",
                 Instant.EPOCH), "profiler", Optional.empty(), agents, AgentKind.PI, "origin/main",
                 List.of("origin/main"), List.of("origin"), Set.of(),
-                worktreeBase == null ? Path.of("/tmp") : worktreeBase, false,
+                worktreeBase == null ? Path.of("/tmp").toAbsolutePath() : worktreeBase, false,
                 kind -> Optional.empty(), kind -> List.of(), kind -> ModelTiers.EMPTY, kind -> supportsSubagents);
     }
     private static Agent pi() {

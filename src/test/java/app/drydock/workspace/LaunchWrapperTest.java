@@ -1,5 +1,7 @@
 package app.drydock.workspace;
 
+import app.drydock.testing.Hosts;
+
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ class LaunchWrapperTest {
     private record Run(int exit, String err) {}
 
     private Run run(Map<String, String> env, String... args) throws Exception {
+        Hosts.assumeBoxHelperRuns();
         List<String> cmd = new ArrayList<>(List.of("python3", WRAPPER.toString()));
         cmd.addAll(List.of(args));
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(tmp.toFile());

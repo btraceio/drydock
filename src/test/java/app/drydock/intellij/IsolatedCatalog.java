@@ -7,6 +7,7 @@ import app.drydock.projects.SharedProjectsFile;
 
 import com.intellij.openapi.application.PathManager;
 
+import java.io.File;
 import java.nio.file.Path;
 
 import java.util.ArrayList;
@@ -107,7 +108,8 @@ public final class IsolatedCatalog {
         Path sandbox = pluginRoot.resolve(".intellijPlatform").resolve("sandbox");
         if (!config.startsWith(sandbox) || !TEST_CONFIG_DIR.equals(config.getFileName().toString())) {
             violations.add("the IDE config path must be the test sandbox "
-                    + sandbox.resolve("<product>").resolve(TEST_CONFIG_DIR) + " (or a sibling of it) "
+                    // A placeholder, not a path: '<' is not a legal path character on Windows.
+                    + sandbox + File.separator + "<product>" + File.separator + TEST_CONFIG_DIR + " (or a sibling of it) "
                     + "but is " + config);
         }
         return violations;

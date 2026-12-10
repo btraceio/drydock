@@ -2,6 +2,7 @@ package app.drydock.agent.identity;
 
 import app.drydock.agent.providers.AgentCommands;
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.process.OwnerOnlyFiles;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -10,16 +11,12 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.FileTime;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Stream;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -50,18 +47,6 @@ import java.lang.System.Logger.Level;
 public final class AgentIdentityEnvFile {
 
     private static final Logger LOG = System.getLogger(AgentIdentityEnvFile.class.getName());
-
-    private static final FileAttribute<?> OWNER_ONLY =
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-
-    /**
-     * The {@code identity/} tree exists solely to hold session secrets, so its
-     * listing is a discovery vector of its own: an owner-only directory is not
-     * traversable or listable by anyone else, whatever the umask would have
-     * allowed.
-     */
-    private static final Set<PosixFilePermission> OWNER_ONLY_DIRECTORY =
-            PosixFilePermissions.fromString("rwx------");
 
     private static final Duration STALE_FILE_AGE = Duration.ofMinutes(1);
 
@@ -155,21 +140,26 @@ public final class AgentIdentityEnvFile {
         return sb.toString();
     }
 
+    /**
+     * The {@code identity/} tree exists solely to hold session secrets, so its
+     * listing is a discovery vector of its own: an owner-only directory is not
+     * traversable or listable by anyone else, whatever the umask would have
+     * allowed.
+     */
     private void createEnvDirectory() throws IOException {
         Path directory = envDirectory();
         Path identityDirectory = directory.getParent();
         Files.createDirectories(identityDirectory.getParent());
         try {
             Files.createDirectory(identityDirectory,
-                    PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIRECTORY));
+                    OwnerOnlyFiles.attributes(identityDirectory, OwnerOnlyFiles.DIRECTORY));
         } catch (FileAlreadyExistsException existing) {
-            Files.setPosixFilePermissions(identityDirectory, OWNER_ONLY_DIRECTORY);
+            OwnerOnlyFiles.apply(identityDirectory, OwnerOnlyFiles.DIRECTORY);
         }
         try {
-            Files.createDirectory(directory,
-                    PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIRECTORY));
+            Files.createDirectory(directory, OwnerOnlyFiles.attributes(directory, OwnerOnlyFiles.DIRECTORY));
         } catch (FileAlreadyExistsException existing) {
-            Files.setPosixFilePermissions(directory, OWNER_ONLY_DIRECTORY);
+            OwnerOnlyFiles.apply(directory, OwnerOnlyFiles.DIRECTORY);
         }
     }
 
@@ -181,7 +171,7 @@ public final class AgentIdentityEnvFile {
     private static void writeAtomically(Path target, String content) throws IOException {
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         Files.deleteIfExists(temp);
-        Files.createFile(temp, OWNER_ONLY);
+        Files.createFile(temp, OwnerOnlyFiles.attributes(temp, OwnerOnlyFiles.FILE));
         Files.writeString(temp, content, StandardCharsets.UTF_8);
         try {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING,

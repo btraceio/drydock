@@ -29,14 +29,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PiAgentProviderWorkflowAccessTest {
 
-    private static final Path STAGED = Path.of("/Users/me/Application Support/Drydock/workflow/s1");
+    private static final Path STAGED = Path.of("/Users/me/Application Support/Drydock/workflow/s1").toAbsolutePath();
     private static final String NAMESPACE = "eval-ns-7f3a";
 
     private static final LocalWorkflowAccess ACCESS =
             new LocalWorkflowAccess(List.of(STAGED), Optional.of(NAMESPACE));
 
     private static PiAgentProvider provider(Path state) {
-        PiAgentProvider p = new PiAgentProvider(new PiExecutableLocator(Path.of("/nonexistent/pi")),
+        PiAgentProvider p = new PiAgentProvider(new PiExecutableLocator(Path.of("/nonexistent/pi").toAbsolutePath()),
                 () -> PiCapabilities.of("1.3.0"));
         p.init(new AgentContext(state, state.resolve("activity"), ForkJoinPool.commonPool()));
         return p;
@@ -54,7 +54,7 @@ class PiAgentProviderWorkflowAccessTest {
 
     @Test
     void createCommandIsByteIdenticalWithLocalWorkflowAccess(@TempDir Path state) {
-        CreateContext plain = new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), Optional.empty());
+        CreateContext plain = new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty());
         PiAgentProvider provider = provider(state);
         LaunchPlan without = provider.buildCreateCommand(plain);
         LaunchPlan with = provider.buildCreateCommand(plain.withWorkflowAccess(ACCESS));
@@ -67,7 +67,7 @@ class PiAgentProviderWorkflowAccessTest {
     @Test
     void resumeCommandIsByteIdenticalWithLocalWorkflowAccess(@TempDir Path state) {
         ResumeContext plain = new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(),
-                Path.of("/repo"), Optional.empty(), Optional.empty());
+                Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty());
         PiAgentProvider provider = provider(state);
         LaunchPlan without = provider.buildResumeCommand(plain);
         LaunchPlan with = provider.buildResumeCommand(plain.withWorkflowAccess(ACCESS));
@@ -80,7 +80,7 @@ class PiAgentProviderWorkflowAccessTest {
     /** Read-only and eval gates are unchanged by the access: same line with and without it. */
     @Test
     void gatedLaunchesAreUnchangedByWorkflowAccess(@TempDir Path state) {
-        CreateContext plain = new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), Optional.empty(),
+        CreateContext plain = new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty(),
                 Optional.of("some-model"), true, true, Optional.empty(), List.of(), Optional.empty());
         PiAgentProvider provider = provider(state);
         LaunchPlan without = provider.buildCreateCommand(plain);

@@ -229,6 +229,9 @@
              refreshed when its turn ends: no window watches its worktree. -->
         <listener class="app.drydock.intellij.agent.HostedFileRefresher"
                   topic="app.drydock.intellij.agent.SessionActivityListener"/>
+        <!-- A Sphinx review's session is asked to post its report's findings when its turn ends. -->
+        <listener class="app.drydock.intellij.tasks.SphinxFindingsRelay"
+                  topic="app.drydock.intellij.agent.SessionActivityListener"/>
         <!-- Every catalog change, so a babysitter's escalation raises its
              balloon once, whether or not a Drydock tool window is open. -->
         <listener class="app.drydock.intellij.tasks.BabysitEscalations"
@@ -246,9 +249,12 @@
         <action id="Drydock.EditorAsk.Ask"
                 class="app.drydock.intellij.editorqa.EditorAskAction"
                 text="Ask Agent…"
-                description="Ask the agent about the selected code">
+                description="Ask the agent about the selected code"
+                icon="/icons/drydock.svg">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-            <add-to-group group-id="Floating.CodeToolbar" anchor="last"/>
+            <!-- The selection toolbar's leading slot, beside Air's Ask AI: added to Floating.CodeToolbar
+                 itself it lands after the overflow-bound actions as a bare icon. -->
+            <add-to-group group-id="Floating.CodeToolbar.Extensions" anchor="last"/>
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="after"
                           relative-to-action="Drydock.Review.CommentOnSelection"/>
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift Y"/>
@@ -345,6 +351,10 @@
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$OpenMirrors"
                 text="Open Mirrored Issue"
                 description="Open the GitHub issue or Jira ticket this task is mirrored into"/>
+        <action id="Drydock.DelayedTask.TriageMirror"
+                class="app.drydock.intellij.delayedtasks.DelayedTaskActions$TriageMirror"
+                text="Triage Mirrored Issue…"
+                description="Validate and prioritize the GitHub issue or Jira ticket this task is mirrored into"/>
         <action id="Drydock.DelayedTask.Refresh"
                 class="app.drydock.intellij.delayedtasks.DelayedTaskActions$Refresh"
                 text="Refresh"

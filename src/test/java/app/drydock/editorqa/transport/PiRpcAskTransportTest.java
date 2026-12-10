@@ -39,6 +39,7 @@ import app.drydock.editorqa.EditorAskPorts.LaunchResult;
 import app.drydock.editorqa.EditorAskPorts.Resumability;
 import app.drydock.editorqa.EditorAskPrompt;
 import app.drydock.editorqa.transport.PiRpcAskTransport.Host;
+import app.drydock.testing.Hosts;
 
 /**
  * The transport against a scripted fake {@code pi --mode rpc}: a bash child
@@ -550,6 +551,7 @@ final class PiRpcAskTransportTest {
     }
 
     private Path fakePi(String body) throws IOException {
+        Hosts.assumePosixShell();
         Path script = temp.resolve("fake-pi-" + UUID.randomUUID() + ".sh");
         // /bin/bash, never /usr/bin/env: the Gradle test worker may run without a usable PATH.
         Files.writeString(script, """

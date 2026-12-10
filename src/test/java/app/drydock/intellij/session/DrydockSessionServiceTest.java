@@ -75,6 +75,8 @@ import app.drydock.state.JsonApplicationStateRepository;
 import app.drydock.tasks.TaskGuidance;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskRuns;
+import app.drydock.testing.FakeProgram;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.BoxShell;
 import app.drydock.workspace.CommandRunner;
 import app.drydock.workspace.WorkspacesCli;
@@ -85,6 +87,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -236,7 +239,7 @@ class DrydockSessionServiceTest {
         @Override public AgentKind kind() { return kind; }
         @Override public String displayName() { return "Fake " + kind; }
         @Override public void init(AgentContext ctx) { }
-        @Override public Optional<Path> locateExecutable() { return Optional.of(Path.of("/bin/true")); }
+        @Override public Optional<Path> locateExecutable() { return Optional.of(Path.of("/bin/true").toAbsolutePath()); }
         @Override public String describeSearched() { return "PATH"; }
         @Override public AgentCapabilities probeCapabilities() { return new AgentCapabilities(true, true, "1.0"); }
         @Override public boolean supportsRemote() { return false; }
@@ -2088,7 +2091,7 @@ class DrydockSessionServiceTest {
                         .replace("<what is done>", completed)
                         .replace("<concrete next steps>", "next")
                         .replace("<constraints, failures, or none>", "none");
-                return Optional.of(List.of("/usr/bin/printf", "%s", answer));
+                return Optional.of(FakeProgram.command("print", answer));
             }
         };
         RecordingProvider targetProvider = new RecordingProvider(
@@ -2139,7 +2142,7 @@ class DrydockSessionServiceTest {
                         .replace("<what is done>", "completed")
                         .replace("<concrete next steps>", "next")
                         .replace("<constraints, failures, or none>", "none");
-                return Optional.of(List.of("/usr/bin/printf", "%s", answer));
+                return Optional.of(FakeProgram.command("print", answer));
             }
         };
     }
@@ -2726,7 +2729,7 @@ class DrydockSessionServiceTest {
     // --- repoWithLastUsedLaunch: the launch record, in one pass -----------------------------------
 
     private static Repository launchRecordRepo(String root, RepositorySettings settings) {
-        return new Repository(RepositoryId.newId(), Path.of(root), Path.of(root).getFileName().toString(),
+        return new Repository(RepositoryId.newId(), Path.of(root).toAbsolutePath(), Path.of(root).getFileName().toString(),
                 Instant.EPOCH, Instant.EPOCH, settings);
     }
 
@@ -2846,16 +2849,17 @@ class DrydockSessionServiceTest {
      */
     @Test
     void claudeLocalCreateAndResumeKeepTodaysPlans(@TempDir Path base) throws Exception {
+        Hosts.assumePosixHost("pins PATH through the POSIX launch line, which joins entries with ':'");
         Path pinnedPath = Files.createDirectories(base.resolve("pinned-path"));
         Path fakeDdtool = Files.createFile(pinnedPath.resolve("ddtool"));
         assertTrue(fakeDdtool.toFile().setExecutable(true));
         String originalPath = LoginShellEnvironment.currentRealPath();
         assumeTrue(originalPath != null, "a test JVM without PATH cannot pin the ddtool probe");
-        LoginShellEnvironment.useShellPath(pinnedPath + ":" + originalPath);
+        LoginShellEnvironment.useShellPath(pinnedPath + File.pathSeparator + originalPath);
         try {
             Harness harness = harness(base);
             ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
             DrydockSessionService service = harness.service(provider);
 
             service.launchSession(service.prepareSession(base, AgentKind.CLAUDE, "My session")
@@ -2890,7 +2894,7 @@ class DrydockSessionServiceTest {
     void codexLocalCreateAndResumeKeepTodaysPlans(@TempDir Path base) throws Exception {
         Harness harness = harness(base);
         CodexAgentProvider provider = new CodexAgentProvider(
-                new CodexExecutableLocator(Path.of("/nonexistent/codex")));
+                new CodexExecutableLocator(Path.of("/nonexistent/codex").toAbsolutePath()));
         DrydockSessionService service = harness.service(provider);
 
         service.launchSession(service.prepareSession(base, AgentKind.CODEX, "Codex work")
@@ -2916,7 +2920,7 @@ class DrydockSessionServiceTest {
     @Test
     void piLocalCreateAndResumeKeepTodaysPlans(@TempDir Path base) throws Exception {
         Harness harness = harness(base);
-        PiAgentProvider provider = new PiAgentProvider(new PiExecutableLocator(Path.of("/nonexistent/pi")));
+        PiAgentProvider provider = new PiAgentProvider(new PiExecutableLocator(Path.of("/nonexistent/pi").toAbsolutePath()));
         DrydockSessionService service = harness.service(provider);
 
         service.launchSession(service.prepareSession(base, AgentKind.PI, "Pi work")
@@ -2995,7 +2999,7 @@ class DrydockSessionServiceTest {
     private static HostBinaryLocator boxBinary() {
         return new HostBinaryLocator("workspaces", List.of()) {
             @Override protected Optional<Path> discover() {
-                return Optional.of(Path.of("/opt/homebrew/bin/workspaces"));
+                return Optional.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath());
             }
         };
     }
@@ -3112,7 +3116,7 @@ class DrydockSessionServiceTest {
         RecordingAccess access = RecordingAccess.granting();
         RecordingBoxRunner runner = new RecordingBoxRunner();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 new RemoteSessionLiveness(), access, null, provider);
 
@@ -3172,7 +3176,7 @@ class DrydockSessionServiceTest {
         RecordingAccess access = RecordingAccess.granting();
         RecordingBoxRunner runner = new RecordingBoxRunner();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 new RemoteSessionLiveness(), access, null, provider);
 
@@ -3316,7 +3320,7 @@ class DrydockSessionServiceTest {
         Harness harness = harness(base);
         RecordingBoxRunner runner = new RecordingBoxRunner();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> false, runner,
                 new RemoteSessionLiveness(), SessionMcpAccess.none(), null, provider);
 
@@ -3391,7 +3395,7 @@ class DrydockSessionServiceTest {
         RecordingAccess access = RecordingAccess.granting();
         RecordingBoxRunner runner = new RecordingBoxRunner();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 new RemoteSessionLiveness(), access, resources, provider);
 
@@ -3455,7 +3459,7 @@ class DrydockSessionServiceTest {
         runner.list = new ProcessResult(0, boxTable("8"), "");
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3468,7 +3472,7 @@ class DrydockSessionServiceTest {
                 refused.getCause().getMessage());
         assertEquals(Optional.of(RemoteSessionLiveness.State.BOX_STOPPED), liveness.state(row.id()));
 
-        assertEquals(List.of(PROBE_ARGV, List.of("/opt/homebrew/bin/workspaces", "list", "--no-color")),
+        assertEquals(List.of(PROBE_ARGV, List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "list", "--no-color")),
                 runner.argv);
         assertTrue(harness.consoles.opens.isEmpty());
         ManagedAgentSession stored = persisted(harness, row.id());
@@ -3491,7 +3495,7 @@ class DrydockSessionServiceTest {
         runner.list = new ProcessResult(0, TABLE_WITHOUT_THE_BOX, "");
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3523,7 +3527,7 @@ class DrydockSessionServiceTest {
                     base.resolve("transient-" + runner.list.stdout().hashCode() + runner.list.exitCode())));
             RemoteSessionLiveness liveness = new RemoteSessionLiveness();
             ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
             DrydockSessionService service = harness.remoteService(() -> true, runner,
                     liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3561,7 +3565,7 @@ class DrydockSessionServiceTest {
         Harness harness = harness(base);
         RecordingBoxRunner runner = new RecordingBoxRunner();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 new RemoteSessionLiveness(), SessionMcpAccess.none(), null, provider);
 
@@ -3622,7 +3626,7 @@ class DrydockSessionServiceTest {
         RecordingBoxRunner runner = new RecordingBoxRunner();
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3742,7 +3746,7 @@ class DrydockSessionServiceTest {
         RecordingBoxRunner runner = new RecordingBoxRunner();
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3820,7 +3824,7 @@ class DrydockSessionServiceTest {
         runner.hasSession = new ProcessResult(1, "", "can't find session: drydock-<id>");
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3863,7 +3867,7 @@ class DrydockSessionServiceTest {
         runner.hasSession = new ProcessResult(255, "", "ssh: connect to host: Connection timed out");
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3906,7 +3910,7 @@ class DrydockSessionServiceTest {
         RecordingBoxRunner runner = new RecordingBoxRunner();
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -3943,7 +3947,7 @@ class DrydockSessionServiceTest {
         RecordingBoxRunner runner = new RecordingBoxRunner();
         RemoteSessionLiveness liveness = new RemoteSessionLiveness();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 liveness, SessionMcpAccess.none(), null, provider);
 
@@ -4410,12 +4414,12 @@ class DrydockSessionServiceTest {
         List<Path> askedFor = new CopyOnWriteArrayList<>();
         LocalLaunchPreparation ok = new LocalLaunchPreparation(null, RecordingAccess.declining(),
                 ideServerRoutedTo(askedFor));
-        assertEquals(1, ok.stdioMcpServersFor(Path.of("/wt")).size());
-        assertEquals(List.of(Path.of("/wt")), askedFor);
+        assertEquals(1, ok.stdioMcpServersFor(Path.of("/wt").toAbsolutePath()).size());
+        assertEquals(List.of(Path.of("/wt").toAbsolutePath()), askedFor);
         LocalLaunchPreparation failing = new LocalLaunchPreparation(null, RecordingAccess.declining(), p -> {
             throw new IllegalStateException("no ide");
         });
-        assertEquals(List.of(), failing.stdioMcpServersFor(Path.of("/wt")),
+        assertEquals(List.of(), failing.stdioMcpServersFor(Path.of("/wt").toAbsolutePath()),
                 "a failing IDE server launches without it");
     }
 
@@ -4424,7 +4428,7 @@ class DrydockSessionServiceTest {
         RecordingAccess access = RecordingAccess.granting();
         LocalLaunchPreparation prep = new LocalLaunchPreparation(null, access, p -> List.of());
         ManagedSessionId id = somePreparationId();
-        Path file = Path.of("/creds/mcp.json");
+        Path file = Path.of("/creds/mcp.json").toAbsolutePath();
         Optional<McpAccess> granted = Optional.of(new McpAccess("http://e.invalid/mcp", "t", Optional.of(file)));
         prep.releaseIfUnused(id, granted,
                 LaunchPlan.of("agent --mcp-config " + AgentCommands.shellQuote(file.toString()), false));
@@ -4471,7 +4475,7 @@ class DrydockSessionServiceTest {
 
     private DrydockSessionService wiredRemote(Harness harness, RemoteWiringFake fake, RecordingBoxRunner runner) {
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
         DrydockSessionService service = harness.remoteService(() -> true, runner,
                 new RemoteSessionLiveness(), SessionMcpAccess.none(), null, provider);
         service.remoteReview(fake.prep(), fake);

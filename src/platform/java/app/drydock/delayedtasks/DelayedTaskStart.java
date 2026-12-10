@@ -295,6 +295,14 @@ public final class DelayedTaskStart {
         return slugs::get;
     }
 
+    /**
+     * The main root of a task's project as registered now, or null when it is not registered or is
+     * remote. Reads the shared projects file: never on the EDT.
+     */
+    public static Path mainRootOf(RepositoryId repository) {
+        return rootOf(DrydockPluginService.getInstance(), repository);
+    }
+
     /** The task's project main root as registered in the live catalog, or null when it is not registered. */
     private static Path rootOf(DrydockPluginService plugin, RepositoryId repository) {
         List<SharedProject> shared = plugin.sharedProjects().byIdNow(repository).map(List::of).orElse(List.of());

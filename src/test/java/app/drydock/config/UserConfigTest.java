@@ -49,7 +49,7 @@ class UserConfigTest {
     @Test
     void loadReadsTheConfiguredWorktreesDirectory(@TempDir Path dir) throws Exception {
         Path configFile = dir.resolve("config.json");
-        Files.writeString(configFile, "{\"worktreesDirectory\": \"" + dir.resolve("wt") + "\"}");
+        Files.writeString(configFile, "{\"worktreesDirectory\": \"" + jsonText(dir.resolve("wt")) + "\"}");
 
         UserConfig config = UserConfig.load(configFile);
 
@@ -103,16 +103,16 @@ class UserConfigTest {
     void savedConfigLoadsBackUnchanged(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("config.json");
 
-        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees")), true), configFile);
+        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), true), configFile);
 
-        assertEquals(Optional.of(Path.of("/tmp/worktrees")), UserConfig.load(configFile).worktreesDirectory());
+        assertEquals(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), UserConfig.load(configFile).worktreesDirectory());
     }
 
     @Test
     void saveCreatesTheParentDirectory(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("nested").resolve(".drydock").resolve("config.json");
 
-        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees")), true), configFile);
+        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), true), configFile);
 
         assertTrue(Files.exists(configFile));
     }
@@ -122,9 +122,9 @@ class UserConfigTest {
         Path configFile = tempDir.resolve("config.json");
         Files.writeString(configFile, "{ this is not json");
 
-        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees")), true), configFile);
+        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), true), configFile);
 
-        assertEquals(Optional.of(Path.of("/tmp/worktrees")), UserConfig.load(configFile).worktreesDirectory());
+        assertEquals(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), UserConfig.load(configFile).worktreesDirectory());
         try (var entries = Files.list(tempDir)) {
             assertEquals(List.of("config.json"),
                     entries.map(p -> p.getFileName().toString()).sorted().toList());
@@ -141,13 +141,13 @@ class UserConfigTest {
         Path configFile = tempDir.resolve("config.json");
         Files.writeString(configFile, "{\"worktreesDirectory\":\"/old\",\"somethingElse\":42}");
 
-        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees")), true), configFile);
+        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), true), configFile);
 
         String written = Files.readString(configFile);
         JsonValue parsed = JsonParser.parse(written);
         JsonObject root = assertInstanceOf(JsonObject.class, parsed, written);
         assertEquals(new JsonNumber("42"), root.get("somethingElse"), written);
-        assertEquals(new JsonString(Path.of("/tmp/worktrees").toString()), root.get("worktreesDirectory"), written);
+        assertEquals(new JsonString(Path.of("/tmp/worktrees").toAbsolutePath().toString()), root.get("worktreesDirectory"), written);
         assertEquals(1, written.split("worktreesDirectory", -1).length - 1,
                 "worktreesDirectory must appear exactly once: " + written);
     }
@@ -155,7 +155,7 @@ class UserConfigTest {
     @Test
     void savingAnEmptyConfigClearsTheDirectory(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("config.json");
-        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees")), true), configFile);
+        UserConfig.save(new UserConfig(Optional.of(Path.of("/tmp/worktrees").toAbsolutePath()), true), configFile);
 
         UserConfig.save(UserConfig.empty(), configFile);
 
@@ -256,13 +256,13 @@ class UserConfigTest {
         // Each shape must leave the OTHER settings intact: a malformed
         // component may never take the whole file down with it.
         Path configFile = dir.resolve("config.json");
-        Files.writeString(configFile, "{\"worktreesDirectory\":\"" + dir.resolve("wt")
+        Files.writeString(configFile, "{\"worktreesDirectory\":\"" + jsonText(dir.resolve("wt"))
                 + "\",\"languageServer\":\"/not/an/object\"}");
         assertEquals(Optional.of(dir.resolve("wt").toAbsolutePath().normalize()),
                 UserConfig.load(configFile).worktreesDirectory());
         assertEquals(UserConfig.LanguageServer.empty(), UserConfig.load(configFile).languageServer());
 
-        Files.writeString(configFile, "{\"worktreesDirectory\":\"" + dir.resolve("wt")
+        Files.writeString(configFile, "{\"worktreesDirectory\":\"" + jsonText(dir.resolve("wt"))
                 + "\",\"languageServer\":{\"jdtHome\":42}}");
         assertEquals(Optional.of(dir.resolve("wt").toAbsolutePath().normalize()),
                 UserConfig.load(configFile).worktreesDirectory());
@@ -432,11 +432,11 @@ class UserConfigTest {
         String originalUserHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.toString());
         try {
-            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-A")), true));
-            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-B")), true));
+            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-A").toAbsolutePath()), true));
+            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-B").toAbsolutePath()), true));
             UserConfig.flushPendingSaves();
 
-            assertEquals(Optional.of(Path.of("/tmp/worktrees-B")),
+            assertEquals(Optional.of(Path.of("/tmp/worktrees-B").toAbsolutePath()),
                     UserConfig.load(UserConfig.defaultConfigFile()).worktreesDirectory());
         } finally {
             UserConfig.flushPendingSaves();
@@ -454,11 +454,11 @@ class UserConfigTest {
         String originalUserHome = System.getProperty("user.home");
         System.setProperty("user.home", tempDir.toString());
         try {
-            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-fresh")), true));
+            UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-fresh").toAbsolutePath()), true));
 
             UserConfig loaded = UserConfig.loadAsync().get();
 
-            assertEquals(Optional.of(Path.of("/tmp/worktrees-fresh")), loaded.worktreesDirectory());
+            assertEquals(Optional.of(Path.of("/tmp/worktrees-fresh").toAbsolutePath()), loaded.worktreesDirectory());
         } finally {
             UserConfig.flushPendingSaves();
             System.setProperty("user.home", originalUserHome);
@@ -473,7 +473,7 @@ class UserConfigTest {
         try {
             int calls = 50;
             for (int i = 0; i < calls; i++) {
-                UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-" + i)), true));
+                UserConfig.saveAsync(new UserConfig(Optional.of(Path.of("/tmp/worktrees-" + i).toAbsolutePath()), true));
             }
             UserConfig.flushPendingSaves();
 
@@ -482,11 +482,16 @@ class UserConfigTest {
             // the file after this point with something other than the
             // last-issued value -- so the file's content read right here,
             // with no waiting or retrying, must already be final.
-            assertEquals(Optional.of(Path.of("/tmp/worktrees-" + (calls - 1))),
+            assertEquals(Optional.of(Path.of("/tmp/worktrees-" + (calls - 1)).toAbsolutePath()),
                     UserConfig.load(UserConfig.defaultConfigFile()).worktreesDirectory());
         } finally {
             UserConfig.flushPendingSaves();
             System.setProperty("user.home", originalUserHome);
         }
+    }
+
+    /** {@code path} as the body of a JSON string: a Windows path's backslashes escaped. */
+    private static String jsonText(Path path) {
+        return path.toString().replace("\\", "\\\\");
     }
 }

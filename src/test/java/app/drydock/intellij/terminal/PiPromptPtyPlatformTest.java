@@ -5,6 +5,7 @@ import app.drydock.agent.api.CreateContext;
 import app.drydock.agent.api.LaunchPlan;
 import app.drydock.agent.providers.pi.PiAgentProvider;
 import app.drydock.agent.providers.pi.internal.PiExecutableLocator;
+import app.drydock.testing.Hosts;
 
 import com.intellij.execution.configurations.PtyCommandLine;
 
@@ -28,6 +29,7 @@ class PiPromptPtyPlatformTest {
 
     @Test
     void multilineImplementationPromptReachesPiThroughTheLaunchEnvironment(@TempDir Path dir) throws Exception {
+        Hosts.assumePosixShell();
         Path captured = dir.resolve("captured.txt");
         Path fakePi = dir.resolve("pi");
         Files.writeString(fakePi, "#!/bin/sh\n"

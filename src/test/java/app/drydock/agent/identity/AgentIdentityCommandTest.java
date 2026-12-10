@@ -1,5 +1,8 @@
 package app.drydock.agent.identity;
 
+import app.drydock.testing.Hosts;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -13,6 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AgentIdentityCommandTest {
+
+    /** Every test here runs a POSIX shell script. */
+    @BeforeEach
+    void posixShellOnly() {
+        Hosts.assumePosixShell();
+    }
 
     private final AgentIdentityCommand command = new AgentIdentityCommand();
 

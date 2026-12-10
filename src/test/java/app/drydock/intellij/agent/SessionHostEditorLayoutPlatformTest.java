@@ -2,6 +2,7 @@ package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.intellij.agent.SessionHostModel.Slot;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.fileEditor.FileEditor;
@@ -150,7 +151,7 @@ public class SessionHostEditorLayoutPlatformTest extends BasePlatformTestCase {
      */
     public void testPreferredFocusOfALiveConsoleIsTheTerminalPanel() throws Exception {
         var started = registry.startArgv(a, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), getProject(), owner);
+                FakeProgram.command("sleep", "30"), getProject(), owner);
         waitFor(started::isDone);
         var console = started.get(1, TimeUnit.SECONDS).console().orElseThrow();
         controller.show(a);
@@ -207,7 +208,7 @@ public class SessionHostEditorLayoutPlatformTest extends BasePlatformTestCase {
 
     public void testDisposeDetachesButLeavesPanesAndConsoles() throws Exception {
         var started = registry.startArgv(a, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), getProject(), owner);
+                FakeProgram.command("sleep", "30"), getProject(), owner);
         waitFor(started::isDone);
         var console = started.get(1, TimeUnit.SECONDS).console().orElseThrow();
         controller.show(a);

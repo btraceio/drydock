@@ -9,9 +9,12 @@ import app.drydock.agent.api.ResumeContext;
 import app.drydock.agent.providers.pi.internal.PiCapabilities;
 import app.drydock.agent.providers.pi.internal.PiExecutableLocator;
 import app.drydock.domain.SshRemote;
+import app.drydock.process.OwnerOnlyFiles;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,6 +27,7 @@ import java.util.concurrent.ForkJoinPool;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The task-guidance half of {@link PiAgentProvider}'s command
@@ -48,11 +52,12 @@ class PiAgentProviderTaskGuidanceTest {
             Path.of("/Users/me/Application Support/Drydock/tasks-guidance/1");
 
     /** The SKILL.md file inside it, the flag's argument. */
-    private static final String SKILL =
-            "/Users/me/Application Support/Drydock/tasks-guidance/1/skills/drydock-tasks/SKILL.md";
+    private static final String SKILL = GUIDANCE.resolve("skills").resolve("drydock-tasks").resolve("SKILL.md")
+            .toString();
 
     /** A guidance directory with an embedded quote, for the POSIX-escaping shape. */
-    private static final Path QUOTED_GUIDANCE = Path.of("/wt/it's \"quoted\" guid");
+    private static final String DQ = Hosts.fileNameQuote();
+    private static final Path QUOTED_GUIDANCE = Path.of("/wt/it's " + DQ + "quoted" + DQ + " guid");
 
     /** MCP access with a config file: the other half of the flag's gate. */
     private static McpAccess access(Path configFile) {
@@ -107,8 +112,10 @@ class PiAgentProviderTaskGuidanceTest {
         String command = bridgeProvider(state).buildCreateCommand(new CreateContext("s", "x",
                 Path.of("/repo"), Optional.empty(), Optional.of(access(config)))
                 .withLaunchResources(guidance(QUOTED_GUIDANCE))).command();
-        assertTrue(command.endsWith(" --skill '/wt/it'\\''s \"quoted\" guid"
-                + "/skills/drydock-tasks/SKILL.md'"), command);
+        String separator = File.separator;
+        assertTrue(command.endsWith(" --skill '" + QUOTED_GUIDANCE.getParent() + separator + "it'\\''s " + DQ
+                + "quoted" + DQ + " guid" + separator + "skills" + separator + "drydock-tasks" + separator
+                + "SKILL.md'"), command);
     }
 
     /**
@@ -144,6 +151,7 @@ class PiAgentProviderTaskGuidanceTest {
     @Test
     void theFallbackPathKeepsTheSkillFlagBeforeThePositionalPrompt(@TempDir Path parent) throws Exception {
         Path state = Files.createDirectories(parent.resolve("state"));
+        assumeTrue(OwnerOnlyFiles.posix(state), "makes the state directory read-only through POSIX permissions");
         Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("r-xr-xr-x"));
         Path config = state.resolve("mcp").resolve("s1.json");
         try {

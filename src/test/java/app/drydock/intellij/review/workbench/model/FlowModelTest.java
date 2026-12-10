@@ -122,6 +122,25 @@ class FlowModelTest {
     }
 
     @Test
+    void aHunksOpenFindingsAreListedUnderItWithWhoFoundThem() {
+        FlowModel.Queue queue = FlowModel.of(state(WorkbenchState.Navigator.FILES, SectionsModel.Snapshot.EMPTY), Set.of());
+
+        assertEquals(List.of(new FlowModel.Finding("f-n3", "Claude", Severity.BLOCKING, "Title")),
+                queue.order().getFirst().findings());
+        List<FlowModel.Row> rows = queue.rows(Set.of(), Set.of(), false, Optional.empty());
+        assertEquals(A_0, ((FlowModel.Item) rows.get(1)).hunk().key());
+        FlowModel.FindingLine line = (FlowModel.FindingLine) rows.get(2);
+        assertEquals(A_0, line.hunk().key(), "the finding follows its own hunk");
+        assertEquals("Claude", line.finding().author());
+        assertEquals(A_1, ((FlowModel.Item) rows.get(3)).hunk().key());
+
+        // A seen hunk hidden by Hide Seen takes its findings with it.
+        List<FlowModel.Row> hidden = queue.rows(Set.of(queue.order().getFirst().digest()), Set.of(), true,
+                Optional.empty());
+        assertTrue(hidden.stream().noneMatch(row -> row instanceof FlowModel.FindingLine));
+    }
+
+    @Test
     void theSectionsTabWalksSectionOrderAndListsAHunkUnderItsFirstSectionOnly() {
         FlowModel.Queue queue = FlowModel.of(state(WorkbenchState.Navigator.SECTIONS, tour(List.of())), Set.of());
 

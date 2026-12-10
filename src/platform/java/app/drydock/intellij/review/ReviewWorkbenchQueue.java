@@ -39,6 +39,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -144,6 +145,8 @@ final class ReviewWorkbenchQueue extends JPanel {
             }
             if (list.getSelectedValue() instanceof FlowModel.Item item) {
                 flow.go(item.hunk().key());
+            } else if (list.getSelectedValue() instanceof FlowModel.FindingLine line) {
+                flow.go(line.hunk().key());
             } else {
                 render(); // a header is not a pick: the selection goes back to the current hunk
             }
@@ -302,7 +305,18 @@ final class ReviewWorkbenchQueue extends JPanel {
             switch (row) {
                 case FlowModel.Header header -> header(header);
                 case FlowModel.Item item -> item(item);
+                case FlowModel.FindingLine line -> finding(line.finding());
             }
+        }
+
+        /** A finding under its hunk: severity icon, who found it, its title. */
+        private void finding(FlowModel.Finding finding) {
+            setIpad(JBUI.insets(1, 40, 1, 4));
+            setIcon(SeverityPresentation.icon(finding.severity()));
+            append(finding.author() + "  ", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
+            append(finding.title(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
+            setToolTipText(finding.author() + " · " + finding.severity().name().toLowerCase(Locale.ROOT) + " · "
+                    + finding.title());
         }
 
         private void header(FlowModel.Header header) {
@@ -385,6 +399,11 @@ final class ReviewWorkbenchQueue extends JPanel {
         public int getIconHeight() {
             return JBUI.scale(16);
         }
+    }
+
+    /** What the list says while it has no rows: no hunks, or why the review is not shown yet. EDT. */
+    void setEmptyText(String text) {
+        list.getEmptyText().setText(text);
     }
 
     /** The queue's list, for the workbench's preferred focus. */

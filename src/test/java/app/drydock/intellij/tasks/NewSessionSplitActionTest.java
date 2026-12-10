@@ -69,9 +69,9 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
     // ---- the pure projection --------------------------------------------------
 
     public void testEntriesKeepTheRegistryOrderAndDuplicateNamesBoundToTheirOwnRecord() {
-        SharedProject first = local("backend", Path.of("/work/a/backend"));
-        SharedProject second = local("backend", Path.of("/work/b/backend"));
-        SharedProject third = local("frontend", Path.of("/work/frontend"));
+        SharedProject first = local("backend", Path.of("/work/a/backend").toAbsolutePath());
+        SharedProject second = local("backend", Path.of("/work/b/backend").toAbsolutePath());
+        SharedProject third = local("frontend", Path.of("/work/frontend").toAbsolutePath());
 
         List<Entry> entries = NewSessionSplitAction.projectEntries(List.of(first, second, third));
 
@@ -119,7 +119,7 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
         AnAction registered = ActionManager.getInstance().getAction("Drydock.NewTask");
         assertTrue(registered instanceof NewTaskAction);
         assertEquals("New Session…", registered.getTemplatePresentation().getText());
-        Path picked = Path.of("/work/other-project");
+        Path picked = Path.of("/work/other-project").toAbsolutePath();
         NewSessionSplitAction split = split(registered, () -> List.of(local("other", picked)));
         AnActionEvent conflicting = event(SimpleDataContext.builder()
                 .add(CommonDataKeys.PROJECT, getProject())
@@ -195,7 +195,7 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
     public void testTheArrowShowsLoadingAtOnceListsOffTheEdtAndFillsOnTheEdt() throws Exception {
         NewSessionSplitAction split = split(stub(), () -> {
             listingThreads.add(Thread.currentThread());
-            return List.of(local("one", Path.of("/work/one")));
+            return List.of(local("one", Path.of("/work/one").toAbsolutePath()));
         });
 
         Picker picker = split.openPicker(getProject(), new JPanel());
@@ -215,12 +215,12 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
 
     public void testEachArrowInvocationReadsAFreshSnapshot() throws Exception {
         AtomicReference<List<SharedProject>> registry =
-                new AtomicReference<>(List.of(local("before", Path.of("/work/before"))));
+                new AtomicReference<>(List.of(local("before", Path.of("/work/before").toAbsolutePath())));
         NewSessionSplitAction split = split(stub(), registry::get);
 
         Picker first = split.openPicker(getProject(), new JPanel());
         complete();
-        registry.set(List.of(local("after", Path.of("/work/after")), local("added", Path.of("/work/added"))));
+        registry.set(List.of(local("after", Path.of("/work/after").toAbsolutePath()), local("added", Path.of("/work/added").toAbsolutePath())));
         Picker second = split.openPicker(getProject(), new JPanel());
         complete();
 
@@ -229,7 +229,7 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
     }
 
     public void testADismissedPopupIsNeitherFilledNorReopened() throws Exception {
-        NewSessionSplitAction split = split(stub(), () -> List.of(local("one", Path.of("/work/one"))));
+        NewSessionSplitAction split = split(stub(), () -> List.of(local("one", Path.of("/work/one").toAbsolutePath())));
 
         Picker picker = split.openPicker(getProject(), new JPanel());
         for (PopupMenuListener listener : picker.menu.getPopupMenuListeners()) {
@@ -246,7 +246,7 @@ public class NewSessionSplitActionTest extends BasePlatformTestCase {
     public void testAClosedProjectNeitherFillsThePopupNorLaunches() throws Exception {
         AtomicBoolean disposed = new AtomicBoolean();
         Project project = project(disposed);
-        NewSessionSplitAction split = split(stub(), () -> List.of(local("one", Path.of("/work/one"))));
+        NewSessionSplitAction split = split(stub(), () -> List.of(local("one", Path.of("/work/one").toAbsolutePath())));
 
         Picker open = split.openPicker(project, new JPanel());
         complete();

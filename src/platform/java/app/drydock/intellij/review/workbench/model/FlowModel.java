@@ -4,6 +4,7 @@ import app.drydock.git.UnifiedDiff;
 import app.drydock.intellij.review.ReviewTabModel;
 import app.drydock.review.HunkDigest;
 import app.drydock.review.HunkIds;
+import app.drydock.review.Severity;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,9 +46,11 @@ public final class FlowModel {
      * @param rowKeys      the line keys of every row the hunk shows
      * @param openFindings the file's open findings that start on one of {@code rowKeys}
      * @param reviewed     an approved verdict that is current covers the hunk's digest
+     * @param findings     those open findings, in the file's order: who found each, and what
      */
     public record Hunk(String key, String file, int index, String digest, String lines, String scrollKey,
-                       int removed, int added, Set<String> rowKeys, int openFindings, boolean reviewed) {
+                       int removed, int added, Set<String> rowKeys, int openFindings, boolean reviewed,
+                       List<Finding> findings) {
         public Hunk {
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(file, "file");
@@ -55,6 +58,14 @@ public final class FlowModel {
             Objects.requireNonNull(lines, "lines");
             Objects.requireNonNull(scrollKey, "scrollKey");
             rowKeys = Set.copyOf(rowKeys);
+            findings = List.copyOf(findings);
+        }
+
+        /** A hunk whose findings are only counted. */
+        public Hunk(String key, String file, int index, String digest, String lines, String scrollKey,
+                    int removed, int added, Set<String> rowKeys, int openFindings, boolean reviewed) {
+            this(key, file, index, digest, lines, scrollKey, removed, added, rowKeys, openFindings, reviewed,
+                    List.of());
         }
 
         /** The file's name without its directory. */
@@ -122,7 +133,28 @@ public final class FlowModel {
     public enum Mark { OPEN, SEEN, FLAGGED }
 
     /** One row of the queue pane: a group's header, or a hunk. */
-    public sealed interface Row permits Header, Item {
+    public sealed interface Row permits Header, Item, FindingLine {
+    }
+
+    /**
+     * An open finding as the queue lists it under its hunk: who found it (a reviewer's name,
+     * "Sphinx" for one copied from a Sphinx report, "You"), how severe, and its title.
+     */
+    public record Finding(String id, String author, Severity severity, String title) {
+        public Finding {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(author, "author");
+            Objects.requireNonNull(severity, "severity");
+            Objects.requireNonNull(title, "title");
+        }
+    }
+
+    /** A finding's row, under its hunk's {@link Item}; picking it goes to the hunk. */
+    public record FindingLine(Hunk hunk, Finding finding) implements Row {
+        public FindingLine {
+            Objects.requireNonNull(hunk, "hunk");
+            Objects.requireNonNull(finding, "finding");
+        }
     }
 
     /** A group's header row; {@code meta} is a section's second line, empty for a file. */
@@ -247,6 +279,7 @@ public final class FlowModel {
                     }
                     Mark mark = flagged.contains(hunk.digest()) ? Mark.FLAGGED : isSeen ? Mark.SEEN : Mark.OPEN;
                     items.add(new Item(hunk, mark, group.section(), isCurrent));
+                    hunk.findings().forEach(finding -> items.add(new FindingLine(hunk, finding)));
                 }
                 if (items.isEmpty() && (hideSeen || !group.section())) {
                     continue;
@@ -268,18 +301,20 @@ public final class FlowModel {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(approved, "approved");
         List<ReviewTabModel.FileRow> files = state.review().files();
-        Map<String, List<String>> findingKeys = new HashMap<>();
+        Map<String, List<ReviewTabModel.FindingRow>> findingsByFile = new HashMap<>();
         for (ReviewTabModel.FileRow row : files) {
-            findingKeys.put(row.path(), row.findings().stream().map(ReviewTabModel.FindingRow::startKey).toList());
+            findingsByFile.put(row.path(), row.findings());
         }
         Map<String, Hunk> hunks = new LinkedHashMap<>();
         for (SectionsModel.HunkSource source : sources(files)) {
-            int open = (int) findingKeys.getOrDefault(source.file(), List.of()).stream()
-                    .filter(source.rowKeys()::contains)
-                    .count();
+            List<Finding> open = findingsByFile.getOrDefault(source.file(), List.of()).stream()
+                    .filter(finding -> source.rowKeys().contains(finding.startKey()))
+                    .map(finding -> new Finding(finding.id(), finding.annotation().author(), finding.severity(),
+                            finding.title()))
+                    .toList();
             hunks.put(source.hunkId(), new Hunk(source.hunkId(), source.file(), source.index(), source.digest(),
-                    source.lines(), source.scrollKey(), source.removed(), source.added(), source.rowKeys(), open,
-                    approved.contains(source.digest())));
+                    source.lines(), source.scrollKey(), source.removed(), source.added(), source.rowKeys(),
+                    open.size(), approved.contains(source.digest()), open));
         }
         int fileCount = (int) hunks.values().stream().map(Hunk::file).distinct().count();
         boolean bySection = state.navigator() == WorkbenchState.Navigator.SECTIONS

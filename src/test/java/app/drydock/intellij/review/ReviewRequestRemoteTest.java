@@ -59,12 +59,12 @@ class ReviewRequestRemoteTest {
     private final List<MaterializedWorkflow> staged = new ArrayList<>();
     private final ReviewInvocationBindings bindings = new ReviewInvocationBindings();
     private final ReviewScope scope = new ReviewScopeRegistry().mint(ReviewScopeRegistry.spec(
-            ReviewScope.Kind.BRANCH, Path.of("/repo"), Optional.empty(), "main", "feat",
+            ReviewScope.Kind.BRANCH, Path.of("/repo").toAbsolutePath(), Optional.empty(), "main", "feat",
             Optional.empty(), Optional.empty()));
     private final ManagedAgentSession session = new ManagedAgentSession.Builder(
             app.drydock.domain.ManagedSessionId.newId(), RepositoryId.newId(), "Task",
             AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-            SessionWorkspace.inRepository(Path.of("/repo")), Instant.EPOCH)
+            SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()), Instant.EPOCH)
             .status(SessionStatus.RUNNING).build();
     private int materializations;
 
@@ -85,7 +85,7 @@ class ReviewRequestRemoteTest {
                     return result;
                 }, Duration.ofMillis(50), Duration.ofMillis(50));
         LocalWorkflowMaterializer local = new LocalWorkflowMaterializer(tmp.resolve("staging"), "s1",
-                ResourceManifestJournal.open(tmp.resolve("journal")), Path.of("/mnt"), () -> 4L, Runnable::run);
+                ResourceManifestJournal.open(tmp.resolve("journal")), Path.of("/mnt").toAbsolutePath(), () -> 4L, Runnable::run);
         WorkflowMaterializer counting = (req, c) -> {
             materializations++;
             return local.materialize(req, c).thenApply(r -> {
@@ -102,7 +102,7 @@ class ReviewRequestRemoteTest {
                         "step", WorkflowBundle.empty(), "digest"), Destination.LOCAL, "inv", counting,
                         Cancellation.none(), (id, mw) -> { }))
                 : Optional.empty();
-        ReviewIntent intent = ReviewIntent.local(session.repositoryId(), new ReviewIntent.Local(Path.of("/repo")),
+        ReviewIntent intent = ReviewIntent.local(session.repositoryId(), new ReviewIntent.Local(Path.of("/repo").toAbsolutePath()),
                 Optional.of(session.id()), ReviewIntent.Origin.WORKBENCH, ReviewTour.Kind.TOUR);
         return request.request(intent, session, Optional.empty(), new ReviewRequest.Delivery(
                 (id, s) -> true, bindings, id -> true, 4, () -> 4L, workflow, Optional.of(remote)));

@@ -55,7 +55,7 @@ class BabysitWakerTest {
     private ManagedAgentSession session(Optional<String> agentSessionId) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "babysit PR #42",
                 new AgentBinding(AgentKind.CLAUDE, agentSessionId, Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/wt")), Instant.parse("2026-11-18T10:00:00Z")).build();
+                SessionWorkspace.inRepository(Path.of("/wt").toAbsolutePath()), Instant.parse("2026-11-18T10:00:00Z")).build();
     }
 
     private BabysitWaker waker;

@@ -28,7 +28,7 @@ class PullRequestDoneOffersTest {
     private static ManagedAgentSession session(String name) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), name,
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + name)), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/wt/" + name).toAbsolutePath()), Instant.EPOCH).build();
     }
 
     private static BranchPullRequest pr(int number, PrLifecycle state, boolean draft) {

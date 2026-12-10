@@ -55,7 +55,7 @@ class TaskNavigatorTest {
 
     @Test
     void aTaskWhoseFolderIsGoneSaysSoInsteadOfOpeningNothing() {
-        assertEquals(Optional.of("The folder of \"Add farewell\" is gone: /wt/drydock-gone. "
+        assertEquals(Optional.of("The folder of \"Add farewell\" is gone: " + Path.of("/wt/drydock-gone") + ". "
                         + "Use Done with This Task… to forget it."),
                 TaskNavigator.missingFolderMessage(false, "Add farewell", Path.of("/wt/drydock-gone")));
         assertEquals(Optional.empty(),

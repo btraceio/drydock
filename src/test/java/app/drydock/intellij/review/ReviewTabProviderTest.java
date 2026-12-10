@@ -293,6 +293,51 @@ class ReviewTabProviderTest {
     }
 
     @Test
+    void aFindingAnchoredOffEveryHunkIsShownOnItsNearestHunkNotDropped() {
+        UnifiedDiff.Hunk first = hunk(ctx(1, 1, "one"), add(2, "two"), ctx(2, 3, "three"));
+        UnifiedDiff.Hunk second = hunk(ctx(9, 10, "nine"), del(10), ctx(11, 11, "eleven"));
+        UnifiedDiff.FileDiff file = file("src/A.java", first, second);
+        ReviewAnnotation nearFirst = finding("f-near-first", "src/A.java", "n5", Triage.PROPOSED,
+                AnnotationStatus.OPEN);
+        ReviewAnnotation pastSecond = finding("f-past-second", "src/A.java", "n40", Triage.PROPOSED,
+                AnnotationStatus.OPEN);
+        ReviewAnnotation malformed = finding("f-malformed", "src/A.java", "line 7", Triage.PROPOSED,
+                AnnotationStatus.OPEN);
+        List<ReviewAnnotation> all = List.of(nearFirst, pastSecond, malformed);
+        ReviewTabModel.FileRow row = ReviewTabModel.snapshot(new ReviewTabModel.Inputs(diff(file), all, List.of(),
+                Optional.empty())).files().getFirst();
+
+        assertEquals(List.of(nearFirst, malformed), ReviewTabProvider.hunkDecorations(row, 0, all).findings(),
+                "n5 is 2 lines past the first hunk and 5 before the second; a key that does not parse goes first");
+        assertEquals(List.of(pastSecond), ReviewTabProvider.hunkDecorations(row, 1, all).findings());
+    }
+
+    @Test
+    void aFindingsHomeHunkIsTheOneHoldingItsRowElseTheNearestOnItsSide() {
+        UnifiedDiff.FileDiff file = file("src/A.java",
+                hunk(ctx(1, 1, "one"), add(2, "two"), ctx(2, 3, "three")),
+                hunk(ctx(9, 10, "nine"), del(10), ctx(11, 11, "eleven")));
+
+        assertEquals(1, ReviewTabProvider.homeHunk(file, "o10"), "its own row");
+        assertEquals(0, ReviewTabProvider.homeHunk(file, "n6"), "3 lines after the first, 4 before the second");
+        assertEquals(1, ReviewTabProvider.homeHunk(file, "n7"), "4 lines after the first, 3 before the second");
+        assertEquals(1, ReviewTabProvider.homeHunk(file, "o30"), "only the old side's lines count for an o key");
+        assertEquals(0, ReviewTabProvider.homeHunk(file, "x1"), "an unparseable key: the first hunk");
+        assertEquals(-1, ReviewTabProvider.homeHunk(file("src/B.java"), "n1"), "no hunks: no home");
+    }
+
+    @Test
+    void aLoadStatusIsShownUntilTheReviewIsReady() {
+        assertEquals(Optional.empty(), ReviewTabProvider.loadStatus(ReviewTabStatus.READY, "anything"));
+        assertEquals(Optional.of(new ReviewWorkbenchEditor.LoadStatus(true, "Loading review…")),
+                ReviewTabProvider.loadStatus(ReviewTabStatus.LOADING, "Loading review…"));
+        assertEquals(Optional.of(new ReviewWorkbenchEditor.LoadStatus(false, "No Drydock session for this checkout")),
+                ReviewTabProvider.loadStatus(ReviewTabStatus.NO_SESSION, "No Drydock session for this checkout"));
+        assertEquals(Optional.empty(), ReviewTabProvider.loadStatus(ReviewTabStatus.EMPTY_DIFF, " "),
+                "nothing to say is not a banner");
+    }
+
+    @Test
     void aPendingFindingTargetSelectsItsFindingAndNoTargetSelectsNothing() {
         List<String[]> selections = new ArrayList<>();
         BiConsumer<String, String> selectFinding = (file, id) -> selections.add(new String[] {file, id});

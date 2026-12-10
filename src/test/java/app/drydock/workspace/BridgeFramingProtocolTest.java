@@ -2,6 +2,8 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,6 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Runs the bundled framing helper through ProcessRunner (bounded lifetime), stdin from an exact-bytes file. */
 class BridgeFramingProtocolTest {
+
+    @BeforeEach
+    void boxHelperOnly() {
+        Hosts.assumeBoxHelperRuns();
+    }
 
     private static final Path HELPER = Path.of("src/main/resources/drydock/remote/bridge_framing.py")
             .toAbsolutePath();

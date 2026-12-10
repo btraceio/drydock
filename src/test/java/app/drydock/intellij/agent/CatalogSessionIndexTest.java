@@ -36,7 +36,7 @@ class CatalogSessionIndexTest {
         return new ManagedAgentSession(
                 id, RepositoryId.newId(), name,
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/wt/" + name), Optional.empty(), false),
+                new SessionWorkspace(Path.of("/wt/" + name).toAbsolutePath(), Optional.empty(), false),
                 SessionStatus.INACTIVE, now, now, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }

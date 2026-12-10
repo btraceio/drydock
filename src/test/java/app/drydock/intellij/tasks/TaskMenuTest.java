@@ -50,8 +50,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TaskMenuTest {
 
-    private static final Path ROOT = Path.of("/work/profiling-backend");
-    private static final Path WORKTREE = Path.of("/work/profiling-backend-fix");
+    private static final Path ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
+    private static final Path WORKTREE = Path.of("/work/profiling-backend-fix").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
 
     private static final TaskMenu.MenuFacts TRANSFER = new TaskMenu.MenuFacts(true, false);
@@ -806,7 +806,7 @@ class TaskMenuTest {
         TaskRow assignedOnly = rowWithTarget(base, "https://github.com/DataDog/profiling-backend/pull/9");
         assertTrue(BabysitActions.offersAssignedStart(assignedOnly), "an assigned PR is a babysittable PR");
         assertTrue(sectionsOf(assignedOnly).stream().anyMatch(
-                section -> section.equals(List.of(TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+                section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
         assertTrue(sectionsOf(assignedOnly).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
         assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
 
@@ -816,10 +816,31 @@ class TaskMenuTest {
                 rowWithBranchPr(assignedOnly, 9, "https://github.com/DataDog/profiling-backend/pull/9"),
                 rowWithBranchPr(assignedOnly, 12, "https://github.com/DataDog/profiling-backend/pull/12"))) {
             assertTrue(sectionsOf(badged).stream().anyMatch(
-                    section -> section.equals(List.of(TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+                    section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
             assertTrue(sectionsOf(badged).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
             assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(badged));
         }
+    }
+
+    @Test
+    void reviewPrNamesTheAssignedPrElseTheBranchesOpenGitHubPr() {
+        TaskRow base = task(false, new TaskPlacement.Idle(true));
+        assertTrue(TaskActions.reviewablePullRequest(base).isEmpty(), "no PR, nothing to review");
+        assertTrue(sectionsOf(base).stream().noneMatch(section -> section.contains(TaskMenu.Item.REVIEW_PULL_REQUEST)));
+
+        TaskRow branchOnly = rowWithBranchPr(base, 12, "https://github.com/DataDog/profiling-backend/pull/12");
+        assertEquals(Optional.of(new PullRequestTarget("github.com/DataDog/profiling-backend", 12)),
+                TaskActions.reviewablePullRequest(branchOnly));
+        assertTrue(sectionsOf(branchOnly).stream().anyMatch(section -> section.contains(TaskMenu.Item.REVIEW_PULL_REQUEST)));
+
+        TaskRow assigned = rowWithBranchPr(rowWithTarget(base, "https://github.com/DataDog/profiling-backend/pull/9"),
+                12, "https://github.com/DataDog/profiling-backend/pull/12");
+        assertEquals(9, TaskActions.reviewablePullRequest(assigned).orElseThrow().number(),
+                "the assigned PR is what the session names, whatever its branch shows");
+
+        TaskRow enterprise = rowWithBranchPr(base, 4, "https://ghe.example.com/team/app/pull/4");
+        assertTrue(TaskActions.reviewablePullRequest(enterprise).isEmpty(),
+                "the URL review accepts github.com PRs only");
     }
 
     @Test

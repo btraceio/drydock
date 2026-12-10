@@ -1,6 +1,7 @@
 package app.drydock.mcp;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
@@ -15,13 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -50,18 +47,6 @@ import java.util.stream.Stream;
 public final class McpConfigWriter {
 
     private static final Logger LOG = System.getLogger(McpConfigWriter.class.getName());
-
-    private static final FileAttribute<?> OWNER_ONLY =
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
-
-    /**
-     * The {@code mcp/} directory exists solely to hold token files, so its
-     * listing is a discovery vector of its own: an owner-only directory is not
-     * traversable or listable by anyone else, whatever the umask would have
-     * allowed.
-     */
-    private static final Set<PosixFilePermission> OWNER_ONLY_DIRECTORY =
-            PosixFilePermissions.fromString("rwx------");
 
     private static final String SESSION_TOKEN_HEADER = "X-Drydock-Session-Token";
 
@@ -100,16 +85,18 @@ public final class McpConfigWriter {
      * Creates {@code <base>/mcp/} owner-only, and tightens it when it is
      * already there: a directory left by an earlier run (or by a version that
      * inherited the umask) must not keep looser permissions just because it
-     * exists.
+     * exists. The directory exists solely to hold token files, so its listing
+     * is a discovery vector of its own: an owner-only directory is not
+     * traversable or listable by anyone else, whatever the umask would have
+     * allowed.
      */
     private void createMcpDirectory() throws IOException {
         Path directory = mcpDirectory();
         Files.createDirectories(directory.getParent());
         try {
-            Files.createDirectory(directory,
-                    PosixFilePermissions.asFileAttribute(OWNER_ONLY_DIRECTORY));
+            Files.createDirectory(directory, OwnerOnlyFiles.attributes(directory, OwnerOnlyFiles.DIRECTORY));
         } catch (FileAlreadyExistsException existing) {
-            Files.setPosixFilePermissions(directory, OWNER_ONLY_DIRECTORY);
+            OwnerOnlyFiles.apply(directory, OwnerOnlyFiles.DIRECTORY);
         }
     }
 
@@ -206,7 +193,7 @@ public final class McpConfigWriter {
     private static void writeAtomically(Path target, String content) throws IOException {
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         Files.deleteIfExists(temp);
-        Files.createFile(temp, OWNER_ONLY);
+        Files.createFile(temp, OwnerOnlyFiles.attributes(temp, OwnerOnlyFiles.FILE));
         Files.writeString(temp, content, StandardCharsets.UTF_8);
         try {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

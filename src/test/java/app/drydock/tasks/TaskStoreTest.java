@@ -1,6 +1,7 @@
 package app.drydock.tasks;
 
 import app.drydock.domain.RepositoryId;
+import app.drydock.process.OwnerOnlyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Acceptance fixtures for the single-writer {@link TaskStore}'s mutation
@@ -167,6 +169,7 @@ class TaskStoreTest {
         TaskId id = TaskId.of("read-only-task");
         String before = readTask(REPO_A, id.text());
         Path repoDir = root.resolve(REPO_A);
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "makes a directory read-only through POSIX permissions");
         Set<PosixFilePermission> original = Files.getPosixFilePermissions(repoDir);
         Set<PosixFilePermission> readOnly = new HashSet<>(original);
         assertTrue(readOnly.remove(PosixFilePermission.OWNER_WRITE));

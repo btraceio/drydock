@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.claude.internal;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -8,7 +10,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.regex.Pattern;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -208,12 +209,7 @@ public final class ClaudeHookInstaller {
             writeAtomically(script, EDITOR_ASK_SCRIPT);
             Path log = hooks.eventLog();
             if (!Files.exists(log)) {
-                try {
-                    Files.createFile(log, PosixFilePermissions.asFileAttribute(
-                            PosixFilePermissions.fromString("rw-------")));
-                } catch (UnsupportedOperationException e) {
-                    Files.createFile(log);
-                }
+                Files.createFile(log, OwnerOnlyFiles.attributes(log, OwnerOnlyFiles.FILE));
             }
             String ordinary = jsonQuote(scriptFile().toString());
             String recorder = jsonQuote(script.toString());

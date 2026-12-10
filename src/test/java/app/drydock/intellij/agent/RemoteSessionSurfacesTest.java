@@ -54,7 +54,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Fix the parser",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, mode),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.RUNNING)
                 .build();
@@ -207,7 +207,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession remote = new ManagedAgentSession.Builder(
                 local.id(), local.repositoryId(), "Fix the parser",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(new WorkspaceBoxBinding(BOX, "/Users/dev/clone")))
@@ -217,7 +217,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession remoteReadOnly = new ManagedAgentSession.Builder(
                 local.id(), local.repositoryId(), "Fix the parser",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.READ_ONLY),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(new WorkspaceBoxBinding(BOX, "/Users/dev/clone")))
@@ -230,12 +230,12 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession root = new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Root task",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/")),
+                SessionWorkspace.inRepository(Path.of("/").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .build();
 
-        assertEquals("/ · Root task", AgentConsoleTabPresentation.tabTitle(root));
+        assertEquals(Path.of("/").toAbsolutePath() + " · Root task", AgentConsoleTabPresentation.tabTitle(root));
     }
 
     // ---- the command state (SessionCommands) ------------------------------------
@@ -249,7 +249,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession remote = new ManagedAgentSession.Builder(
                 id, RepositoryId.newId(), "On the box",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(new WorkspaceBoxBinding(BOX, "/Users/dev/clone")))
@@ -276,7 +276,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession local = new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Local work",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.RUNNING)
                 .build();
@@ -445,7 +445,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession local = new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Local work",
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/local")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/local").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build()
                 .withAgentSessionId(Optional.of("pi-conversation"));
         strip.update(local, Optional.empty(), false, false, "Pi", Duration.ZERO,
@@ -483,7 +483,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         ManagedAgentSession remote = new ManagedAgentSession.Builder(
                 id, RepositoryId.newId(), "Box work",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(box()))
                 .build();
@@ -522,7 +522,7 @@ public class RemoteSessionSurfacesTest extends BasePlatformTestCase {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Box work",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()), Instant.EPOCH)
                 .status(status)
                 .workspaceBox(Optional.of(box()))
                 .build()

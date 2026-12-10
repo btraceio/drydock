@@ -13,9 +13,11 @@ import app.drydock.agent.api.SessionIdStrategy;
 import app.drydock.agent.api.StdioMcpServer;
 import app.drydock.agent.providers.codex.internal.CodexExecutableLocator;
 import app.drydock.domain.SshRemote;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -30,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CodexAgentProviderTest {
 
     private CodexAgentProvider provider() {
-        CodexAgentProvider p = new CodexAgentProvider(new CodexExecutableLocator(Path.of("/nonexistent/codex")));
-        p.init(new AgentContext(Path.of("/tmp"), Path.of("/tmp/activity"), ForkJoinPool.commonPool()));
+        CodexAgentProvider p = new CodexAgentProvider(new CodexExecutableLocator(Path.of("/nonexistent/codex").toAbsolutePath()));
+        p.init(new AgentContext(Path.of("/tmp").toAbsolutePath(), Path.of("/tmp/activity").toAbsolutePath(), ForkJoinPool.commonPool()));
         return p;
     }
 
@@ -46,7 +48,7 @@ class CodexAgentProviderTest {
     @Test
     void createCarriesNoIdAndNoSettings() {
         LaunchPlan plan = provider().buildCreateCommand(
-                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo"), Optional.empty(), Optional.empty()));
+                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertTrue(plan.supported());
         assertFalse(plan.sessionIdUsed());
         assertTrue(plan.command().endsWith("codex --sandbox danger-full-access"),
@@ -56,7 +58,7 @@ class CodexAgentProviderTest {
     @Test
     void createCarriesThePickedStartingModel() {
         LaunchPlan plan = provider().buildCreateCommand(new CreateContext("Session 1", "ignored-uuid",
-                Path.of("/repo"), Optional.empty(), Optional.empty(), Optional.of("gpt-5.2-codex"), false, false,
+                Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), Optional.of("gpt-5.2-codex"), false, false,
                 Optional.empty(), List.of()));
         assertTrue(plan.command().contains(" -m 'gpt-5.2-codex'"), plan.command());
     }
@@ -64,7 +66,7 @@ class CodexAgentProviderTest {
     @Test
     void createWithoutAModelOmitsTheModelFlag() {
         LaunchPlan plan = provider().buildCreateCommand(new CreateContext("Session 1", "ignored-uuid",
-                Path.of("/repo"), Optional.empty(), Optional.empty(), Optional.empty(), false, false,
+                Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), Optional.empty(), false, false,
                 Optional.empty(), List.of()));
         assertFalse(plan.command().contains(" -m "), plan.command());
     }
@@ -79,7 +81,7 @@ class CodexAgentProviderTest {
     @Test
     void aReadOnlySessionRunsInCodexSandbox() {
         LaunchPlan plan = provider().buildCreateCommand(
-                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo"), Optional.empty(),
+                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo").toAbsolutePath(), Optional.empty(),
                         Optional.empty(), false, true));
         assertTrue(plan.command().endsWith("codex --sandbox read-only"), plan.command());
         assertTrue(provider().enforcesReadOnly(),
@@ -92,7 +94,7 @@ class CodexAgentProviderTest {
         // as a global one, and codex resume rejects nothing there (verified
         // against the installed CLI in both forms).
         LaunchPlan plan = provider().buildResumeCommand(
-                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo"),
+                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo").toAbsolutePath(),
                         Optional.empty(), Optional.empty(), false, true));
         assertTrue(plan.command().endsWith("codex --sandbox read-only resume '019f9072-abc'"), plan.command());
     }
@@ -105,7 +107,7 @@ class CodexAgentProviderTest {
         // the system resolver -- so drydock does not leave the sandbox choice
         // to the config.
         LaunchPlan plan = provider().buildCreateCommand(
-                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo"), Optional.empty(),
+                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo").toAbsolutePath(), Optional.empty(),
                         Optional.empty(), false, false));
         assertTrue(plan.command().endsWith("codex --sandbox danger-full-access"), plan.command());
     }
@@ -113,7 +115,7 @@ class CodexAgentProviderTest {
     @Test
     void resumeByIdWhenKnown() {
         LaunchPlan plan = provider().buildResumeCommand(
-                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty()));
+                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertTrue(plan.command().endsWith(
                 "codex --sandbox danger-full-access resume '019f9072-abc'"), plan.command());
     }
@@ -121,7 +123,7 @@ class CodexAgentProviderTest {
     @Test
     void resumeUsesPickerWhenIdUnknown() {
         LaunchPlan plan = provider().buildResumeCommand(
-                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty()));
+                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertTrue(plan.command().endsWith("codex --sandbox danger-full-access resume"));   // picker; never --last
     }
 
@@ -141,6 +143,7 @@ class CodexAgentProviderTest {
     @Test
     void headlessWriteUsesWorkspaceWriteAndTheBabysitDirectoryOnlyAfterCapabilityProbe(@TempDir Path dir)
             throws Exception {
+        Hosts.assumePosixShell();
         Path executable = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"
                 + "  printf '%s\\n' '--add-dir workspace-write'\n"
                 + "  exit 0\n"
@@ -161,6 +164,7 @@ class CodexAgentProviderTest {
 
     @Test
     void headlessWriteIsUnavailableWhenARequiredCapabilityIsMissingOrHelpFails(@TempDir Path dir) throws Exception {
+        Hosts.assumePosixShell();
         Path missing = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"
                 + "  printf '%s\\n' '--add-dir'\n"
                 + "  exit 0\n"
@@ -178,6 +182,7 @@ class CodexAgentProviderTest {
 
     @Test
     void definiteCapabilityResultsAreCachedButTransientProbeFailuresCanBeRetried(@TempDir Path dir) throws Exception {
+        Hosts.assumePosixShell();
         Path count = dir.resolve("probe-count");
         String quotedCount = "'" + count.toString().replace("'", "'\\''") + "'";
         Path executable = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"
@@ -212,7 +217,7 @@ class CodexAgentProviderTest {
     @Test
     void remoteIsUnsupported() {
         // A remote CreateContext yields an unsupported plan (Codex declines remote).
-        LaunchPlan plan = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        LaunchPlan plan = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.of(new SshRemote("host", "/remote/path")), Optional.empty()));
         assertFalse(plan.supported());
         assertFalse(provider().probeCapabilities().supportsRemote());
@@ -228,7 +233,7 @@ class CodexAgentProviderTest {
 
     // ---- drydock's MCP tools, delivered on the command line ------------------
 
-    private static final Path TOKEN_FILE = Path.of("/state/mcp/s.token");
+    private static final Path TOKEN_FILE = Path.of("/state/mcp/s.token").toAbsolutePath();
 
     private static final Optional<McpAccess> SOME_MCP = Optional.of(
             new McpAccess("http://127.0.0.1:51234/mcp", "tok-abc", Optional.of(TOKEN_FILE)));
@@ -241,7 +246,7 @@ class CodexAgentProviderTest {
     @Test
     void createCarriesTheEndpointAsAConfigOverride() {
         LaunchPlan plan = provider().buildCreateCommand(
-                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo"), Optional.empty(), SOME_MCP));
+                new CreateContext("Session 1", "ignored-uuid", Path.of("/repo").toAbsolutePath(), Optional.empty(), SOME_MCP));
 
         assertTrue(plan.command().contains(
                 "-c 'mcp_servers.drydock.url=\"http://127.0.0.1:51234/mcp\"'"), plan.command());
@@ -262,11 +267,11 @@ class CodexAgentProviderTest {
     @Test
     void theTokenNeverAppearsInTheCommandInAnyForm() {
         String command = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), SOME_MCP)).command();
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), SOME_MCP)).command();
 
         assertFalse(command.contains("tok-abc"), command);
         assertTrue(command.startsWith("env "), command);
-        assertTrue(command.contains("DRYDOCK_SESSION_TOKEN=\"$(cat '/state/mcp/s.token')\""), command);
+        assertTrue(command.contains("DRYDOCK_SESSION_TOKEN=\"$(cat '" + TOKEN_FILE + "')\""), command);
         assertFalse(command.contains("-c 'mcp_servers.drydock.http_headers"), command);
     }
 
@@ -281,7 +286,7 @@ class CodexAgentProviderTest {
                 new McpAccess("http://127.0.0.1:51234/mcp", "tok-abc", Optional.empty()));
 
         String command = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), fileless)).command();
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), fileless)).command();
 
         assertFalse(command.contains("tok-abc"), command);
         assertFalse(command.contains("mcp_servers"), command);
@@ -291,7 +296,7 @@ class CodexAgentProviderTest {
     @Test
     void theOverridesPrecedeTheSubcommandSoCodexParsesThemAsGlobalOptions() {
         LaunchPlan plan = provider().buildResumeCommand(
-                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo"),
+                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo").toAbsolutePath(),
                         Optional.empty(), SOME_MCP));
 
         assertTrue(plan.command().indexOf("-c 'mcp_servers") < plan.command().indexOf("resume"),
@@ -302,7 +307,7 @@ class CodexAgentProviderTest {
     @Test
     void resumeWithoutAnIdStillCarriesTheOverrides() {
         LaunchPlan plan = provider().buildResumeCommand(
-                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/repo"),
+                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/repo").toAbsolutePath(),
                         Optional.empty(), SOME_MCP));
 
         assertTrue(plan.command().contains("mcp_servers.drydock.url"), plan.command());
@@ -315,7 +320,7 @@ class CodexAgentProviderTest {
     @Test
     void noMcpAccessMeansNoOverridesAtAll() {
         LaunchPlan plan = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), Optional.empty()));
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty()));
 
         assertFalse(plan.command().contains("mcp_servers"), plan.command());
         assertTrue(plan.command().endsWith("codex --sandbox danger-full-access"), plan.command());
@@ -327,7 +332,7 @@ class CodexAgentProviderTest {
                 new McpAccess("http://127.0.0.1:1/mcp", "a'b;rm -rf /", Optional.of(TOKEN_FILE)));
 
         String command = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), nasty)).command();
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), nasty)).command();
 
         assertFalse(command.contains("rm -rf"), command);
     }
@@ -340,14 +345,14 @@ class CodexAgentProviderTest {
                 new McpAccess("http://h/\"x\\y", "tok", Optional.of(TOKEN_FILE)));
 
         String command = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), nasty)).command();
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), nasty)).command();
 
         assertTrue(command.contains("\\\"x\\\\y"), command);
     }
 
     @Test
     void aRemoteContextStaysUnsupportedEvenWithMcpAccess() {
-        LaunchPlan plan = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        LaunchPlan plan = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.of(new SshRemote("host", "/remote/path")), SOME_MCP));
 
         assertFalse(plan.supported());
@@ -355,9 +360,9 @@ class CodexAgentProviderTest {
 
     @Test
     void theInitialPromptUsesCodexDocumentedPositionalPrompt() {
-        String without = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String without = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), false, false)).command();
-        String with = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String with = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), false, false, Optional.of("Add a farewell method"))).command();
         assertEquals(without + " -- 'Add a farewell method'", with);
     }
@@ -376,7 +381,7 @@ class CodexAgentProviderTest {
     @Test
     void createCarriesStdioServersAsConfigOverrides() {
         String command = provider().buildCreateCommand(
-                new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), Optional.empty())
+                new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty())
                         .withStdioMcpServers(List.of(IDE))).command();
 
         assertTrue(command.endsWith(IDE_OVERRIDES), command);
@@ -385,7 +390,7 @@ class CodexAgentProviderTest {
     @Test
     void resumeCarriesStdioServersBeforeTheSubcommand() {
         String command = provider().buildResumeCommand(
-                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo"),
+                new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo").toAbsolutePath(),
                         Optional.empty(), Optional.empty()).withStdioMcpServers(List.of(IDE))).command();
 
         assertTrue(command.endsWith(IDE_OVERRIDES + " resume '019f9072-abc'"), command);
@@ -395,7 +400,7 @@ class CodexAgentProviderTest {
 
     private static ResumeContext resumeWithPrompt(Optional<String> id, boolean readOnly, Optional<McpAccess> mcp,
                                                   Optional<String> prompt) {
-        return new ResumeContext(id, Optional.empty(), Path.of("/repo"), Optional.empty(), mcp,
+        return new ResumeContext(id, Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), mcp,
                 false, readOnly, List.of(), prompt);
     }
 
@@ -458,16 +463,20 @@ class CodexAgentProviderTest {
 
     /** One plain extra directory, the minimal request. */
     private static final LaunchResources ONE_DIR = new LaunchResources(
-            List.of(Path.of("/wt/prereq")), Optional.empty());
+            List.of(Path.of("/wt/prereq").toAbsolutePath()), Optional.empty());
+
+    /** A double quote for the embedded-quote case, where the host's file names may hold one. */
+    private static final String DQ = Hosts.fileNameQuote();
 
     /** Three extra directories whose paths carry a space, an embedded quote, and a leading dash. */
     private static final LaunchResources NASTY_DIRS = new LaunchResources(List.of(
-            Path.of("/wt/prereq one"), Path.of("/wt/it's \"quoted\" wt"), Path.of("/-lead-dash/wt")),
+            Path.of("/wt/prereq one").toAbsolutePath(), Path.of("/wt/it's " + DQ + "quoted" + DQ + " wt").toAbsolutePath(), Path.of("/-lead-dash/wt").toAbsolutePath()),
             Optional.empty());
 
     /** The shell-quoted add-dir arguments NASTY_DIRS must render as. */
-    private static final String NASTY_ADD_DIRS = " --add-dir '/wt/prereq one' --add-dir '/wt/it'\\''s \"quoted\" wt'"
-            + " --add-dir '/-lead-dash/wt'";
+    private static final String NASTY_ADD_DIRS = " --add-dir '" + Path.of("/wt/prereq one").toAbsolutePath() + "' --add-dir '"
+            + Path.of("/wt").toAbsolutePath() + File.separator + "it'\\''s " + DQ + "quoted" + DQ + " wt'"
+            + " --add-dir '" + Path.of("/-lead-dash/wt").toAbsolutePath() + "'";
 
     /**
      * Each requested extra working directory is one safely quoted
@@ -477,7 +486,7 @@ class CodexAgentProviderTest {
      */
     @Test
     void createRendersEachExtraDirectoryAsAQuotedAddDir() {
-        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), false, false, Optional.empty(), List.of())
                 .withLaunchResources(NASTY_DIRS)).command();
         assertEquals(CODEX_ENV + "codex --sandbox danger-full-access" + NASTY_ADD_DIRS, command);
@@ -490,10 +499,10 @@ class CodexAgentProviderTest {
      */
     @Test
     void createPutsExtraDirectoriesBeforeThePositionalPrompt() {
-        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), false, false,
                 Optional.of("--fix the parser"), List.of()).withLaunchResources(ONE_DIR)).command();
-        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '/wt/prereq'"
+        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'"
                 + " -- '--fix the parser'", command);
     }
 
@@ -505,28 +514,28 @@ class CodexAgentProviderTest {
     @Test
     void resumeRendersExtraDirectoriesAsGlobalOptionsBeforeTheSubcommand() {
         String bare = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty())
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty())
                 .withLaunchResources(NASTY_DIRS)).command();
         assertEquals(CODEX_ENV + "codex --sandbox danger-full-access" + NASTY_ADD_DIRS
                 + " resume '019f9072-abc'", bare);
 
         String prompted = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty(), false, false,
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), false, false,
                 List.of(), Optional.of("--continue the task")).withLaunchResources(ONE_DIR)).command();
-        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '/wt/prereq'"
+        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'"
                 + " resume '019f9072-abc' -- '--continue the task'", prompted);
     }
 
     /** Duplicates collapse to the first occurrence, in first-occurrence order. */
     @Test
     void createCollapsesDuplicateDirectoriesKeepingFirstOccurrenceOrder() {
-        LaunchResources dups = new LaunchResources(List.of(Path.of("/wt/a"), Path.of("/wt/b"),
-                Path.of("/wt/a"), Path.of("/wt/c"), Path.of("/wt/b")), Optional.empty());
-        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        LaunchResources dups = new LaunchResources(List.of(Path.of("/wt/a").toAbsolutePath(), Path.of("/wt/b").toAbsolutePath(),
+                Path.of("/wt/a").toAbsolutePath(), Path.of("/wt/c").toAbsolutePath(), Path.of("/wt/b").toAbsolutePath()), Optional.empty());
+        String command = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), false, false, Optional.empty(), List.of())
                 .withLaunchResources(dups)).command();
-        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '/wt/a'"
-                + " --add-dir '/wt/b' --add-dir '/wt/c'", command);
+        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '" + Path.of("/wt/a").toAbsolutePath() + "'"
+                + " --add-dir '" + Path.of("/wt/b").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/c").toAbsolutePath() + "'", command);
         // Exactly three flags: no duplicate ever reaches the command line.
         assertEquals(3, command.split(" --add-dir ", -1).length - 1, command);
     }
@@ -540,27 +549,27 @@ class CodexAgentProviderTest {
      */
     @Test
     void createAndResumeWithoutExtraDirectoriesKeepTodayExactCommand() {
-        String bareCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String bareCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty())).command();
-        String emptyCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String emptyCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), false, false, Optional.empty(), List.of())
                 .withLaunchResources(new LaunchResources(List.of(), Optional.empty()))).command();
-        String guidanceOnlyCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        String guidanceOnlyCreate = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), false, false, Optional.empty(), List.of())
-                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance")))))
+                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance").toAbsolutePath()))))
                 .command();
         assertEquals(CODEX_ENV + "codex --sandbox danger-full-access", bareCreate);
         assertEquals(bareCreate, emptyCreate);
         assertEquals(bareCreate, guidanceOnlyCreate);
 
         String bareResume = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty())).command();
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty())).command();
         String emptyResume = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty())
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty())
                 .withLaunchResources(new LaunchResources(List.of(), Optional.empty()))).command();
         String guidanceOnlyResume = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty())
-                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance")))))
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty())
+                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance").toAbsolutePath()))))
                 .command();
         assertEquals(bareResume, emptyResume);
         assertEquals(bareResume, guidanceOnlyResume);
@@ -572,13 +581,13 @@ class CodexAgentProviderTest {
      */
     @Test
     void remoteStaysRefusedEvenWithRequestedExtraDirectories() {
-        LaunchPlan create = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        LaunchPlan create = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.of(new SshRemote("host", "/remote/path")), Optional.empty(), Optional.empty(),
                 false, false, Optional.empty(), List.of()).withLaunchResources(ONE_DIR));
         assertFalse(create.supported());
 
         LaunchPlan resume = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.of(new SshRemote("host", "/remote/path")),
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.of(new SshRemote("host", "/remote/path")),
                 Optional.empty()).withLaunchResources(ONE_DIR));
         assertFalse(resume.supported());
     }
@@ -590,44 +599,44 @@ class CodexAgentProviderTest {
      */
     @Test
     void evalSessionsServeRequestedDirectoriesAsLocalProcesses() {
-        LaunchPlan created = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        LaunchPlan created = provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), Optional.empty(), true, false,
                 Optional.of("Add a farewell method"), List.of()).withLaunchResources(ONE_DIR));
         assertTrue(created.supported());
-        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '/wt/prereq'"
+        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'"
                 + " -- 'Add a farewell method'", created.command());
 
         LaunchPlan resumed = provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.empty(), Optional.empty(), true, false,
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), true, false,
                 List.of(), Optional.empty()).withLaunchResources(ONE_DIR));
         assertTrue(resumed.supported());
-        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '/wt/prereq'"
+        assertEquals(CODEX_ENV + "codex --sandbox danger-full-access --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'"
                 + " resume '019f9072-abc'", resumed.command());
     }
 
     // ---- local workflow access (typed read roots) --------------------------
 
     private static final LocalWorkflowAccess ACCESS = new LocalWorkflowAccess(
-            List.of(Path.of("/stage/wf one"), Path.of("/wt/prereq")), Optional.of("ns-1"));
+            List.of(Path.of("/stage/wf one").toAbsolutePath(), Path.of("/wt/prereq").toAbsolutePath()), Optional.of("ns-1"));
 
     private static CreateContext create() {
-        return new CreateContext("s", "x", Path.of("/repo"), Optional.empty(), Optional.empty());
+        return new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(), Optional.empty(), Optional.empty());
     }
 
     private static ResumeContext resume() {
-        return new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo"),
+        return new ResumeContext(Optional.of("019f9072-abc"), Optional.empty(), Path.of("/repo").toAbsolutePath(),
                 Optional.empty(), Optional.empty());
     }
 
     @Test
     void createAndResumeRenderWorkflowReadRootsAfterTaskDirsWithoutRepeats() {
         String createBase = CODEX_ENV + "codex --sandbox danger-full-access";
-        assertEquals(createBase + " --add-dir '/wt/prereq' --add-dir '/stage/wf one'",
+        assertEquals(createBase + " --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "'",
                 provider().buildCreateCommand(create().withLaunchResources(ONE_DIR)
                         .withWorkflowAccess(ACCESS)).command());
-        assertEquals(createBase + " --add-dir '/stage/wf one' --add-dir '/wt/prereq'",
+        assertEquals(createBase + " --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'",
                 provider().buildCreateCommand(create().withWorkflowAccess(ACCESS)).command());
-        assertEquals(createBase + " --add-dir '/stage/wf one' --add-dir '/wt/prereq' resume '019f9072-abc'",
+        assertEquals(createBase + " --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' resume '019f9072-abc'",
                 provider().buildResumeCommand(resume().withWorkflowAccess(ACCESS)).command());
     }
 
@@ -644,10 +653,10 @@ class CodexAgentProviderTest {
 
     @Test
     void remoteStaysRefusedWithWorkflowAccess() {
-        assertFalse(provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo"),
+        assertFalse(provider().buildCreateCommand(new CreateContext("s", "x", Path.of("/repo").toAbsolutePath(),
                 Optional.of(new SshRemote("host", "/r")), Optional.empty()).withWorkflowAccess(ACCESS)).supported());
         assertFalse(provider().buildResumeCommand(new ResumeContext(Optional.of("019f9072-abc"),
-                Optional.empty(), Path.of("/repo"), Optional.of(new SshRemote("host", "/r")), Optional.empty())
+                Optional.empty(), Path.of("/repo").toAbsolutePath(), Optional.of(new SshRemote("host", "/r")), Optional.empty())
                 .withWorkflowAccess(ACCESS)).supported());
     }
 }

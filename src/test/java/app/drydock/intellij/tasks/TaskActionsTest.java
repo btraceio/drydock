@@ -160,9 +160,9 @@ class TaskActionsTest {
 
     @Test
     void lockedAndOpenWorktreesAreNeverRemovalTargets() {
-        IdleWorktree removable = new IdleWorktree(Path.of("/wt/old"), "old", Optional.empty(), false, false);
-        IdleWorktree locked = new IdleWorktree(Path.of("/wt/held"), "held", Optional.empty(), true, false);
-        IdleWorktree open = new IdleWorktree(Path.of("/wt/open"), "open", Optional.empty(), false, true);
+        IdleWorktree removable = new IdleWorktree(Path.of("/wt/old").toAbsolutePath(), "old", Optional.empty(), false, false);
+        IdleWorktree locked = new IdleWorktree(Path.of("/wt/held").toAbsolutePath(), "held", Optional.empty(), true, false);
+        IdleWorktree open = new IdleWorktree(Path.of("/wt/open").toAbsolutePath(), "open", Optional.empty(), false, true);
 
         assertEquals(List.of(removable), TaskActions.removable(removable));
         assertEquals(List.of(), TaskActions.removable(locked));
@@ -171,8 +171,8 @@ class TaskActionsTest {
 
     @Test
     void multiSelectionRemovesEverySelectedWorktreeOnce() {
-        IdleWorktree first = new IdleWorktree(Path.of("/wt/first"), "first", Optional.empty(), false, false);
-        IdleWorktree second = new IdleWorktree(Path.of("/wt/second"), "second", Optional.empty(), false, false);
+        IdleWorktree first = new IdleWorktree(Path.of("/wt/first").toAbsolutePath(), "first", Optional.empty(), false, false);
+        IdleWorktree second = new IdleWorktree(Path.of("/wt/second").toAbsolutePath(), "second", Optional.empty(), false, false);
 
         assertEquals(List.of(first, second), TaskActions.removable(List.of(first, second)));
         assertEquals("Remove 2 inactive worktrees? This permanently deletes their folders and discards any "
@@ -185,7 +185,7 @@ class TaskActionsTest {
 
     @Test
     void mixedSelectionDoesNotSilentlyRemoveOnlyItsWorktreeRows() {
-        IdleWorktree worktree = new IdleWorktree(Path.of("/wt/first"), "first", Optional.empty(), false, false);
+        IdleWorktree worktree = new IdleWorktree(Path.of("/wt/first").toAbsolutePath(), "first", Optional.empty(), false, false);
 
         assertEquals(List.of(), TaskActions.removable(List.of(worktree, new ListProblem("broken"))));
     }
@@ -222,8 +222,8 @@ class TaskActionsTest {
         Set<AnAction> expected = new HashSet<>(actions.values());
         expected.removeAll(menuOnly);
         assertEquals(expected, Set.copyOf(toolbar), "every action but the menu-only ones, and no other");
-        assertTrue(Collections.disjoint(menuOnly, toolbar), "the babysitting commands are not toolbar buttons");
-        assertEquals(Set.of(TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
+        assertTrue(Collections.disjoint(menuOnly, toolbar), "the pull-request commands are not toolbar buttons");
+        assertEquals(Set.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
                 TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED),
                 TaskActions.MENU_ONLY);
         assertTrue(actions.keySet().containsAll(TaskActions.MENU_ONLY), "menu-only still means TaskActions owns it");
@@ -253,10 +253,10 @@ class TaskActionsTest {
                         new app.drydock.tasks.TaskState.TaskView(app.drydock.tasks.TaskId.of("fix-alloc-k3f9"),
                                 app.drydock.tasks.TaskState.Presentation.READY, List.of(), List.of()),
                         "Fix the thing", RepositoryId.newId(), Optional.empty(), false, List.of()),
-                new PullRequestRow(Path.of("/repo"), new OpenPullRequest(7, "Fix the thing", "pr-7", "main",
+                new PullRequestRow(Path.of("/repo").toAbsolutePath(), new OpenPullRequest(7, "Fix the thing", "pr-7", "main",
                         false, Optional.empty(), Optional.empty())),
                 row(true, new TaskPlacement.Here()));
-        IdleWorktree worktree = new IdleWorktree(Path.of("/wt/fix"), "fix", Optional.empty(), false, false);
+        IdleWorktree worktree = new IdleWorktree(Path.of("/wt/fix").toAbsolutePath(), "fix", Optional.empty(), false, false);
         // The babysitting rows: a session with an open branch PR (Babysit),
         // both sides of an active engagement (Stop, Go to Babysitter), and a
         // stopped-pairing babysitter (Go to Watched Session — an active one
@@ -278,24 +278,24 @@ class TaskActionsTest {
                 withBabysit(babysitter, engagement.get(babysitter.session().id())),
                 withBabysit(babysitter, ended),
                 pullRequest(Optional.of("https://github.com/DataDog/repo/pull/7")),
-                new PullRequestRow(Path.of("/repo"), new OpenPullRequest(8, "Conflicts", "pr-8", "main",
+                new PullRequestRow(Path.of("/repo").toAbsolutePath(), new OpenPullRequest(8, "Conflicts", "pr-8", "main",
                         false, Optional.empty(), Optional.empty(), true)),
                 issue(Optional.of("https://github.com/DataDog/repo/issues/9")),
-                new JiraIssueRow(Path.of("/repo"), new JiraIssue("PROJ-9", "Fix the thing",
+                new JiraIssueRow(Path.of("/repo").toAbsolutePath(), new JiraIssue("PROJ-9", "Fix the thing",
                         "https://acme.atlassian.net/browse/PROJ-9", List.of(), Optional.of(Instant.EPOCH))),
-                new JiraGroupRow(Path.of("/repo"), new JiraGroup("g-sprint", "Sprint", "project = DRY"),
+                new JiraGroupRow(Path.of("/repo").toAbsolutePath(), new JiraGroup("g-sprint", "Sprint", "project = DRY"),
                         List.of(new Placeholder("No issues"))),
-                new TaskNode.PrGroupRow(Path.of("/repo"), new PrGroup("pg-prof", "Profiling", "comp: profiling"),
+                new TaskNode.PrGroupRow(Path.of("/repo").toAbsolutePath(), new PrGroup("pg-prof", "Profiling", "comp: profiling"),
                         List.of(new Placeholder(TaskTreeModel.NO_PULL_REQUESTS))),
-                new TaskNode.AllPullRequestsRow(Path.of("/repo"),
+                new TaskNode.AllPullRequestsRow(Path.of("/repo").toAbsolutePath(),
                         List.of(new Placeholder(TaskTreeModel.NO_PULL_REQUESTS))),
                 worktree,
                 new StaleWorktrees(List.of(worktree)),
-                new WorktreeGroup(Path.of("/wt/fix"), "fix", List.of()),
+                new WorktreeGroup(Path.of("/wt/fix").toAbsolutePath(), "fix", List.of()),
                 // The Branches rows: free and held, so their start items count as used.
-                new TaskNode.BranchRow(Path.of("/repo"), BranchRef.local("feature/login"), "feature/login"),
-                new TaskNode.BranchRow(Path.of("/repo"),
-                        new BranchRef("feature/held", false, Optional.of(Path.of("/wt/held")), false, false),
+                new TaskNode.BranchRow(Path.of("/repo").toAbsolutePath(), BranchRef.local("feature/login"), "feature/login"),
+                new TaskNode.BranchRow(Path.of("/repo").toAbsolutePath(),
+                        new BranchRef("feature/held", false, Optional.of(Path.of("/wt/held").toAbsolutePath()), false, false),
                         "feature/held"),
                 new Section(SectionKind.ISSUES, List.of(issue(Optional.empty()))),
                 new Section(SectionKind.PULL_REQUESTS, List.of(pullRequest(Optional.empty()))),
@@ -306,23 +306,23 @@ class TaskActionsTest {
         }
         // The bulk-removal entry only a multi-selection offers.
         TaskMenu.sections(worktree, List.of(worktree,
-                new IdleWorktree(Path.of("/wt/other"), "other", Optional.empty(), false, false)), transfer)
+                new IdleWorktree(Path.of("/wt/other").toAbsolutePath(), "other", Optional.empty(), false, false)), transfer)
                 .forEach(used::addAll);
         return used;
     }
 
     private static IssueRow issue(Optional<String> url) {
-        return new IssueRow(Path.of("/repo"), new OpenIssue(9, "Fix the thing", url, List.of(), List.of(),
+        return new IssueRow(Path.of("/repo").toAbsolutePath(), new OpenIssue(9, "Fix the thing", url, List.of(), List.of(),
                 Optional.of(Instant.EPOCH)));
     }
 
     private static PullRequestRow pullRequest(Optional<String> url) {
-        return new PullRequestRow(Path.of("/repo"), new OpenPullRequest(7, "Speed the suite", "pr-7", "main",
+        return new PullRequestRow(Path.of("/repo").toAbsolutePath(), new OpenPullRequest(7, "Speed the suite", "pr-7", "main",
                 false, Optional.empty(), url));
     }
 
     private static ProjectRow project(IdleWorktree... inactive) {
-        return new ProjectRow(SharedProject.local(RepositoryId.newId(), Path.of("/repo"), "repo", Instant.EPOCH),
+        return new ProjectRow(SharedProject.local(RepositoryId.newId(), Path.of("/repo").toAbsolutePath(), "repo", Instant.EPOCH),
                 false, false, List.of(), List.of(inactive), 0);
     }
 
@@ -346,7 +346,7 @@ class TaskActionsTest {
     private static TaskNode.TaskRow row(boolean running, TaskPlacement placement) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Task", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH).status(SessionStatus.INACTIVE).build();
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH).status(SessionStatus.INACTIVE).build();
         return new TaskNode.TaskRow(session, Optional.empty(), running, Optional.empty(), placement, false, false);
     }
 }

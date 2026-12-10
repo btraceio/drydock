@@ -352,8 +352,11 @@ public final class PullRequestReview {
         ProgressManager.getInstance().run(new Task.Backgroundable(from, "Starting sphinx review…", false) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
+                // Armed before the write, so the turn the command starts is seen from its first BUSY.
+                SphinxFindingsRelay.arm(running.id());
                 PromptOutcome outcome = AgentExecutionRegistry.getInstance().submitPrompt(running.id(), prompt);
                 if (outcome != PromptOutcome.DELIVERED) {
+                    SphinxFindingsRelay.disarm(running.id());
                     ApplicationManager.getApplication().invokeLater(
                             () -> Messages.showWarningDialog(from,
                                     "Could not send the sphinx review command to the session on "

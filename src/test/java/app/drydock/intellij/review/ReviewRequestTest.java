@@ -61,7 +61,7 @@ class ReviewRequestTest {
 
     private final List<String> prompts = new ArrayList<>();
     private final ReviewScope scope = new ReviewScopeRegistry().mint(ReviewScopeRegistry.spec(
-            ReviewScope.Kind.BRANCH, Path.of("/repo"), Optional.empty(), "main", "feat",
+            ReviewScope.Kind.BRANCH, Path.of("/repo").toAbsolutePath(), Optional.empty(), "main", "feat",
             Optional.empty(), Optional.empty()));
 
     private ReviewRequest request(CompletableFuture<?> init, Optional<ScopeSource> source,
@@ -223,7 +223,7 @@ class ReviewRequestTest {
 
     private WorkflowMaterializer materializer() {
         LocalWorkflowMaterializer local = new LocalWorkflowMaterializer(tmp.resolve("staging"), "s1",
-                ResourceManifestJournal.open(tmp.resolve("journal")), Path.of("/mnt"), generation::get, Runnable::run);
+                ResourceManifestJournal.open(tmp.resolve("journal")), Path.of("/mnt").toAbsolutePath(), generation::get, Runnable::run);
         return (request, cancellation) -> {
             materializations++;
             return local.materialize(request, cancellation).thenApply(result -> {
@@ -251,7 +251,7 @@ class ReviewRequestTest {
     }
 
     private static ReviewIntent intent(ManagedAgentSession s, ReviewTour.Kind kind) {
-        return ReviewIntent.local(s.repositoryId(), new ReviewIntent.Local(Path.of("/repo")),
+        return ReviewIntent.local(s.repositoryId(), new ReviewIntent.Local(Path.of("/repo").toAbsolutePath()),
                 Optional.of(s.id()), ReviewIntent.Origin.WORKBENCH, kind);
     }
 
@@ -348,7 +348,7 @@ class ReviewRequestTest {
     private static ManagedAgentSession session(AgentKind kind) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Task", AgentBinding.unlaunched(kind, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/repo")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
     }
 }

@@ -1,5 +1,7 @@
 package app.drydock.git;
 
+import app.drydock.process.ExecutableNames;
+
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,7 +40,7 @@ public final class GhExecutableLocator {
         if (path != null) {
             for (String directory : path.split(Pattern.quote(File.pathSeparator))) {
                 if (!directory.isBlank()) {
-                    candidates.add(Path.of(directory).resolve("gh"));
+                    candidates.addAll(ExecutableNames.candidates(Path.of(directory), "gh"));
                 }
             }
         }

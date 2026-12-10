@@ -1,6 +1,8 @@
 package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.testing.FakeProgram;
+import app.drydock.testing.Hosts;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Disposer;
@@ -38,9 +40,20 @@ import java.util.function.BooleanSupplier;
  */
 public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
 
+    /**
+     * Under Windows' ConPTY a console child that has not enabled VT input
+     * reads cooked input, so the bracketed-paste markers never reach this
+     * Java fake as bytes. A real agent TUI enables VT input; whether it then
+     * sees the paste is unverified on Windows, and this fake cannot show it.
+     */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest()
+                && !(Hosts.windows() && "testAPromptReachesARunningAgentAsOneSubmittedBracketedPaste".equals(getName()));
+    }
+
     /** Prints a replay-sized numbered payload, then idles: a stand-in agent. */
-    private static final List<String> STREAMING = List.of("/bin/sh", "-c",
-            "i=0; while [ $i -lt 3000 ]; do i=$((i+1)); printf 'LINE %06d\\n' $i; done; sleep 30");
+    private static final List<String> STREAMING = FakeProgram.steps("lines=3000", "sleep=30");
 
     /** What the starting window's session service would be told. */
     private record Ended(ManagedSessionId id, boolean stopRequested, Integer exitCode) {
@@ -207,7 +220,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
 
     /** The end's delivery consumes its requested-end mark, so it can never steer a later end. */
     public void testARequestedClientEndMarkIsConsumedByTheEndDelivery() throws Exception {
-        start(List.of("/bin/sh", "-c", "sleep 30"));
+        start(FakeProgram.command("sleep", "30"));
 
         registry.remoteClientEnds().beginClose(id);
         assertTrue(registry.remoteClientEnds().requestedEnd(id).isPresent());
@@ -223,9 +236,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
         Path pidFile = Files.createTempFile("drydock-agent-child", ".pid");
         long childPid = -1;
         try {
-            start(List.of("/bin/sh", "-c",
-                    "sleep 30 & child=$!; printf '%s' \"$child\" > \"$1\"; wait",
-                    "drydock-test", pidFile.toString()));
+            start(FakeProgram.steps("child-pid=" + pidFile));
             waitFor(() -> {
                 try {
                     return Files.size(pidFile) > 0;
@@ -249,7 +260,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     }
 
     public void testShowingAFinishedAgentAttachesNoInput() throws Exception {
-        AgentExecution execution = start(List.of("/bin/sh", "-c", "printf done"));
+        AgentExecution execution = start(FakeProgram.steps("print=done"));
         waitFor(() -> !registry.isRunning(id));
 
         registry.moveTo(id, getProject());
@@ -264,8 +275,8 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
         // Two separate writes: red is switched on in the first, the text it
         // colours arrives in the second. The console must not reset or
         // recolour output between chunks.
-        AgentExecution execution = start(List.of("/bin/sh", "-c",
-                "printf 'ab\\033[31mc'; sleep 0.5; printf 'de\\033[0m\\n'; sleep 30"));
+        AgentExecution execution = start(FakeProgram.steps(
+                "print=ab\\e[31mc", "sleep=0.5", "print=de\\e[0m\\n", "sleep=30"));
         TerminalExecutionConsole console = execution.console().orElseThrow();
         waitFor(() -> text(console).contains("abcde"));
 
@@ -277,7 +288,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     }
 
     public void testBareCarriageReturnRemainsATerminalCursorControl() throws Exception {
-        AgentExecution execution = start(List.of("/bin/sh", "-c", "printf 'ABCDE\\rZ'; sleep 30"));
+        AgentExecution execution = start(FakeProgram.steps("print=ABCDE\\rZ", "sleep=30"));
         TerminalExecutionConsole console = execution.console().orElseThrow();
 
         waitFor(() -> text(console).contains("ZBCDE"));
@@ -298,7 +309,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     public void testAnAgentThatEndedWhileNotShownCannotBeShown() throws Exception {
         // Long enough to end only after the release below, even on a loaded
         // runner: an agent that ends while shown is kept for its transcript.
-        start(List.of("/bin/sh", "-c", "sleep 1"));
+        start(FakeProgram.command("sleep", "1"));
         registry.release(id);
         waitFor(() -> !ended.isEmpty());
 
@@ -335,7 +346,7 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
     }
 
     public void testANaturalExitIsReportedOnceAsNotRequested() throws Exception {
-        start(List.of("/bin/sh", "-c", "exit 3"));
+        start(FakeProgram.steps("exit=3"));
 
         waitFor(() -> !ended.isEmpty());
         Thread.sleep(200);
@@ -346,15 +357,10 @@ public class AgentExecutionRegistryPlatformTest extends BasePlatformTestCase {
      * Echoes each input line as {@code GOT[line]} until EOF, then idles. The
      * bracketed-paste markers are removed first, so the echo is the prompt.
      */
-    private static final List<String> READS_A_LINE = List.of("/bin/sh", "-c",
-            "while read line; do line=$(printf '%s' \"$line\" | tr -d '\\033' | sed 's/\\[20[01]~//g');"
-                    + " printf 'GOT[%s]\\n' \"$line\"; done; sleep 30");
+    private static final List<String> READS_A_LINE = FakeProgram.steps("echo-lines", "sleep=30");
 
     public void testAPromptReachesARunningAgentAsOneSubmittedBracketedPaste() throws Exception {
-        AgentExecution execution = start(List.of("/bin/sh", "-c",
-                "read line; case \"$line\" in"
-                        + " \"$(printf '\\033[200~')hello review$(printf '\\033[201~')\") printf 'PASTED[ok]\\n';;"
-                        + " *) printf 'RAW[other]\\n';; esac; sleep 30"));
+        AgentExecution execution = start(FakeProgram.steps("paste-check=hello review", "sleep=30"));
 
         assertEquals(PromptOutcome.DELIVERED, registry.submitPrompt(id, "hello review"));
 

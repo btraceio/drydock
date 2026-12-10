@@ -6,6 +6,7 @@ import app.drydock.domain.SshRemote;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,7 +41,8 @@ class SharedProjectsFileTest {
     }
 
     private static SharedProject local(String root) {
-        return SharedProject.local(RepositoryId.newId(), Path.of(root), Path.of(root).getFileName().toString(), ADDED);
+        return SharedProject.local(RepositoryId.newId(), Path.of(root).toAbsolutePath(), Path.of(root).getFileName().toString(),
+                ADDED);
     }
 
     private static List<SharedProject> append(List<SharedProject> list, SharedProject project) {
@@ -104,17 +106,17 @@ class SharedProjectsFileTest {
     @Test
     void malformedEntryIsSkippedOthersKept() throws Exception {
         String id = RepositoryId.newId().toString();
-        Files.writeString(file(), """
+        Files.writeString(file(), hostRoots("""
                 {"schemaVersion":1,"projects":[
                   {"id":"%s","root":"/w/good","displayName":"good","addedAt":"2026-10-19T10:00:00Z"},
                   {"id":"%s","displayName":"no root","addedAt":"2026-10-19T10:00:00Z"}
-                ]}""".formatted(id, RepositoryId.newId()), StandardCharsets.UTF_8);
+                ]}""".formatted(id, RepositoryId.newId())), StandardCharsets.UTF_8);
 
         SharedProjectsFile.Snapshot snapshot = new SharedProjectsFile(file()).read();
 
         assertFalse(snapshot.malformed());
         assertEquals(1, snapshot.projects().size());
-        assertEquals(Path.of("/w/good"), snapshot.projects().get(0).root());
+        assertEquals(Path.of("/w/good").toAbsolutePath(), snapshot.projects().get(0).root());
         assertTrue(snapshot.problem().isPresent(), "a skipped entry is a problem worth showing");
     }
 
@@ -122,11 +124,11 @@ class SharedProjectsFileTest {
     void fileWithAnUndecodableEntryIsShownButNeverRewritten() throws Exception {
         // A hand-added entry missing "addedAt": the next Add in either tool
         // used to rewrite the list without it, losing it for good.
-        Files.writeString(file(), """
+        Files.writeString(file(), hostRoots("""
                 {"schemaVersion":1,"projects":[
                   {"id":"%s","root":"/w/good","displayName":"good","addedAt":"2026-10-19T10:00:00Z"},
                   {"id":"%s","root":"/w/hand-added","displayName":"hand-added"}
-                ]}""".formatted(RepositoryId.newId(), RepositoryId.newId()), StandardCharsets.UTF_8);
+                ]}""".formatted(RepositoryId.newId(), RepositoryId.newId())), StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(file());
         SharedProjectsFile shared = new SharedProjectsFile(file());
 
@@ -140,10 +142,10 @@ class SharedProjectsFileTest {
     @Test
     void fileFromANewerSchemaIsShownButNeverRewritten() throws Exception {
         String id = RepositoryId.newId().toString();
-        Files.writeString(file(), """
+        Files.writeString(file(), hostRoots("""
                 {"schemaVersion":2,"projects":[
                   {"id":"%s","root":"/w/a","displayName":"a","addedAt":"2026-10-19T10:00:00Z","pinned":true}
-                ]}""".formatted(id), StandardCharsets.UTF_8);
+                ]}""".formatted(id)), StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(file());
         SharedProjectsFile shared = new SharedProjectsFile(file());
 
@@ -260,5 +262,15 @@ class SharedProjectsFileTest {
         shared.update(list -> append(append(list, first), local("/w/same")));
 
         assertEquals(List.of(first), shared.read().projects());
+    }
+
+    /**
+     * {@code json} with each {@code "root":"/w/...} spelled as this host's
+     * absolute path, JSON-escaped: a drive-less {@code /w} is not absolute
+     * on Windows, so the codec would rightly skip it there.
+     */
+    private static String hostRoots(String json) {
+        String w = Path.of("/w").toAbsolutePath() + File.separator;
+        return json.replace("\"root\":\"/w/", "\"root\":\"" + w.replace("\\", "\\\\"));
     }
 }

@@ -2,6 +2,7 @@ package app.drydock.tasks;
 
 import app.drydock.agent.api.AgentKind;
 import app.drydock.domain.RepositoryId;
+import app.drydock.testing.FakeProgram;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -60,7 +61,13 @@ public final class TaskStoreProcessFixture {
 
         /** The child's merged stdout/stderr log lines so far. */
         public List<String> lines() throws IOException {
-            return Files.isRegularFile(log) ? Files.readAllLines(log, StandardCharsets.UTF_8) : List.of();
+            // Without the JVM launcher's own notices, which share the log
+            // (stderr is merged) and are not the child's output.
+            return Files.isRegularFile(log)
+                    ? Files.readAllLines(log, StandardCharsets.UTF_8).stream()
+                            .filter(line -> !FakeProgram.isJvmNotice(line))
+                            .toList()
+                    : List.of();
         }
 
         /** Run to completion within the bound; expiry destroys the child and fails distinctly. */

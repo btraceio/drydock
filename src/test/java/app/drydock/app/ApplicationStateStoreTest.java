@@ -195,7 +195,7 @@ class ApplicationStateStoreTest {
         return new ManagedAgentSession(
                 ManagedSessionId.newId(), RepositoryId.newId(), displayName,
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, now, now, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }

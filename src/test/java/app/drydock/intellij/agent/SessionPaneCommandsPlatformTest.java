@@ -10,6 +10,7 @@ import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.domain.WorkspaceBoxBinding;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.testing.FakeProgram;
 
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -83,13 +84,13 @@ public class SessionPaneCommandsPlatformTest extends BasePlatformTestCase {
     private static ManagedAgentSession session(SessionStatus status, Optional<WorkspaceBoxBinding> box) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "Pane commands",
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/pane-commands")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/pane-commands").toAbsolutePath()), Instant.EPOCH)
                 .status(status).workspaceBox(box).build();
     }
 
     private AgentExecution start(Project hostProject) throws Exception {
         var started = registry.startArgv(id, Path.of(System.getProperty("java.io.tmpdir")),
-                List.of("/bin/sh", "-c", "sleep 30"), hostProject, owner);
+                FakeProgram.command("sleep", "30"), hostProject, owner);
         waitFor(started::isDone);
         return started.get(1, TimeUnit.SECONDS);
     }
