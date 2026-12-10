@@ -655,14 +655,21 @@ public final class TaskTreeModel {
                 .filter(task -> matches(itemFilter, task))
                 .toList();
         if (!visibleTasks.isEmpty()) {
-            List<TaskRow> active = visibleTasks.stream().filter(TaskRow::running).toList();
-            List<TaskRow> inactive = visibleTasks.stream().filter(task -> !task.running()).toList();
+            // A review flow's own sessions go under Reviews, last: they come and go with every
+            // review and would otherwise sit among the sessions a human is working in.
+            List<TaskRow> reviews = visibleTasks.stream().filter(task -> task.session().reviewSession()).toList();
+            List<TaskRow> working = visibleTasks.stream().filter(task -> !task.session().reviewSession()).toList();
+            List<TaskRow> active = working.stream().filter(TaskRow::running).toList();
+            List<TaskRow> inactive = working.stream().filter(task -> !task.running()).toList();
             List<TaskNode> sessionChildren = new ArrayList<>();
             if (!active.isEmpty() && !inactive.isEmpty()) {
                 sessionChildren.add(new Section(SectionKind.ACTIVE, groupedByWorktree(active)));
                 sessionChildren.add(new Section(SectionKind.INACTIVE, groupedByWorktree(inactive)));
             } else {
-                sessionChildren.addAll(groupedByWorktree(visibleTasks));
+                sessionChildren.addAll(groupedByWorktree(working));
+            }
+            if (!reviews.isEmpty()) {
+                sessionChildren.add(new Section(SectionKind.REVIEWS, groupedByWorktree(reviews)));
             }
             children.add(new Section(SectionKind.SESSIONS, sessionChildren));
         }

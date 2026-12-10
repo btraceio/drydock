@@ -347,7 +347,7 @@ static void restoreExpansions(DefaultMutableTreeNode node, TreePath path, Path p
         case WorktreeGroup ignored -> true;
         case StaleWorktrees ignored -> true;
         case Section section -> switch (section.kind()) {
-            case SESSIONS, ACTIVE, INACTIVE -> true;
+            case SESSIONS, ACTIVE, INACTIVE, REVIEWS -> true;
             case WORKTREES -> root != null
                     && expansions.requested(SectionKind.WORKTREES).contains(root);
             case BRANCHES -> root != null

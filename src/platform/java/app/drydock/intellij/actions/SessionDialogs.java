@@ -425,12 +425,28 @@ public final class SessionDialogs {
             Optional<String> model, Optional<ModelTiers> tiers, PreparedSessionCallback preparedSession,
             List<TaskLaunchBinding> bindings, Optional<WorkspaceBoxBinding> workspaceBox,
             Optional<PullRequestTarget> targetPullRequest, boolean eval) {
+        return launchSession(project, workingDirectory, repositoryRoot, kind, displayName, mode, prompt, freshWindow,
+                model, tiers, preparedSession, bindings, workspaceBox, targetPullRequest, eval, false);
+    }
+
+    /**
+     * As the eval overload; {@code review} marks the session as launched by a review flow
+     * ({@link ManagedAgentSession#reviewSession()}). Like the target, the mark is part of the
+     * prepared metadata the launch persists, so the task tree never shows the row unmarked.
+     */
+    public static CompletableFuture<ManagedAgentSession> launchSession(Project project, Path workingDirectory,
+            Path repositoryRoot, AgentKind kind, String displayName, SessionMode mode,
+            Function<ManagedAgentSession, CompletableFuture<Optional<String>>> prompt, boolean freshWindow,
+            Optional<String> model, Optional<ModelTiers> tiers, PreparedSessionCallback preparedSession,
+            List<TaskLaunchBinding> bindings, Optional<WorkspaceBoxBinding> workspaceBox,
+            Optional<PullRequestTarget> targetPullRequest, boolean eval, boolean review) {
         Objects.requireNonNull(targetPullRequest, "targetPullRequest");
         Objects.requireNonNull(bindings, "bindings");
         Objects.requireNonNull(workspaceBox, "workspaceBox");
         CompletableFuture<ManagedAgentSession> chain = DrydockStartupActivity.sessions(project)
                 .prepareSession(workingDirectory, repositoryRoot, kind, displayName, mode, workspaceBox)
-                .thenApply(session -> session.toBuilder().targetPullRequest(targetPullRequest).evalMode(eval).build())
+                .thenApply(session -> session.toBuilder().targetPullRequest(targetPullRequest).evalMode(eval)
+                        .reviewSession(review).build())
                 .thenApply(session -> preparedSessionNotified(preparedSession, session));
         for (TaskLaunchBinding binding : bindings) {
             chain = chain.thenCompose(session -> bindingBound(binding, session));

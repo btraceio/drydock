@@ -24,6 +24,8 @@ public sealed interface TaskNode {
         SESSIONS("Sessions"),
         ACTIVE("Active"),
         INACTIVE("Inactive"),
+        /** Under Sessions: the sessions a review flow launched, kept apart from the ones a human works in. */
+        REVIEWS("Reviews"),
         WORKTREES("Worktrees"),
         BRANCHES("Branches"),
         ISSUES("Issues"),

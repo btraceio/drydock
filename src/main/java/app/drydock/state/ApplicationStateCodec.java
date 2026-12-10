@@ -390,6 +390,10 @@ public final class ApplicationStateCodec {
         if (session.purpose() != SessionPurpose.ORDINARY) {
             obj.put("purpose", new JsonString(session.purpose().persistedName()));
         }
+        // Written only when set, like purpose: every other row keeps its previous byte shape.
+        if (session.reviewSession()) {
+            obj.put("reviewSession", new JsonBoolean(true));
+        }
         session.workspaceBox().ifPresent(binding -> {
             JsonObject box = JsonObject.empty();
             box.put("name", new JsonString(binding.boxName()));
@@ -813,6 +817,9 @@ public final class ApplicationStateCodec {
             SessionPurpose purpose = optionalString(obj, "purpose")
                     .flatMap(SessionPurpose::fromPersisted)
                     .orElse(SessionPurpose.ORDINARY);
+            // Lenient like flagged: a session persisted before this member
+            // existed was not marked as a review's. No schema bump.
+            boolean reviewSession = obj.get("reviewSession") instanceof JsonBoolean rs && rs.value();
             // Lenient like remoteFromJson (the member, not the row): absent,
             // malformed, or an invalid binding decodes to empty — a local
             // row — rather than failing the whole state file.
@@ -826,7 +833,7 @@ public final class ApplicationStateCodec {
                     PrLink.fromPersisted(prState, prNumber), namePinned, forkedFrom, evalMode, workflowId,
                     startedWithTask, flagged, workspaceBox,
                     optionalString(obj, "targetPullRequest").map(PullRequestTarget::fromUrl),
-                    purpose);
+                    purpose, reviewSession);
         } catch (IllegalArgumentException | DateTimeException e) {
             throw new StateDecodeException("Malformed session entry: " + e.getMessage());
         }

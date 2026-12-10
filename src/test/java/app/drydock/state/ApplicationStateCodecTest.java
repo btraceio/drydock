@@ -1150,6 +1150,27 @@ class ApplicationStateCodecTest {
     }
 
     @Test
+    void aReviewSessionRoundTripsAndOnlyItCarriesTheMember() {
+        ManagedAgentSession ordinary = new ManagedAgentSession(ManagedSessionId.newId(),
+                RepositoryId.newId(), "test-session",
+                new AgentBinding(AgentKind.CLAUDE, java.util.Optional.empty(), java.util.Optional.empty()),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
+                SessionStatus.INACTIVE, Instant.parse("2026-08-28T10:00:00Z"),
+                Instant.parse("2026-08-28T10:00:00Z"), java.util.Optional.empty(),
+                PrLink.none(), false, java.util.Optional.empty());
+        ManagedAgentSession review = ordinary.toBuilder().id(ManagedSessionId.newId()).reviewSession(true).build();
+
+        ApplicationState state = new ApplicationState(List.of(), List.of(ordinary, review), List.of(),
+                WorkspaceUiState.empty(), List.of());
+        JsonValue json = ApplicationStateCodec.toJson(state);
+        ApplicationState decoded = ApplicationStateCodec.fromJson(json);
+        assertFalse(decoded.sessions().get(0).reviewSession());
+        assertTrue(decoded.sessions().get(1).reviewSession());
+        // An ordinary row keeps the byte shape it had before the member existed.
+        assertEquals(1, json.toString().split("reviewSession", -1).length - 1);
+    }
+
+    @Test
     void aStateWithoutWorkflowsDecodesToAnEmptyList() {
         // Old state written before workflows existed has no "workflows" member;
         // it must decode to an empty list, not fail.

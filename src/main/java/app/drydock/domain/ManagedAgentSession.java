@@ -95,6 +95,15 @@ import java.util.Optional;
  * are. The marker names the row's <em>purpose</em>, never its identity: the
  * display name is chosen for humans and is not the key.</p>
  *
+ * <p>{@link #reviewSession()} records that the session was launched by a
+ * review flow, for the review alone: the task tree lists such sessions under
+ * their own node, apart from the sessions a human is working in. Set once,
+ * with the rest of the prepared metadata the launch persists. It is not a
+ * {@link SessionPurpose}: a marked purpose changes how a row is launched,
+ * bound and ended, and a review session is an ordinary session in all of
+ * those. Rows persisted before the marker existed decode as {@code false},
+ * so a review started by an older build stays among the ordinary sessions.</p>
+ *
  * <p>{@link #workspaceBox()} names the Datadog workspace box this session
  * runs on, and is empty for every local session — a row is <em>remote</em>
  * iff the binding is present. The binding is the row's only remote truth, so
@@ -124,7 +133,8 @@ public record ManagedAgentSession(
         boolean flagged,
         Optional<WorkspaceBoxBinding> workspaceBox,
         Optional<PullRequestTarget> targetPullRequest,
-        SessionPurpose purpose
+        SessionPurpose purpose,
+        boolean reviewSession
 ) {
 
     /**
@@ -203,6 +213,23 @@ public record ManagedAgentSession(
         this(id, repositoryId, displayName, binding, workspace, status, createdAt, lastOpenedAt, lastExitCode,
                 pr, namePinned, forkedFrom, evalMode, workflowId, startedWithTask, flagged, workspaceBox,
                 Optional.empty());
+    }
+
+    /**
+     * As the canonical constructor with {@code reviewSession = false} — the
+     * signature every construction site used before review sessions were
+     * marked. A session built this way was not launched for a review.
+     */
+    public ManagedAgentSession(ManagedSessionId id, RepositoryId repositoryId, String displayName,
+                               AgentBinding binding, SessionWorkspace workspace, SessionStatus status,
+                               Instant createdAt, Instant lastOpenedAt, Optional<Integer> lastExitCode,
+                               PrLink pr, boolean namePinned, Optional<ManagedSessionId> forkedFrom,
+                               boolean evalMode, Optional<WorkflowId> workflowId, boolean startedWithTask,
+                               boolean flagged, Optional<WorkspaceBoxBinding> workspaceBox,
+                               Optional<PullRequestTarget> targetPullRequest, SessionPurpose purpose) {
+        this(id, repositoryId, displayName, binding, workspace, status, createdAt, lastOpenedAt, lastExitCode,
+                pr, namePinned, forkedFrom, evalMode, workflowId, startedWithTask, flagged, workspaceBox,
+                targetPullRequest, purpose, false);
     }
 
     /**
@@ -420,6 +447,11 @@ public record ManagedAgentSession(
         return toBuilder().flagged(newFlagged).build();
     }
 
+    /** Set once, when a review flow prepares the row; see {@link #reviewSession()}. */
+    public ManagedAgentSession withReviewSession(boolean newReviewSession) {
+        return toBuilder().reviewSession(newReviewSession).build();
+    }
+
     /** Set once, when the row is created; a Q&A row never becomes an ordinary one in place. */
     public ManagedAgentSession withPurpose(SessionPurpose newPurpose) {
         return toBuilder().purpose(newPurpose).build();
@@ -451,6 +483,7 @@ public record ManagedAgentSession(
         private Optional<WorkspaceBoxBinding> workspaceBox;
         private Optional<PullRequestTarget> targetPullRequest;
         private SessionPurpose purpose;
+        private boolean reviewSession;
 
         private Builder(ManagedAgentSession from) {
             this.id = from.id;
@@ -472,6 +505,7 @@ public record ManagedAgentSession(
             this.workspaceBox = from.workspaceBox;
             this.targetPullRequest = from.targetPullRequest;
             this.purpose = from.purpose;
+            this.reviewSession = from.reviewSession;
         }
 
         /**
@@ -501,6 +535,7 @@ public record ManagedAgentSession(
             this.workspaceBox = Optional.empty();
             this.targetPullRequest = Optional.empty();
             this.purpose = SessionPurpose.ORDINARY;
+            this.reviewSession = false;
         }
 
         public Builder id(ManagedSessionId value) {
@@ -604,10 +639,15 @@ public record ManagedAgentSession(
             return this;
         }
 
+        public Builder reviewSession(boolean value) {
+            this.reviewSession = value;
+            return this;
+        }
+
         public ManagedAgentSession build() {
             return new ManagedAgentSession(id, repositoryId, displayName, binding, workspace, status,
                     createdAt, lastOpenedAt, lastExitCode, pr, namePinned, forkedFrom, evalMode, workflowId,
-                    startedWithTask, flagged, workspaceBox, targetPullRequest, purpose);
+                    startedWithTask, flagged, workspaceBox, targetPullRequest, purpose, reviewSession);
         }
     }
 }
