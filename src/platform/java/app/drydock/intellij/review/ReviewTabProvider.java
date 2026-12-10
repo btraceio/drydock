@@ -56,19 +56,9 @@ import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
-import com.intellij.ui.components.JBLabel;
-import com.intellij.ui.components.JBPanel;
-import com.intellij.util.ui.JBUI;
-import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 
-import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JPanel;
-import javax.swing.SwingConstants;
-import javax.swing.border.EmptyBorder;
-import java.awt.BorderLayout;
-import java.awt.FlowLayout;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.System.Logger.Level;
@@ -101,10 +91,10 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
- * The review behind the dedicated Drydock Review window and the review
- * workbench. The window's content is a launcher: the header
- * ({@code <k> / <n> reviewed}), the Open Workbench button, the batched
- * decisions bar and the status placeholder ({@link ReviewTabStatus}). The
+ * The review behind the review workbench. It has no window of its own: one instance per project lives in
+ * {@link ReviewService}, started the first time the workbench or a review
+ * entry point asks for it, and the workbench shows its progress, load status
+ * and outbox. The
  * workbench walks the review's hunks in its flow ({@link ReviewWorkbenchFlow},
  * {@link #hostedFlow}): a queue of hunks and a centre that shows one hunk's
  * diff at a time, decorated by its own inlay layer ({@link ReviewDiffInlays},
@@ -148,17 +138,14 @@ import java.util.function.UnaryOperator;
  * the loading placeholder synchronously and every terminal state replaces
  * it — nothing stays stranded (AC22).</p>
  *
- * <p><strong>Visibility.</strong> The window is available only in projects
- * a Drydock session covers (Q8): see {@link ReviewTabVisibility} and
- * {@link ReviewToolWindowFactory}. No {@code <module>} is declared for the
+ * <p><strong>Coverage.</strong> A project no Drydock session covers shows
+ * the no-session status instead of a review (Q8, {@link ReviewTabVisibility}).
+ * No {@code <module>} is declared for the
  * diff modules — they stay compile-only ({@code kb/find-263-diff-api-internal}).</p>
  */
 final class ReviewTabProvider {
 
     private static final System.Logger SYS_LOG = System.getLogger(ReviewTabProvider.class.getName());
-
-    /** Q15: the pinned window name — the opener (T8) and the descriptor must use this exact string. */
-    static final String TAB_NAME = "Drydock Review";
 
     /**
      * How long a scope's freshly resolved base stands before the next reload
@@ -168,22 +155,15 @@ final class ReviewTabProvider {
      */
     private static final Duration BASE_REFRESH_TTL = Duration.ofSeconds(60);
 
-    /** The window's button into the review workbench. */
-    static final String OPEN_WORKBENCH = "Open Workbench";
-
-    /** The launcher window's body: the review itself is the workbench's. */
-    static final String LAUNCHER_TEXT = "Review the files in the workbench.";
-
     private final Project project;
     private final DrydockPluginService plugin;
 
     /** How an ask-to-fix prompt reaches the bound session (P1 {@link AgentExecutionRegistry#submitPrompt}, blocking: never on the EDT); a test seam. */
     private final BiFunction<ManagedSessionId, String, PromptOutcome> promptSubmitter;
 
-    // ---- assembled in initContent, on the EDT ----
-    private JComponent panel;
-    private JBLabel header;
-    private JBLabel statusLabel;
+    // ---- assembled in start, on the EDT ----
+    /** Whether {@link #start} ran since the last {@link #dispose}. */
+    private boolean started;
     /** The workbench inboxes showing this review (EDT only); the selection actions open their composer. */
     private final List<ReviewWorkbenchInbox> inboxes = new ArrayList<>();
     /** The workbench flows showing this review (EDT only); finding and file targets land on them. */
@@ -193,10 +173,6 @@ final class ReviewTabProvider {
     /** The disposal parent of the content's own listeners and the source-editor marks. */
     private Disposable contentParent;
     private DebounceScheduler debounce;
-    /** The batched-decisions hand-off: pending counts on the left, the one Send on the right. */
-    private JPanel decisionsBar;
-    private JBLabel decisionsLabel;
-    private JButton sendDecisionsButton;
     private boolean sendInFlight;
 
     // ---- wired on the background load, once the backend is ready ----
@@ -228,7 +204,7 @@ final class ReviewTabProvider {
     /**
      * The live provider of a project's Review content, so the Changes link
      * ({@link ReviewTabOpener}) can ask an existing tab to re-run its diff.
-     * Set in {@link #initContent}, cleared in {@link #disposeContent}.
+     * Set in {@link #start}, cleared in {@link #dispose}.
      */
     private static final Key<ReviewTabProvider> LIVE_PROVIDER = Key.create("drydock.review.tabProvider");
 
@@ -251,7 +227,7 @@ final class ReviewTabProvider {
     // ---- the review workbench (spec §3) ----
     /** The workbench panes fed with every state (EDT only). */
     private final List<WorkbenchView> workbenchViews = new ArrayList<>();
-    /** The workbench editors shown every load status (EDT only): the tool window that has the label is hidden. */
+    /** The workbench editors shown every load status (EDT only). */
     private final List<Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>>> statusViews = new ArrayList<>();
     /** The status last rendered, empty once READY (EDT only); a newly attached editor starts from it. */
     private Optional<ReviewWorkbenchEditor.LoadStatus> lastStatus =
@@ -291,7 +267,7 @@ final class ReviewTabProvider {
     /** The latest selected row (a model FileRow or FindingRow); the commands target it. */
     private volatile Object selectionRow;
 
-    /** The production provider, created by {@link ReviewToolWindowFactory}; prompts go through the P1 execution registry. */
+    /** The production provider, created by {@link ReviewService}; prompts go through the P1 execution registry. */
     ReviewTabProvider(Project project) {
         this(project, (sessionId, prompt) -> AgentExecutionRegistry.getInstance().submitPrompt(sessionId, prompt));
     }
@@ -306,55 +282,26 @@ final class ReviewTabProvider {
 
     /**
     /**
-     * The window's whole content: header, tree, status — and the one
-     * reusable editor-area diff plus its inlay layer, disposed with this
-     * content. No splitter, no in-panel preview: the file's diff opens in
-     * the editor area (T6's reusable
-     * tab) and the finding cards render inside it.
+     * Starts the live review (EDT): wires its refresh listeners and runs
+     * the first load. A second call while started does nothing.
      */
-    public @NotNull JComponent initContent() {
-        if (panel != null && !disposed.get()) {
-            return panel; // the platform asked twice for the same content
+    void start() {
+        if (started && !disposed.get()) {
+            return; // already running
         }
+        started = true;
         disposed.set(false);
-
-        header = new JBLabel();
-        header.setBorder(new EmptyBorder(4, 8, 4, 8));
-        statusLabel = new JBLabel();
-        statusLabel.setBorder(new EmptyBorder(4, 8, 4, 8));
-        statusLabel.setVisible(false);
 
         // The finding cards of every hunk diff route through TriageCards —
         // the write side is ReviewTriageActions (T4), reached through the
         // volatile fields wire() fills. Decisions reach the agent as ONE
-        // batch (the decisions bar below), so the cards carry no
+        // batch (the workbench outbox's Send), so the cards carry no
         // per-finding send at all.
         contentParent = Disposer.newDisposable();
         cardActions = new TriageCards(
                 () -> triage, () -> scope, () -> store, this::showCardOutcome);
 
-        buildDecisionsBar();
-
-        // The workbench is the review surface; this window is the launcher:
-        // the progress header, the way into the workbench, the batched
-        // decisions and the status.
-        JButton openWorkbench = new JButton(OPEN_WORKBENCH);
-        openWorkbench.addActionListener(event -> ReviewWorkbenchFile.open(project));
-        JPanel top = new JPanel(new BorderLayout());
-        top.add(header, BorderLayout.CENTER);
-        top.add(openWorkbench, BorderLayout.EAST);
-        JBLabel launcher = new JBLabel(LAUNCHER_TEXT, SwingConstants.CENTER);
-        launcher.setForeground(UIUtil.getContextHelpForeground());
-        JBPanel<?> content = new JBPanel<>(new BorderLayout());
-        content.add(top, BorderLayout.NORTH);
-        content.add(launcher, BorderLayout.CENTER);
-        JPanel south = new JPanel(new BorderLayout());
-        south.add(decisionsBar, BorderLayout.NORTH);
-        south.add(statusLabel, BorderLayout.SOUTH);
-        content.add(south, BorderLayout.SOUTH);
-
         debounce = new DebounceScheduler();
-        panel = content;
         project.putUserData(LIVE_PROVIDER, this);
         subscribeRefreshTriggers(contentParent);
 
@@ -363,10 +310,10 @@ final class ReviewTabProvider {
         // scheduled — the click visibly does something before the result.
         renderStatus(ReviewTabStatus.LOADING, ReviewTabStatus.LOADING.message());
         submitLoad();
-        return content;
     }
 
-    public void disposeContent() {
+    /** Stops the live review: listeners, timers, the source-editor marks and the git handles. Idempotent. */
+    void dispose() {
         if (!disposed.compareAndSet(false, true)) {
             return;
         }
@@ -401,9 +348,7 @@ final class ReviewTabProvider {
         closeQuietly(worktrees);
         closeQuietly(git);
         // A clean slate, so a platform re-init of this content rebuilds everything.
-        panel = null;
-        header = null;
-        statusLabel = null;
+        started = false;
         flows.clear(); // each ends with its workbench editor
         inboxes.clear();
         contentParent = null;
@@ -457,9 +402,7 @@ final class ReviewTabProvider {
         // worktree, possibly not this window's own checkout), else the window's own.
         Path base = requestedScope(backend).map(ReviewScope::diffRoot).orElseGet(this::basePath);
         if (base == null || !ReviewTabVisibility.covers(plugin, base)) {
-            // Q8's in-window half: the factory hides the window in projects
-            // with no covering session; if the platform does not re-evaluate
-            // availability, this state is what those windows see instead.
+            // Q8: a project no Drydock session covers has nothing to review.
             onEdt(() -> renderStatus(ReviewTabStatus.NO_SESSION, ReviewTabStatus.NO_SESSION.message()));
             return;
         }
@@ -515,7 +458,7 @@ final class ReviewTabProvider {
     static void showRequestedScope(Project project, ReviewScope requested) {
         ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
         if (provider == null || provider.disposed.get()) {
-            SYS_LOG.log(Level.INFO, "No live '" + TAB_NAME + "' content in " + project.getName()
+            SYS_LOG.log(Level.INFO, "No live review in " + project.getName()
                     + "; its first load shows the requested scope");
             return;
         }
@@ -546,7 +489,7 @@ final class ReviewTabProvider {
      * annotation store and the diff service are the backend's own
      * instances; the read-only git services ({@link WorktreeService},
      * {@link GitStatusService}) are this tab's own (the backend exposes
-     * no accessors for them), closed in {@link #disposeContent}.
+     * no accessors for them), closed in {@link #dispose}.
      */
     private void wire(ReviewBackend backend) {
         if (!wired.compareAndSet(false, true)) {
@@ -596,7 +539,6 @@ final class ReviewTabProvider {
         // (FlowActions#decorator).
         refresher.onDispose(annotations.addChangeListener(key -> {
             refresher.marksChanged();
-            onEdt(this::refreshDecisionsBar);
         }));
         refresher.onDispose(backend.scopeRegistry().addChangeListener(scopeId -> {
             // The registry's copy is the truth: a session that starts reviewing this checkout after
@@ -677,13 +619,9 @@ final class ReviewTabProvider {
         refreshEditorMarks(snapshot);
         rebuildWorkbenchState();
         onEdt(() -> {
-            JBLabel header = this.header;
-            if (header == null) {
-                return;
+            if (!disposed.get()) {
+                consumePendingFindingTarget();
             }
-            header.setText(snapshot.headerText());
-            refreshDecisionsBar();
-            consumePendingFindingTarget();
         });
     }
 
@@ -770,7 +708,6 @@ final class ReviewTabProvider {
      */
     private void renderStatus(ReviewTabStatus state, String text) {
         lastState = state;
-        renderStatusText(state == ReviewTabStatus.READY ? null : text);
         lastStatus = loadStatus(state, text);
         for (Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>> view : List.copyOf(statusViews)) {
             view.accept(lastStatus);
@@ -813,20 +750,6 @@ final class ReviewTabProvider {
         }
     }
 
-    /** Renders placeholder text; {@code null} hides it (READY, or no message to show). EDT only. */
-    private void renderStatusText(String text) {
-        JBLabel status = statusLabel;
-        if (status == null) {
-            return;
-        }
-        if (text == null) {
-            status.setText("");
-            status.setVisible(false);
-        } else {
-            status.setText(text);
-            status.setVisible(true);
-        }
-    }
 
     /**
      * The checkout file a request's right side may be backed by (pure): the
@@ -1009,64 +932,6 @@ final class ReviewTabProvider {
         }
     }
 
-    // ---- the batched decisions hand-off --------------------------------------
-
-    /**
-     * Builds the decisions bar: the pending decisions since the last
-     * hand-off, with one Send below them. Hidden until a decision exists —
-     * a bar advertising zero decisions is noise.
-     */
-    private void buildDecisionsBar() {
-        decisionsBar = new JPanel(new BorderLayout());
-        decisionsBar.setBorder(new EmptyBorder(2, 8, 2, 8));
-        decisionsLabel = new JBLabel();
-        sendDecisionsButton = new JButton("Send decisions…");
-        sendDecisionsButton.setToolTipText("One prompt to the scope's agent: the findings you agreed with"
-                + " (with your comments), and the ones you dismissed as no-action.");
-        sendDecisionsButton.addActionListener(event -> sendDecisions());
-        // The label above Send, not beside it: a narrow launcher clips the label instead of drawing it
-        // under the button.
-        decisionsBar.add(decisionsLabel, BorderLayout.NORTH);
-        JPanel send = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, JBUI.scale(2)));
-        send.add(sendDecisionsButton);
-        decisionsBar.add(send, BorderLayout.SOUTH);
-        decisionsBar.setVisible(false);
-    }
-
-    /**
-     * Re-reads the pending decisions from the store — in-memory, cheap on
-     * the EDT — and shows the bar only when a decision exists. The Send
-     * button is dead until the backend wiring ({@code triage}) is in place,
-     * so a click before the first load completes can never silently do
-     * nothing. Every decision path lands here (store listener, snapshot, a
-     * completed send), so the bar never lags its own send.
-     */
-    private void refreshDecisionsBar() {
-        JPanel bar = decisionsBar;
-        JBLabel label = decisionsLabel;
-        if (bar == null || label == null) {
-            return;
-        }
-        AnnotationStore annotations = store;
-        ReviewScope current = scope;
-        PendingDecisions pending = annotations == null || current == null
-                ? new PendingDecisions(0, 0)
-                : pendingDecisions(annotations.forScope(current.id()), current.pr().isPresent());
-        label.setText(pending.describe());
-        bar.setVisible(pending.total() > 0);
-        sendDecisionsButton.setEnabled(triage != null && pending.total() > 0 && !sendInFlight);
-    }
-
-    /** The tool window's Send decisions button: the shared send, its outcome in the card notice. EDT. */
-    private void sendDecisions() {
-        sendDecisionsButton.setEnabled(false);
-        sendToSession().whenComplete((outcome, error) -> onEdt(() -> {
-            refreshDecisionsBar();
-            if (outcome != null) {
-                outcome.ifPresent(message -> showCardOutcome(message.notice(), message.text()));
-            }
-        }));
-    }
 
     /** One scope's pull request description, as read from gh (empty when it has none or gh failed). */
     private record PrDescription(String scopeId, Optional<String> text) {
@@ -1245,8 +1110,8 @@ final class ReviewTabProvider {
     static final String SEND_DELIVERED = "Sent to the agent. The findings move to Done.";
 
     /**
-     * The one send to the bound session (EDT): the tool window's button and
-     * the workbench outbox both come here, and one in-flight flag keeps a
+     * The one send to the bound session (EDT): the workbench outbox's Send
+     * comes here, and one in-flight flag keeps a
      * second send from starting while one runs. Completes, never
      * exceptionally, with the outcome's message for the caller to show --
      * empty only when nothing needs saying.
@@ -1283,51 +1148,6 @@ final class ReviewTabProvider {
         return result;
     }
 
-    /**
-     * The pending decisions of one finding list (pure): the unresolved
-     * findings with a decision that no hand-off has carried yet — exactly
-     * what {@code sendDecisions} will include. The membership test is the
-     * send's own {@link ReviewTriageActions#isPendingDecision}, so the bar
-     * and the send can never drift apart.
-     */
-    record PendingDecisions(int toFix, int dismissed) {
-
-        int total() {
-            return toFix + dismissed;
-        }
-
-        String describe() {
-            List<String> parts = new ArrayList<>();
-            if (toFix > 0) {
-                parts.add(toFix + (toFix == 1 ? " finding agreed" : " findings agreed"));
-            }
-            if (dismissed > 0) {
-                parts.add(dismissed + " dismissed");
-            }
-            return String.join(" · ", parts) + " — not sent to the agent yet";
-        }
-    }
-
-    static PendingDecisions pendingDecisions(List<ReviewAnnotation> findings) {
-        return pendingDecisions(findings, false);
-    }
-
-    /** As {@link #pendingDecisions(List)}, under the send's {@link ReviewTriageActions#forSession} rule. */
-    static PendingDecisions pendingDecisions(List<ReviewAnnotation> findings, boolean prMode) {
-        int toFix = 0;
-        int dismissed = 0;
-        for (ReviewAnnotation finding : findings) {
-            if (!ReviewTriageActions.forSession(finding, prMode)) {
-                continue;
-            }
-            if (finding.triage() == Triage.CONFIRMED) {
-                toFix++;
-            } else if (finding.triage() == Triage.DISMISSED) {
-                dismissed++;
-            }
-        }
-        return new PendingDecisions(toFix, dismissed);
-    }
 
     /**
      * The hand-off's subject (pure): the pull request when the scope
@@ -1393,7 +1213,7 @@ final class ReviewTabProvider {
      * injected suppliers (the production instance's are the provider's
      * volatile fields, filled by {@code wire()}); the agent hand-off is not
      * here at all — decisions reach the agent as one batch through the
-     * review tab's decisions bar, never one prompt per click. A {@link RuntimeException}
+     * workbench outbox's Send, never one prompt per click. A {@link RuntimeException}
      * thrown synchronously while an action's work is being scheduled —
      * an executor rejecting, the one case no future ever sees — completes
      * the card and surfaces the ERROR with the root cause the same way, so
@@ -1976,7 +1796,7 @@ final class ReviewTabProvider {
      * The outbox's session lane over the live review for a new workbench
      * editor, rendered from every {@link WorkbenchState} until
      * {@code parent} is disposed. Its Send goes through
-     * {@link #sendToSession}, the tool window's own send. Empty when the
+     * {@link #sendToSession}. Empty when the
      * project has no live Review content. EDT.
      */
     static Optional<JComponent> hostedOutbox(Project project, Disposable parent) {
@@ -2453,8 +2273,8 @@ final class ReviewTabProvider {
     static void reloadFromChangesLink(Project project) {
         ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
         if (provider == null) {
-            SYS_LOG.log(Level.INFO, "The Changes link found no live '" + TAB_NAME + "' content in "
-                    + project.getName() + "; the tab's own first load computes the diff");
+            SYS_LOG.log(Level.INFO, "The Changes link found no live review in "
+                    + project.getName() + "; its own first load computes the diff");
             return;
         }
         provider.userReload();
@@ -2507,7 +2327,7 @@ final class ReviewTabProvider {
      * base updated in place -- so the registry change listener adopts it into
      * {@code this.scope} for the reloads after this one. A failed refresh
      * reloads with the scope as it stands: the diff re-runs against the
-     * previously resolved base, whose provenance the header already reports.
+     * previously resolved base, whose provenance the status already reports.
      *
      * <p>A burst of reloads (a file-save burst, an agent turn's edits) shares
      * one in-flight refresh per scope id inside {@link ReviewBaseRefresher},

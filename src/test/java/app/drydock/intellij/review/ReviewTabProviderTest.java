@@ -352,35 +352,6 @@ class ReviewTabProviderTest {
         assertEquals("f1", selections.get(0)[1]);
     }
 
-    // ---- the batched decisions hand-off (pure pieces) ---------------------------
-
-    /**
-     * The bar's counts: only unresolved, decided, not-yet-SENT findings
-     * count — exactly what {@code sendDecisions} will include, so the bar
-     * never advertises a batch the send would refuse.
-     */
-    @Test
-    void pendingDecisionsCountsOnlyUndecidedUnsentFindings() {
-        List<ReviewAnnotation> findings = List.of(
-                finding("a1", "src/A.java", "n1", Triage.CONFIRMED, AnnotationStatus.OPEN),
-                finding("a2", "src/A.java", "n2", Triage.DISMISSED, AnnotationStatus.OPEN),
-                finding("a3", "src/A.java", "n3", Triage.PROPOSED, AnnotationStatus.OPEN),
-                finding("a4", "src/A.java", "n4", Triage.CONFIRMED, AnnotationStatus.SENT),
-                finding("a5", "src/A.java", "n5", Triage.CONFIRMED, AnnotationStatus.RESOLVED));
-
-        ReviewTabProvider.PendingDecisions pending = ReviewTabProvider.pendingDecisions(findings);
-
-        assertEquals(1, pending.toFix());
-        assertEquals(1, pending.dismissed());
-        assertEquals(2, pending.total());
-        assertEquals(0, ReviewTabProvider.pendingDecisions(List.of()).total());
-        // The bar and the send share one membership test: the counts can
-        // never advertise a batch sendDecisions would refuse.
-        assertEquals((int) findings.stream()
-                        .filter(ReviewTriageActions::isPendingDecision).count(),
-                pending.total());
-    }
-
     /** The hand-off's subject: the pull request when the scope carries one, else the checkout's name. */
     @Test
     void theHandoffSubjectNamesThePullRequestOrTheCheckout() {
@@ -879,7 +850,7 @@ class ReviewTabProviderTest {
             provider.selectRemote(source, (task, delay) -> () -> { }, SESSION, "sel");
             ReviewScope scope = new ReviewScope("s", ReviewScope.Kind.BRANCH, ROOT, Optional.empty(), "main",
                     "HEAD", Optional.empty(), Optional.empty(), Optional.empty());
-            provider.disposeContent();
+            provider.dispose();
             RemoteReviewWorkbenchController.State before = provider.remoteState;
             resolves.get(0).complete(new ReviewDataSource.Result.Ok<>(scope));
             provider.selectRemote(source, (task, delay) -> () -> { }, SESSION, "late");

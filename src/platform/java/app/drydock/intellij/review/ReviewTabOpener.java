@@ -20,8 +20,6 @@ import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.ui.Messages;
-import com.intellij.openapi.wm.ToolWindow;
-import com.intellij.openapi.wm.ToolWindowManager;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -35,7 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Opens the Drydock Review tab — what the console strip's Changes link
+ * Opens the review workbench — what the console strip's Changes link
  * does on both of its paths (AC18): in the session's own window
  * ({@code SessionCommandHandlers}) and in the hosted jump
  * ({@code AgentConsoles}' "Changes ↗", which first raises that window).
@@ -45,26 +43,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * work. The loading placeholder then appears at once, before any
  * background work: a visible "Loading review…" progress whose
  * body is the mint of the checkout's review scope, bound to {@code
- * linkSession} — the session whose Changes link opened the tab (Q7, T8).
- * Only when that mint settles does the open path create the dedicated
- * Review tool window's content (without showing the window). That ordering is what makes the
- * binding flow: the window's own load (T13's provider) resolves the same
- * checkout read-mostly, so by the time it runs the registry already holds
- * the link-bound scope and the provider hands it out unchanged instead of
- * minting unbound (AC19). Once the content exists, the review workbench
- * tab opens over its content ({@link ReviewWorkbenchFile#open}), and an
- * already-loaded content re-runs its diff (spec "Refresh": the Changes
- * link re-runs the diff); a content that was only just created is
- * computing its first diff already.</p>
- *
- * <p><strong>The host is the dedicated window</strong> (T7/T8): the
- * Review tree lives in the {@code Drydock Review} tool window —
- * {@link ReviewToolWindowFactory#TOOL_WINDOW_ID}, the one pinned id the
- * factory and the descriptor share. That window carries exactly one
- * content, so activating it <em>is</em> selecting it: no
- * {@code ChangesViewContentManager} call remains on the open path (T7
- * removed the subtab whose host id used to vary with the Commit
- * window's availability).</p>
+ * linkSession} — the session whose Changes link opened the workbench (Q7,
+ * T8). Only when that mint settles does the open path start the project's
+ * live review ({@link ReviewService}). That ordering is what makes the
+ * binding flow: the live review's own load resolves the same checkout
+ * read-mostly, so by the time it runs the registry already holds the
+ * link-bound scope and the provider hands it out unchanged instead of
+ * minting unbound (AC19). Then the review workbench tab opens
+ * ({@link ReviewWorkbenchFile#open}), and an already-loaded review
+ * re-runs its diff (spec "Refresh": the Changes link re-runs the diff); a
+ * review that was only just started is computing its first diff
+ * already.</p>
  *
  * <p><strong>Threading.</strong> {@link #open} is called on the EDT; the
  * mint runs inside the visible progress task's background body, never on
@@ -76,19 +65,16 @@ public final class ReviewTabOpener {
     private static final Logger LOG = System.getLogger(ReviewTabOpener.class.getName());
 
     /**
-     * The open path's platform calls: the dedicated Review window's content
-     * is created by its pinned id, the workbench opens, and its diff re-runs.
+     * The open path's platform calls: the live review starts, the workbench
+     * opens, and its diff re-runs.
      * Faked in tests.
      */
     interface Host {
         /**
-         * Creates the dedicated Review tool window's content
-         * ({@link ReviewToolWindowFactory#TOOL_WINDOW_ID}), which holds the
-         * live review the workbench shows, without showing the window: the
-         * workbench is where the review is read, and the window beside it
-         * only took space.
+         * Starts the project's live review ({@link ReviewService}), the one
+         * the workbench shows; nothing when it is running already. EDT.
          */
-        void prepareContent(Project project, String toolWindowId);
+        void startLiveReview(Project project);
 
         /** Q9: saves the open documents ({@link ReviewDocumentSaves#saveOpenDocuments}); EDT, write intent. */
         void saveDocuments(Project project);
@@ -154,7 +140,7 @@ public final class ReviewTabOpener {
      * <p>{@code linkSession} is the session whose Changes link opened the
      * tab; the mint is bound to it (Q7), so that agent's {@code review_*}
      * calls reach the scope the tab shows. An empty link (a direct open of
-     * the tool window) mints unbound.</p>
+     * the workbench) mints unbound.</p>
      */
     public static void open(Project project, Optional<ManagedAgentSession> linkSession) {
         PRODUCTION.openIn(project, linkSession);
@@ -222,7 +208,7 @@ public final class ReviewTabOpener {
         synchronized (project) {
             project.putUserData(REQUESTED_SCOPE, scope);
         }
-        host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+        host.startLiveReview(project);
         host.openWorkbench(project);
         host.showScope(project, scope);
     }
@@ -236,7 +222,7 @@ public final class ReviewTabOpener {
      * first snapshot lands (T9 consumes it). EDT.
      *
      * <p>The gutter click carries no link session, so its mint is unbound
-     * — the same scope a direct open of the tool window mints. A malformed
+     * — the same scope a direct open of the workbench mints. A malformed
      * target (null/blank path or id) records nothing: the window still
      * opens, the selection simply never changes.</p>
      */
@@ -293,7 +279,7 @@ public final class ReviewTabOpener {
         synchronized (project) {
             project.putUserData(REMOTE_CONTEXT, context);
         }
-        host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+        host.startLiveReview(project);
         host.openWorkbench(project);
     }
 
@@ -369,8 +355,8 @@ public final class ReviewTabOpener {
     }
 
     /**
-     * The EDT half after the mint: the dedicated Review window's content and
-     * the workbench, then its diff re-run. When the minted scope carries no review data (no findings, no
+     * The EDT half after the mint: the live review and the workbench, then
+     * its diff re-run. When the minted scope carries no review data (no findings, no
      * tour — a checkout no review was ever prepared for), the open ends in
      * the preparation offer instead of a silently empty window: the review
      * data lives with the checkout a review ran against, and a session that
@@ -387,7 +373,7 @@ public final class ReviewTabOpener {
             synchronized (project) {
                 project.putUserData(REQUESTED_SCOPE, outcome.scope());
             }
-            host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+            host.startLiveReview(project);
             host.openWorkbench(project);
             host.showScope(project, outcome.scope());
         } else {
@@ -402,14 +388,13 @@ public final class ReviewTabOpener {
     }
 
     /**
-     * The EDT half: the dedicated Review window's content (created, not
-     * shown), the workbench, then the diff re-run.
+     * The EDT half: the live review, the workbench, then the diff re-run.
      */
     private void selectTab(Project project) {
         if (project.isDisposed()) {
             return;
         }
-        host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+        host.startLiveReview(project);
         host.openWorkbench(project);
         host.reloadTab(project);
     }
@@ -713,26 +698,12 @@ public final class ReviewTabOpener {
         return ReviewIntent.local(repository, new ReviewIntent.Local(checkout), Optional.empty(), localOrigin, kind);
     }
 
-    /**
-     * The production host calls: the dedicated Review window's content by
-     * its pinned id, created and the window hidden, then the diff re-run.
-     */
+    /** The production host calls: the live review started, the workbench opened, the diff re-run. */
     private static final class ProductionHost implements Host {
 
         @Override
-        public void prepareContent(Project project, String toolWindowId) {
-            ToolWindow toolWindow = ToolWindowManager.getInstance(project).getToolWindow(toolWindowId);
-            if (toolWindow == null) {
-                LOG.log(Level.WARNING, () -> "The '" + toolWindowId + "' tool window is not registered in "
-                        + project.getName());
-                return;
-            }
-            // Asking for the content manager creates a lazy tool window's content (the factory's
-            // createToolWindowContent) without showing the window.
-            toolWindow.getContentManager();
-            if (toolWindow.isVisible()) {
-                toolWindow.hide();
-            }
+        public void startLiveReview(Project project) {
+            ReviewService.ensureStarted(project);
         }
 
         @Override

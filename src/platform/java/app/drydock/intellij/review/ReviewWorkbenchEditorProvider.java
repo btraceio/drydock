@@ -26,6 +26,7 @@ public final class ReviewWorkbenchEditorProvider implements FileEditorProvider, 
 
     @Override
     public @NotNull FileEditor createEditor(@NotNull Project project, @NotNull VirtualFile file) {
+        ReviewService.ensureStarted(project); // a workbench restored at startup opens before any review entry point
         return new ReviewWorkbenchEditor(project, (ReviewWorkbenchFile) file, ReviewWorkbenchEditor.liveHost());
     }
 

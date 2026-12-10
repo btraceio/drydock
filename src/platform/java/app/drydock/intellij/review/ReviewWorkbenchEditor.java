@@ -68,7 +68,7 @@ import java.util.function.Supplier;
  */
 final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEditor {
 
-    static final String NO_REVIEW_TEXT = "No review is loaded. Open it from the Drydock Review window.";
+    static final String NO_REVIEW_TEXT = "No review is loaded. Open one from a session's Changes link or its Review PR action.";
     static final String INBOX_EMPTY_TEXT = "Findings to triage will appear here.";
     static final String QUEUE_EMPTY_TEXT = "No hunks to review.";
     static final String FINISH_REVIEW = "Finish Review";

@@ -33,7 +33,7 @@ class ReviewTabOpenerRemoteTest {
         opener().openRemoteIn(project, context);
 
         // No saveDocuments, placeholder, mint (resolve), reloadTab: only content + workbench.
-        assertEquals(List.of("content: Drydock Review", "openWorkbench"), calls);
+        assertEquals(List.of("startLiveReview", "openWorkbench"), calls);
         assertEquals(Optional.of(context), ReviewTabOpener.remoteContext(project));
     }
 
@@ -44,7 +44,7 @@ class ReviewTabOpenerRemoteTest {
         opener().openIn(project, Optional.empty()); // local first: takes the local path
         calls.clear();
         opener().openRemoteIn(project, context);
-        assertEquals(List.of("content: Drydock Review", "openWorkbench"), calls);
+        assertEquals(List.of("startLiveReview", "openWorkbench"), calls);
     }
 
     @Test
@@ -54,14 +54,14 @@ class ReviewTabOpenerRemoteTest {
         calls.clear();
 
         opener().openIn(project, Optional.empty());
-        assertEquals(List.of("content: Drydock Review", "openWorkbench"), calls);
+        assertEquals(List.of("startLiveReview", "openWorkbench"), calls);
 
         // A review start on a remote scope returns before WorktreeService/DrydockPluginService/dialogs
         // (any of which would throw in this platform-free fixture).
         ReviewTabOpener.startReview(project, Path.of("/repo"), scope(), ReviewTabOpener.ReviewStart.SECTIONS,
                 ReviewIntent.Origin.WORKBENCH);
         ReviewTabOpener.startReview(project, Path.of("/repo"), scope(), ReviewTabOpener.ReviewStart.TOUR);
-        assertEquals(List.of("content: Drydock Review", "openWorkbench"), calls);
+        assertEquals(List.of("startLiveReview", "openWorkbench"), calls);
         assertTrue(ReviewTabOpener.remoteContext(project).isPresent());
     }
 
@@ -73,13 +73,13 @@ class ReviewTabOpenerRemoteTest {
         calls.clear();
 
         opener().openIn(project, Optional.empty());
-        assertEquals(List.of("saveDocuments", "placeholder", "resolve: " + Path.of("/repo"), "hasData", "content: Drydock Review",
+        assertEquals(List.of("saveDocuments", "placeholder", "resolve: " + Path.of("/repo"), "hasData", "startLiveReview",
                 "openWorkbench", "reloadTab"), calls);
     }
 
     private ReviewTabOpener opener() {
         ReviewTabOpener.Host host = new ReviewTabOpener.Host() {
-            @Override public void prepareContent(Project project, String id) { calls.add("content: " + id); }
+            @Override public void startLiveReview(Project project) { calls.add("startLiveReview"); }
             @Override public void saveDocuments(Project project) { calls.add("saveDocuments"); }
             @Override public void reloadTab(Project project) { calls.add("reloadTab"); }
             @Override public void showScope(Project project, ReviewScope scope) { calls.add("showScope"); }
