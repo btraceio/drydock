@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +57,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.TextRange;
+import app.drydock.testing.Hosts;
 
 /**
  * Editor capture, eligibility, the resolver and the popup action's flow.
@@ -63,6 +65,14 @@ import app.drydock.editorqa.EditorAskRecord.TextRange;
  * {@code temp://}, which the action rightly refuses).
  */
 public class EditorAskActionTest extends BasePlatformTestCase {
+
+    /** These create symbolic links, which this host may refuse (Windows without Developer Mode). */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.symlinksSupported() || !Set.of(
+                "testASymlinkSpellingOfTheCheckoutIsTheSameCheckout",
+                "testNoWorkingTreeAndEscapingSymlinksAreRefused").contains(getName()));
+    }
 
     private final List<Path> cleanup = new ArrayList<>();
     private final List<Editor> editors = new ArrayList<>();

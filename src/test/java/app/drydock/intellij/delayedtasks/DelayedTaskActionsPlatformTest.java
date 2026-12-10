@@ -56,6 +56,13 @@ import java.util.stream.Stream;
  */
 public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
 
+    /** This locks the store through POSIX permissions, which Windows does not have. */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.posixPermissions() || !Set.of("testDispatchRidesTheSeamAndCancelAndFailureAreVisible",
+                "testGotoBlockerSessionRefusesVisiblyFromTheCachedSnapshot").contains(getName()));
+    }
+
     /** The repository for rows whose repository is irrelevant to the behavior tested. */
     private static final RepositoryId ANYWHERE = RepositoryId.newId();
     private DrydockPluginService plugin;

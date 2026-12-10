@@ -5,6 +5,7 @@ import app.drydock.agent.api.LaunchPlan;
 import app.drydock.agent.providers.terminal.TerminalAgentProvider;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -79,6 +80,7 @@ class ShellCommandAdapterTest {
      */
     @Test
     void aDeferredPathAssignmentInThePlanKeepsTheDogbrewShims() throws Exception {
+        Hosts.assumePosixShell();
         String command = "env -u CLAUDECODE PATH='/ddtool-dir:'\"$PATH\" /usr/bin/env";
         List<String> argv = ShellCommandAdapter.shellArgv(LaunchPlan.of(command, false), () -> "/bin/sh");
         ProcessResult result = ProcessRunner.run(List.of("/bin/sh", "-c", argv.get(4)), null,
@@ -112,6 +114,7 @@ class ShellCommandAdapterTest {
 
     @Test
     void identityBinGoesAheadOfEverythingElseOnPath() {
+        Hosts.assumePosixHost("agent identity is POSIX-only: the launcher skips it on this host");
         List<String> argv = ShellCommandAdapter.shellArgv("pi", () -> "/bin/bash", Optional.of(Path.of("/base/identity/bin")));
 
         assertEquals(List.of("/bin/bash", "-l", "-i", "-c",

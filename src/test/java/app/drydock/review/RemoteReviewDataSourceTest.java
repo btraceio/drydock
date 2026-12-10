@@ -13,6 +13,7 @@ import app.drydock.review.ReviewDataSnapshot.Content;
 import app.drydock.review.ReviewDataSource.Result;
 import app.drydock.review.ReviewDataSource.Side;
 import app.drydock.review.tour.TourFingerprint;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.CommandRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -205,6 +206,7 @@ class RemoteReviewDataSourceTest {
     }
 
     private RemoteReviewDataSource source(Duration overall) {
+        Hosts.assumePosixPaths("the box is simulated by a local checkout whose path must be a POSIX path, as a box path is");
         return new RemoteReviewDataSource(new SshRemote("box", repo.toString()), sh, registry, cache,
                 new RemoteReviewDataSource.Helpers(RES.resolve("review_git.py").toString(),
                         RES.resolve("review_data.py").toString()), "checkout-1", 1, Runnable::run, overall);

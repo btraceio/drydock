@@ -7,6 +7,7 @@ import app.drydock.intellij.tasks.NewTaskPlan;
 import app.drydock.intellij.tasks.NewTaskPlan.Choice;
 import app.drydock.tasks.PlanStore.Claim;
 import app.drydock.tasks.*;
+import app.drydock.testing.Hosts;
 
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
@@ -53,6 +54,13 @@ import java.util.stream.Stream;
  * flow, so stale-object refusals are pinned through Confirm/Reopen instead.
  */
 public class TaskNotificationsPlatformTest extends BasePlatformTestCase {
+
+    /** The failed-action test makes the store unreadable through POSIX permissions, which NTFS lacks. */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest()
+                && (Hosts.posixPermissions() || !"testFailedActionClearsItsBalloonWithNoLoop".equals(getName()));
+    }
 
     private Path root;
     private RepositoryId repo;

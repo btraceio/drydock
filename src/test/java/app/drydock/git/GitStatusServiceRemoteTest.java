@@ -1,6 +1,7 @@
 package app.drydock.git;
 
 import app.drydock.domain.SshRemote;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +24,7 @@ class GitStatusServiceRemoteTest {
     private final SshRemote remote = new SshRemote("user@h", "/srv/app");
 
     private Path fakeSsh(String script) throws IOException {
+        Hosts.assumePosixShell();
         Path fake = tmp.resolve("fake-ssh");
         Files.writeString(fake, "#!/bin/sh\n" + script);
         Files.setPosixFilePermissions(fake, PosixFilePermissions.fromString("rwxr-xr-x"));

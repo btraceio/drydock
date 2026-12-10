@@ -1,6 +1,7 @@
 package app.drydock.agent.providers.claude.internal;
 
 import app.drydock.agent.api.EvalTokenResolver;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -224,6 +225,7 @@ class ClaudeEvalContainerTest {
 
     @Test
     void markMirrorsPersonalStateIntoConfigDir() throws Exception {
+        Hosts.assumePosixPaths("the eval container mounts each host path at the same path inside a Linux container");
         // .claude.json with host-bound members and onboarding/trust state.
         Files.writeString(fixtureHome.resolve(".claude.json"), """
                 {
@@ -279,6 +281,7 @@ class ClaudeEvalContainerTest {
 
     @Test
     void markMaterializesDeclaredMarketplacesIntoPluginState() throws Exception {
+        Hosts.assumePosixPaths("the eval container mounts each host path at the same path inside a Linux container");
         // A known marketplace (already materialized on the host) plus an
         // in-progress one declared only in extraKnownMarketplaces.
         Files.createDirectories(fixtureHome.resolve(".claude/plugins"));
@@ -368,6 +371,7 @@ class ClaudeEvalContainerTest {
 
     @Test
     void wrapMountsUserClaudeAndExternalMarketplaces() throws Exception {
+        Hosts.assumePosixPaths("the eval container mounts each host path at the same path inside a Linux container");
         // One marketplace inside ~/.claude (covered by its mount), one
         // outside that exists (materialized), one outside that exists only
         // as an extraKnownMarketplaces declaration, one outside that does

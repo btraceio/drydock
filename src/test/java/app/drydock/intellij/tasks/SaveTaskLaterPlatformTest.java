@@ -57,6 +57,12 @@ import java.util.stream.Stream;
  */
 public class SaveTaskLaterPlatformTest extends BasePlatformTestCase {
 
+    /** This fails a save through POSIX permissions, which Windows does not have. */
+    @Override
+    protected boolean shouldRunTest() {
+        return super.shouldRunTest() && (Hosts.posixPermissions() || !Set.of("testAFailedSaveSurfacesVisiblyAndARetryCompletesIt").contains(getName()));
+    }
+
     /** Every start control the save mode must switch off (P5), by field name. */
     private static final List<String> START_FIELDS = List.of("newWorktree", "mainCheckout", "branch", "start",
             "folder", "thisWindow", "ownWindow", "writes", "readOnly", "modelField", "change");

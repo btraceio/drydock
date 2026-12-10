@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.codex.internal;
 
+import app.drydock.testing.Hosts;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -77,6 +79,7 @@ class CodexExecHelpProbeTest {
     }
 
     private static Path writeExecutable(Path directory, String body) throws Exception {
+        Hosts.assumePosixShell();
         Path executable = directory.resolve("codex");
         Files.writeString(executable, "#!/bin/sh\n" + body);
         assertTrue(executable.toFile().setExecutable(true));

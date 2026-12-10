@@ -2,6 +2,7 @@ package app.drydock.intellij.agent;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.editorqa.EditorAskLane;
+import app.drydock.testing.Hosts;
 
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -30,6 +31,16 @@ public class AgentExecutionRegistryEditorAskTest extends BasePlatformTestCase {
     private AgentExecutionRegistry registry;
     private ManagedSessionId id;
     private Path sink;
+
+    /**
+     * POSIX only: the child records raw bytes through {@code stty raw -echo},
+     * and Windows' ConPTY gives a console child cooked input (nothing before
+     * Enter) and consumes terminal replies such as cursor reports itself.
+     */
+    @Override
+    protected boolean shouldRunTest() {
+        return !Hosts.windows() && super.shouldRunTest();
+    }
 
     @Override
     protected void setUp() throws Exception {

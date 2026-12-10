@@ -2,6 +2,7 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,7 @@ class RemoteReviewDataHelperTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        Hosts.assumeBoxHelperRuns();
         root = Files.createDirectory(tmp.resolve("root"));
     }
 

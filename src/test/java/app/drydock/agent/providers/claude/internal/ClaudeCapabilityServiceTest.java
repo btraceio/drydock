@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.claude.internal;
 
+import app.drydock.testing.Hosts;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ClaudeCapabilityServiceTest {
 
     private Path writeStub(Path dir, String script) throws IOException {
+        Hosts.assumePosixShell();
         Path stub = dir.resolve("claude");
         Files.writeString(stub, script);
         assertTrue(stub.toFile().setExecutable(true));

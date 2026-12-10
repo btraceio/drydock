@@ -151,6 +151,7 @@ class PiAgentProviderTaskGuidanceTest {
     @Test
     void theFallbackPathKeepsTheSkillFlagBeforeThePositionalPrompt(@TempDir Path parent) throws Exception {
         Path state = Files.createDirectories(parent.resolve("state"));
+        assumeTrue(OwnerOnlyFiles.posix(state), "makes the state directory read-only through POSIX permissions");
         Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("r-xr-xr-x"));
         Path config = state.resolve("mcp").resolve("s1.json");
         try {

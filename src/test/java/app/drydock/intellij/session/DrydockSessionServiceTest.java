@@ -2849,16 +2849,17 @@ class DrydockSessionServiceTest {
      */
     @Test
     void claudeLocalCreateAndResumeKeepTodaysPlans(@TempDir Path base) throws Exception {
+        Hosts.assumePosixHost("pins PATH through the POSIX launch line, which joins entries with ':'");
         Path pinnedPath = Files.createDirectories(base.resolve("pinned-path"));
         Path fakeDdtool = Files.createFile(pinnedPath.resolve("ddtool"));
         assertTrue(fakeDdtool.toFile().setExecutable(true));
         String originalPath = LoginShellEnvironment.currentRealPath();
         assumeTrue(originalPath != null, "a test JVM without PATH cannot pin the ddtool probe");
-        LoginShellEnvironment.useShellPath(pinnedPath + ":" + originalPath);
+        LoginShellEnvironment.useShellPath(pinnedPath + File.pathSeparator + originalPath);
         try {
             Harness harness = harness(base);
             ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude")));
+                    new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()));
             DrydockSessionService service = harness.service(provider);
 
             service.launchSession(service.prepareSession(base, AgentKind.CLAUDE, "My session")

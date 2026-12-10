@@ -1,5 +1,7 @@
 package app.drydock.sdlc;
 
+import app.drydock.testing.Hosts;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,6 +46,7 @@ class WorkflowStagingLayoutTest {
 
     @Test
     void publishesPreservedTreeWithHashParityLinksAndExecutableBits() throws IOException {
+        Hosts.assumeSymlinks(tmp);
         Path session = tmp.resolve("session");
         var out = WorkflowStagingLayout.publish(session, "inv1-abc", sample(), "generated instructions");
         try {
@@ -82,6 +85,7 @@ class WorkflowStagingLayoutTest {
 
     @Test
     void refusesToOverwriteAnExistingNamespace() throws IOException {
+        Hosts.assumeSymlinks(tmp);
         Path session = tmp.resolve("session");
         var first = WorkflowStagingLayout.publish(session, "inv", sample(), "one");
         try {
@@ -108,6 +112,7 @@ class WorkflowStagingLayoutTest {
 
     @Test
     void rejectsUnsafeNamesOversizedBundlesAndSymlinkedSession() throws IOException {
+        Hosts.assumeSymlinks(tmp);
         Path session = tmp.resolve("session");
         for (String n : new String[] {"", "../x", "a/b", ".hidden", "a b"}) {
             assertThrows(IllegalArgumentException.class,

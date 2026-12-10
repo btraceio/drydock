@@ -13,6 +13,7 @@ import app.drydock.git.WorktreeService;
 import app.drydock.git.WorktreeService.Worktree;
 import app.drydock.review.ReviewScope;
 import app.drydock.review.ReviewScopeRegistry;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -153,6 +154,7 @@ class ReviewTabScopesTest {
             @TempDir Path repoDir, @TempDir Path wtParent) throws Exception {
         Path repo = initCommittedRepo(repoDir);
         Path wt = linkedWorktree(repo, wtParent);
+        Hosts.assumeSymlinks(wtParent);
         Path alias = Files.createSymbolicLink(wtParent.resolve("alias"), wt);
 
         ReviewScope throughAlias = tab.resolve(alias, Optional.empty()).get();

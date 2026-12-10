@@ -4,6 +4,7 @@ import app.drydock.agent.api.AgentKind;
 import app.drydock.delayedtasks.TaskStoreWatcher.WatchedSnapshot;
 import app.drydock.domain.*;
 import app.drydock.git.GhCliService.OpenPullRequest;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.tasks.*;
 import app.drydock.tasks.DelayedTaskTreeModel.*;
 import app.drydock.tasks.TaskNode.*;
@@ -22,6 +23,7 @@ import java.util.function.Function;
 
 import static app.drydock.tasks.TaskState.Presentation.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * T15b acceptance matrix for {@link DelayedTaskRows} and
@@ -340,6 +342,7 @@ class DelayedTaskRowsTest {
     @Test
     void derivationReadsNoFilesystem(@TempDir Path root) throws Exception {
         Derivation expected = derive(View.ALL, "");
+        assumeTrue(OwnerOnlyFiles.posix(root), "locks the store root through POSIX permissions");
         Set<PosixFilePermission> original = Files.getPosixFilePermissions(root);
         Files.setPosixFilePermissions(root, Set.of());
         try {

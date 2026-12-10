@@ -1,5 +1,8 @@
 package app.drydock.agent.identity;
 
+import app.drydock.testing.Hosts;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,6 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code GH_TOKEN}, execs the next gh.
  */
 class GhWrapperScriptTest {
+
+    /** Every test here runs a POSIX shell script. */
+    @BeforeEach
+    void posixShellOnly() {
+        Hosts.assumePosixShell();
+    }
 
     @Test
     void execsTheNextGhWithTheFreshlyMintedToken(@TempDir Path base) throws Exception {

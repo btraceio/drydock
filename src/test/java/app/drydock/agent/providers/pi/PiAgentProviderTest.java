@@ -326,7 +326,9 @@ class PiAgentProviderTest {
         Path receipts = state.resolve("pi/editor-ask/launch-0001");
         assertTrue(accepted.accepted(), accepted.refusal());
         assertTrue(Files.isDirectory(receipts));
-        assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(receipts));
+        if (OwnerOnlyFiles.posix(receipts)) {
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(receipts));
+        }
         assertTrue(accepted.plan().command().contains(receipts.toString()));
         accepted.observer().orElseThrow().close();
         assertFalse(Files.exists(receipts));
@@ -447,7 +449,8 @@ class PiAgentProviderTest {
         Path fakeNode = Files.createFile(dir.resolve("node"));
         Path launcher = Files.createFile(dir.resolve("real-pi"));
         Files.writeString(launcher, "#!/bin/sh\nexec real-pi-bin\n");
-        Files.setPosixFilePermissions(launcher, PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertTrue(launcher.toFile().setExecutable(true));
+        Hosts.assumeSymlinks(dir);
         Path fakePi = Files.createSymbolicLink(dir.resolve("pi"), launcher);
         HostBinaryLocator nodeLocator = new HostBinaryLocator("node", List.of()) {
             @Override protected Optional<Path> discover() { return Optional.of(fakeNode); }
@@ -717,6 +720,7 @@ class PiAgentProviderTest {
      */
     @Test
     void aFailedWriteIsNotLatchedAndTheNextLaunchRetries(@TempDir Path parent) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(parent), "a read-only directory is made with POSIX permissions");
         Path state = Files.createDirectories(parent.resolve("state"));
         Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("r-xr-xr-x"));
         PiAgentProvider p = bridgeProvider(state);

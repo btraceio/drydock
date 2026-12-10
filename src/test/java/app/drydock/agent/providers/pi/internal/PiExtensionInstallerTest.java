@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.pi.internal;
 
+import app.drydock.process.OwnerOnlyFiles;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +18,7 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class PiExtensionInstallerTest {
 
@@ -25,6 +28,7 @@ class PiExtensionInstallerTest {
 
         assertEquals(state.resolve("pi").resolve("drydock-mcp.ts"), written);
         assertEquals(PiMcpExtensionSource.SOURCE, Files.readString(written));
+        assumeTrue(OwnerOnlyFiles.posix(written), "POSIX permissions only exist on a POSIX filesystem");
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(written)));
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(written.getParent())));
     }
@@ -47,6 +51,7 @@ class PiExtensionInstallerTest {
     @Test
     void tightensADirectoryLeftLooseByAnEarlierRun(@TempDir Path state) throws IOException {
         Path dir = Files.createDirectories(state.resolve("pi"));
+        assumeTrue(OwnerOnlyFiles.posix(dir), "POSIX permissions only exist on a POSIX filesystem");
         Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
 
         new PiExtensionInstaller(state).install();
@@ -72,6 +77,7 @@ class PiExtensionInstallerTest {
     @Test
     void anUnwritableStateDirectoryThrowsRatherThanReturningAPathToNothing(@TempDir Path state) throws IOException {
         Path readOnly = Files.createDirectories(state.resolve("locked"));
+        assumeTrue(OwnerOnlyFiles.posix(readOnly), "POSIX permissions only exist on a POSIX filesystem");
         Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"));
         try {
             assertThrows(IOException.class, () -> new PiExtensionInstaller(readOnly).install());
@@ -120,6 +126,7 @@ class PiExtensionInstallerTest {
 
         assertEquals(state.resolve("pi").resolve("drydock-eval.ts"), written);
         assertEquals(PiEvalExtensionSource.SOURCE, Files.readString(written));
+        assumeTrue(OwnerOnlyFiles.posix(written), "POSIX permissions only exist on a POSIX filesystem");
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(written)));
     }
 
@@ -129,6 +136,7 @@ class PiExtensionInstallerTest {
 
         assertEquals(state.resolve("pi").resolve("drydock-initial-prompt.ts"), written);
         assertEquals(PiInitialPromptExtensionSource.SOURCE, Files.readString(written));
+        assumeTrue(OwnerOnlyFiles.posix(written), "POSIX permissions only exist on a POSIX filesystem");
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(written)));
     }
 }

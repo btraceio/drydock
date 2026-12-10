@@ -2,6 +2,7 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,6 +42,7 @@ class RemoteWorkflowStageHelperTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        Hosts.assumeBoxHelperRuns();
         home = Files.createDirectory(tmp.resolve("home"), PosixFilePermissions.asFileAttribute(
                 PosixFilePermissions.fromString("rwx------")));
         ns = home.resolve(NS);

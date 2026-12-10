@@ -3,6 +3,7 @@ package app.drydock.tasks;
 import app.drydock.agent.api.AgentKind;
 import app.drydock.delayedtasks.DelayedTaskService;
 import app.drydock.domain.*;
+import app.drydock.process.OwnerOnlyFiles;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +17,7 @@ import java.util.concurrent.*;
 import static app.drydock.tasks.DelayedTaskRows.PlanPhase.*;
 import static app.drydock.tasks.TaskStatus.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The T40b committed matrix for the T40 plan layer, over REAL stores under
@@ -129,6 +131,7 @@ class TaskPlanPresentationTest {
                 new Shape(null, OPEN), true, false, false)) {
             assertEquals("stage 1/2 running", scene.annotation(scene.target()).orElseThrow().text());
             Path plansDir = root.resolve("plans");
+            assumeTrue(OwnerOnlyFiles.posix(plansDir), "locks the plans directory through POSIX permissions");
             Files.setPosixFilePermissions(plansDir, PosixFilePermissions.fromString("---------"));
             try {
                 boolean refused = false; // the lock has teeth: a direct plan-file read fails

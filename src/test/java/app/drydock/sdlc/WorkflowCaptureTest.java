@@ -1,9 +1,11 @@
 package app.drydock.sdlc;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.sdlc.BoundedWorkflowCapture.CaptureException;
 import app.drydock.sdlc.WorkflowPathSelector.Root;
 import app.drydock.sdlc.WorkflowResolution.ProblemCategory;
 import app.drydock.sdlc.WorkflowSelectionPlan.FileEntry;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Bounded byte capture over temporary trees; nothing here claims immunity to a hostile concurrent writer. */
 class WorkflowCaptureTest {
@@ -55,6 +58,8 @@ class WorkflowCaptureTest {
 
     @Test
     void capturesContentHashesExecBitsLinksAndDirectories() throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repo), "captures POSIX executable bits");
+        Hosts.assumeSymlinks(repo);
         write("skill/a.txt", "alpha".getBytes());
         Path run = write("skill/run.sh", "#!/bin/sh\n".getBytes());
         Files.setPosixFilePermissions(run, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -111,10 +116,14 @@ class WorkflowCaptureTest {
         write("s/a.txt", "one".getBytes());
         WorkflowSelectionPlan overlap = WorkflowPathSelector.select(repo, List.of(new Root("s", true), new Root("s/a.txt", false)));
         assertEquals(1, BoundedWorkflowCapture.capture(repo, overlap).fileCount());
-        WorkflowSelectionPlan dup = new WorkflowSelectionPlan(List.of(new FileEntry("s/a.txt", false), new FileEntry("s/a.txt", false)), Map.of());
+        // The file's own executable bit as this host reports it (every file is
+        // executable on Windows, which has no such bit), so only the duplicate
+        // or the conflict between the two entries is what the capture judges.
+        boolean x = Files.isExecutable(repo.resolve("s/a.txt"));
+        WorkflowSelectionPlan dup = new WorkflowSelectionPlan(List.of(new FileEntry("s/a.txt", x), new FileEntry("s/a.txt", x)), Map.of());
         assertEquals(1, BoundedWorkflowCapture.capture(repo, dup).fileCount());
-        WorkflowSelectionPlan conflict = new WorkflowSelectionPlan(List.of(new FileEntry("s/a.txt", false),
-                new FileEntry("s/a.txt", true)), Map.of());
+        WorkflowSelectionPlan conflict = new WorkflowSelectionPlan(List.of(new FileEntry("s/a.txt", x),
+                new FileEntry("s/a.txt", !x)), Map.of());
         assertEquals(ProblemCategory.SOURCE_UNREADABLE, refused(conflict, null).category());
         WorkflowSelectionPlan typed = new WorkflowSelectionPlan(List.of(new FileEntry("s/a.txt", false),
                 new WorkflowSelectionPlan.DirectoryEntry("s/a.txt")), Map.of());
@@ -128,6 +137,7 @@ class WorkflowCaptureTest {
         WorkflowSelectionPlan plan = plan("s");
         assertTrue(refused(plan, path -> Files.delete(g)).sourceChanged());
         write("s/b.txt", "two".getBytes());
+        assumeTrue(OwnerOnlyFiles.posix(repo), "makes a file unreadable through POSIX permissions");
         Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("---------"));
         try {
             if (!Files.isReadable(f)) {
@@ -168,6 +178,7 @@ class WorkflowCaptureTest {
         assertTrue(refused(plan, p -> Files.writeString(repo.resolve("s/new.txt"), "x")).retryable());
         Files.delete(repo.resolve("s/new.txt"));
         write("s/a.txt", "one".getBytes());
+        assumeTrue(OwnerOnlyFiles.posix(repo), "flips a POSIX executable bit during the capture");
         CaptureException exec = refused(plan, p -> Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("rwxr-xr-x")));
         assertTrue(exec.retryable());
         Files.setPosixFilePermissions(a, PosixFilePermissions.fromString("rw-r--r--"));
@@ -176,6 +187,7 @@ class WorkflowCaptureTest {
 
     @Test
     void rootAndParentIdentityChangesRefuse() throws Exception {
+        Hosts.assumeSymlinks(tmp);
         write("s/a.txt", "one".getBytes());
         WorkflowSelectionPlan plan = plan("s");
         Path moved = tmp.resolve("moved");

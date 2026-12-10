@@ -152,6 +152,7 @@ class ProjectRepositoryServiceTest {
         ApplicationStateStore store = storeAt(base);
         ProjectRepositoryService service = service(store);
         Path real = Files.createDirectories(base.resolve("repo"));
+        Hosts.assumeSymlinks(base);
         Path alias = Files.createSymbolicLink(base.resolve("alias"), real);
 
         RepositoryId viaReal = service.repositoryIdFor(real).get(5, TimeUnit.SECONDS);

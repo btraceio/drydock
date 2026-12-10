@@ -2,6 +2,7 @@ package app.drydock.workspace;
 
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,7 @@ class RemoteReviewGitHelperTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        Hosts.assumeBoxHelperRuns();
         repo = Files.createDirectory(tmp.resolve("repo"));
         scratchTmp = Files.createDirectory(tmp.resolve("scratch"));
         git("init", "-q", "-b", "main");

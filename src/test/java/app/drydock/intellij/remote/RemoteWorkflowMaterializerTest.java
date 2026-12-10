@@ -21,6 +21,7 @@ import app.drydock.sdlc.WorkflowMaterializer.Reason;
 import app.drydock.sdlc.WorkflowMaterializer.Result;
 import app.drydock.sdlc.WorkflowMaterializer.Success;
 import app.drydock.sdlc.WorkflowTarget;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.CommandRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,7 @@ class RemoteWorkflowMaterializerTest {
 
     @Test
     void sameRequestYieldsRemoteTextReferencesOnlyAndMatchesLocalRefusal() throws Exception {
+        Hosts.assumePosixShell();
         WorkflowMaterializationRequest r = request(Destination.WORKSPACE_BOX, 0);
         MaterializedWorkflow w = assertInstanceOf(Success.class, run(r)).workflow();
         assertEquals(Destination.WORKSPACE_BOX, w.destination());
@@ -129,6 +131,7 @@ class RemoteWorkflowMaterializerTest {
 
     @Test
     void unreachableCleanupBecomesDebtThenReconnectDeletes() throws Exception {
+        Hosts.assumePosixShell();
         MaterializedWorkflow w = assertInstanceOf(Success.class, run(request(Destination.WORKSPACE_BOX, 0))).workflow();
         String root = ((RemoteReference) w.references().get(0)).remotePath();
         String name = journal.leases().get(0).bundleId();
@@ -180,6 +183,7 @@ class RemoteWorkflowMaterializerTest {
 
     @Test
     void cancellationAndSupersessionReleaseWhatWasPublished() throws Exception {
+        Hosts.assumePosixShell();
         afterStage = cancel::cancel;
         assertEquals(Cancelled.INSTANCE, run(request(Destination.WORKSPACE_BOX, 0)));
         assertTrue(noTree());

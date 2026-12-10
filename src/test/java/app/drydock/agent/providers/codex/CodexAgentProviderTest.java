@@ -143,6 +143,7 @@ class CodexAgentProviderTest {
     @Test
     void headlessWriteUsesWorkspaceWriteAndTheBabysitDirectoryOnlyAfterCapabilityProbe(@TempDir Path dir)
             throws Exception {
+        Hosts.assumePosixShell();
         Path executable = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"
                 + "  printf '%s\\n' '--add-dir workspace-write'\n"
                 + "  exit 0\n"
@@ -163,6 +164,7 @@ class CodexAgentProviderTest {
 
     @Test
     void headlessWriteIsUnavailableWhenARequiredCapabilityIsMissingOrHelpFails(@TempDir Path dir) throws Exception {
+        Hosts.assumePosixShell();
         Path missing = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"
                 + "  printf '%s\\n' '--add-dir'\n"
                 + "  exit 0\n"
@@ -180,6 +182,7 @@ class CodexAgentProviderTest {
 
     @Test
     void definiteCapabilityResultsAreCachedButTransientProbeFailuresCanBeRetried(@TempDir Path dir) throws Exception {
+        Hosts.assumePosixShell();
         Path count = dir.resolve("probe-count");
         String quotedCount = "'" + count.toString().replace("'", "'\\''") + "'";
         Path executable = writeExecutable(dir, "if [ \"$1\" = exec ] && [ \"$2\" = --help ]; then\n"

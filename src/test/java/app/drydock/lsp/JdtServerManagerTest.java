@@ -7,6 +7,7 @@ import app.drydock.state.json.JsonValue.JsonNull;
 import app.drydock.state.json.JsonValue.JsonNumber;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1092,6 +1093,7 @@ class JdtServerManagerTest {
         Path javaHome = Files.createDirectories(tempDir.resolve("jdk/bin")).getParent();
         Path java = javaHome.resolve("bin/java");
         Files.writeString(java, "#!/bin/sh\necho 'openjdk version \"17.0.2\" 2024-01-01' >&2\n");
+        Hosts.assumePosixShell();
         Files.setPosixFilePermissions(java, PosixFilePermissions.fromString("rwxr-xr-x"));
         JdtServerManager.JavaProbe probe = JdtServerManager.processRunnerJavaProbe();
         assertEquals("17.0.2", probe.probe(javaHome));

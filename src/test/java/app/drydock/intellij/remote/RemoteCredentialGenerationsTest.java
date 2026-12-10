@@ -7,6 +7,7 @@ import app.drydock.intellij.remote.RemoteCredentialGenerations.Outcome;
 import app.drydock.intellij.remote.RemoteCredentialGenerations.Request;
 import app.drydock.mcp.RemoteAuthorizationPermit;
 import app.drydock.mcp.RemoteAuthorizationPermit.StaleAuthorizationException;
+import app.drydock.testing.Hosts;
 import app.drydock.workspace.RemoteEnrollmentEvidence.Reason;
 import app.drydock.workspace.RemoteEnrollmentEvidence.Verdict;
 import app.drydock.process.ProcessResult;
@@ -240,6 +241,8 @@ class RemoteCredentialGenerationsTest {
         Runnable afterScp = () -> { };
 
         FakeBox() throws Exception {
+            // The box is simulated by a local sh in owner-only POSIX directories.
+            Hosts.assumePosixShell();
             home = Files.createDirectory(tmp.resolve("home"), PosixFilePermissions.asFileAttribute(
                     PosixFilePermissions.fromString("rwx------")));
             localDir = Files.createDirectory(tmp.resolve("local"), PosixFilePermissions.asFileAttribute(

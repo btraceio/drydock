@@ -643,6 +643,7 @@ class GitStatusServiceTest {
     }
 
     private static GitExecutableLocator slowFetchGit(Path tmp, String branch) throws IOException {
+        Hosts.assumePosixShell();
         Path wrapper = tmp.resolve("git-wrapper");
         Files.writeString(wrapper, """
                 #!/bin/sh
@@ -885,6 +886,7 @@ class GitStatusServiceTest {
 
         Path readOnly = tmp.resolve("read-only");
         Files.createDirectory(readOnly);
+        assumeTrue(OwnerOnlyFiles.posix(readOnly), "makes a directory unwritable through POSIX permissions");
         Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"));
         try {
             GitCommandFailedException failure = assertThrows(GitCommandFailedException.class,

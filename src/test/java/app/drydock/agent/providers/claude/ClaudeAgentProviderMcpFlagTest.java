@@ -12,6 +12,7 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SshRemote;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -52,6 +53,7 @@ class ClaudeAgentProviderMcpFlagTest {
      * one capability under test varies.
      */
     private ClaudeAgentProvider provider(Path dir, boolean advertiseMcpConfig) throws IOException {
+        Hosts.assumePosixShell();
         Path stub = dir.resolve("claude");
         Files.writeString(stub, """
                 #!/bin/sh
