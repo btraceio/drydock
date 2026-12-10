@@ -251,7 +251,7 @@ public class AgentTabActionsRegistrationPlatformTest extends BasePlatformTestCas
         super.setUp();
         session = new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "Target",
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/Target")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/Target").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
         IsolatedCatalog.seed(session);
         // The unit-test sandbox runs with HeadlessDataManager, whose contexts

@@ -71,7 +71,7 @@ public class BatchTriageServiceDrainPlatformTest extends BasePlatformTestCase {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Triage session",
                 AgentBinding.unlaunched(AgentKind.CLAUDE),
-                new SessionWorkspace(Path.of("/tmp/wt"), Optional.of(Path.of("/tmp/wt")), true),
+                new SessionWorkspace(Path.of("/tmp/wt").toAbsolutePath(), Optional.of(Path.of("/tmp/wt").toAbsolutePath()), true),
                 Instant.parse("2026-11-23T10:15:30Z"))
                 .build();
     }

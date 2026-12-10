@@ -139,11 +139,11 @@ public class DelayedTaskStartTest extends DelayedTaskStartFixture {
     /** The dialog's inputs, headless, as the in-package dialog fixture builds them; the agent
       * entries are input data for the harness buttons, no service mock (T22b's fixture shape). */
     private static NewTaskPlan.Inputs inputs() {
-        SharedProject project = SharedProject.local(RepositoryId.newId(), Path.of("/tmp/t31b"),
+        SharedProject project = SharedProject.local(RepositoryId.newId(), Path.of("/tmp/t31b").toAbsolutePath(),
                 "profiler", Instant.EPOCH);
         return new NewTaskPlan.Inputs(project, "profiler", Optional.empty(),
                 List.of(agent(AgentKind.PI), agent(AgentKind.CLAUDE)), AgentKind.PI, "main",
-                List.of("main"), List.of("origin"), Set.of(), Path.of("/tmp"), false,
+                List.of("main"), List.of("origin"), Set.of(), Path.of("/tmp").toAbsolutePath(), false,
                 kind -> Optional.empty(), kind -> List.of(), kind -> ModelTiers.EMPTY, kind -> false);
     }
 

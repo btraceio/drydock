@@ -32,7 +32,7 @@ class AgentStripTextTest {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Fix the parser",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, mode),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 Instant.EPOCH)
                 .status(SessionStatus.RUNNING)
                 .build();

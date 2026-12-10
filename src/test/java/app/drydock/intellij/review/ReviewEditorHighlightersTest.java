@@ -99,6 +99,17 @@ class ReviewEditorHighlightersTest {
     }
 
     /** A live {@link Project} stand-in: user data and the identity the project filter reads. */
+    /**
+     * {@code posixPath} as a {@code VirtualFile} spells it on this host: the
+     * absolute path with '/' separators ({@code C:/repo/src/A.java} on Windows).
+     */
+    private static String vfsPath(String posixPath) {
+        if (posixPath == null) {
+            return null; // an editor with no file
+        }
+        return Path.of(posixPath).toAbsolutePath().toString().replace('\\', '/');
+    }
+
     private static Project project(String basePath) {
         Map<Key<?>, Object> userData = new HashMap<>();
         return (Project) java.lang.reflect.Proxy.newProxyInstance(
@@ -185,7 +196,7 @@ class ReviewEditorHighlightersTest {
 
         FakeEditor(Project project, String filePath, boolean directory, int lineCount) {
             this.project = project;
-            this.filePath = filePath;
+            this.filePath = vfsPath(filePath);
             this.directory = directory;
             this.lineCount = lineCount;
         }
@@ -295,7 +306,7 @@ class ReviewEditorHighlightersTest {
         ReviewEditorHighlighters highlighters;
 
         Layer(ReviewDiffInlays.EdtQueue edt, Disposable parent) {
-            this(edt, parent, Path.of("/repo"));
+            this(edt, parent, Path.of("/repo").toAbsolutePath());
         }
 
         Layer(ReviewDiffInlays.EdtQueue edt, Disposable parent, Path checkout) {
@@ -594,7 +605,7 @@ class ReviewEditorHighlightersTest {
 
     @Test
     void aRedundantCheckoutPathIsNormalizedBeforeMapping() {
-        Layer layer = new Layer(new DirectEdt(), Disposer.newDisposable(), Path.of("/x/../repo"));
+        Layer layer = new Layer(new DirectEdt(), Disposer.newDisposable(), Path.of("/x/../repo").toAbsolutePath());
         FakeEditor ours = new FakeEditor(layer.project, "/repo/src/A.java");
         layer.sources.editors.add(ours);
 
@@ -653,7 +664,7 @@ class ReviewEditorHighlightersTest {
         // Runs on the test thread — off the EDT the construction must fail
         // before any disposer bookkeeping or listener registration happens.
         assertThrows(IllegalStateException.class, () -> new ReviewEditorHighlighters(
-                project("/repo"), Path.of("/repo"), Disposer.newDisposable(),
+                project("/repo"), Path.of("/repo").toAbsolutePath(), Disposer.newDisposable(),
                 new DirectEdt(), sources, new RecordingNavigation()));
 
         assertTrue(sources.listeners.isEmpty());

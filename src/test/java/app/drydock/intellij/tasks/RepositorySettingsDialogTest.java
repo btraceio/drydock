@@ -57,7 +57,7 @@ public class RepositorySettingsDialogTest extends BasePlatformTestCase {
     }
 
     private SharedProject project(RepositoryId id) {
-        return SharedProject.local(id, Path.of("/work/profiling-backend"), "profiling-backend", ADDED);
+        return SharedProject.local(id, Path.of("/work/profiling-backend").toAbsolutePath(), "profiling-backend", ADDED);
     }
 
     /** Opens the dialog on the EDT, edits the workspace and identity fields, and saves. */

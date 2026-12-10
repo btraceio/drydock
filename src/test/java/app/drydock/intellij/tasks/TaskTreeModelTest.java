@@ -69,9 +69,9 @@ class TaskTreeModelTest {
 
     private static final Instant T = Instant.parse("2026-10-19T10:00:00Z");
 
-    private static final Path DRYDOCK = Path.of("/w/drydock");
-    private static final Path BTRACE = Path.of("/w/btrace");
-    private static final Path ALPHA = Path.of("/w/alpha");
+    private static final Path DRYDOCK = Path.of("/w/drydock").toAbsolutePath();
+    private static final Path BTRACE = Path.of("/w/btrace").toAbsolutePath();
+    private static final Path ALPHA = Path.of("/w/alpha").toAbsolutePath();
 
     /** Fluent inputs: every path given here is already canonical, as gather() makes them. */
     private static final class In {
@@ -348,7 +348,7 @@ class TaskTreeModelTest {
 
     @Test
     void singleTaskWorktreeIsFlatRowWithBranch() {
-        Path wt = Path.of("/wt/drydock-task-centric");
+        Path wt = Path.of("/wt/drydock-task-centric").toAbsolutePath();
         In in = new In().project(DRYDOCK).worktree(DRYDOCK, wt, "task-centric");
         in.sessions.add(session("Task-centric tool window", wt));
 
@@ -392,7 +392,7 @@ class TaskTreeModelTest {
 
     @Test
     void twoTasksInOneWorktreeBecomeGroup() {
-        Path wt = Path.of("/wt/btrace-jfr");
+        Path wt = Path.of("/wt/btrace-jfr").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, wt, "add-jfr-events");
         in.sessions.add(session("Add JFR events", wt));
         in.sessions.add(session("Review the JFR events", wt));
@@ -406,8 +406,8 @@ class TaskTreeModelTest {
 
     @Test
     void worktreeWithoutTaskIsIdleWorktree() {
-        Path idle = Path.of("/wt/btrace-old");
-        Path pruned = Path.of("/wt/btrace-gone");
+        Path idle = Path.of("/wt/btrace-old").toAbsolutePath();
+        Path pruned = Path.of("/wt/btrace-gone").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, idle, "old-experiment");
         in.worktrees.get(BTRACE).add(new Worktree(pruned, Optional.of("gone"), false, false, true, false,
                 Optional.empty(), false));
@@ -436,8 +436,8 @@ class TaskTreeModelTest {
 
     @Test
     void worktreesSectionExcludesWorktreesThatHaveSessions() {
-        Path occupied = Path.of("/wt/btrace-active");
-        Path sessionless = Path.of("/wt/btrace-idle");
+        Path occupied = Path.of("/wt/btrace-active").toAbsolutePath();
+        Path sessionless = Path.of("/wt/btrace-idle").toAbsolutePath();
         In in = new In().project(BTRACE)
                 .worktree(BTRACE, occupied, "active-work")
                 .worktree(BTRACE, sessionless, "idle-work");
@@ -452,8 +452,8 @@ class TaskTreeModelTest {
 
     @Test
     void aListingServedOnlyForBranchesLabelsSessionRowsAndKeepsTheWorktreesSectionAHusk() {
-        Path occupied = Path.of("/wt/btrace-active");
-        Path sessionless = Path.of("/wt/btrace-idle");
+        Path occupied = Path.of("/wt/btrace-active").toAbsolutePath();
+        Path sessionless = Path.of("/wt/btrace-idle").toAbsolutePath();
         In in = new In().project(BTRACE)
                 .worktree(BTRACE, occupied, "active-work")
                 .worktree(BTRACE, sessionless, "idle-work")
@@ -479,9 +479,9 @@ class TaskTreeModelTest {
 
     @Test
     void confirmedRemovalDisappearsFromTheBuiltModelBeforeARescan() {
-        Path staleOne = Path.of("/wt/btrace-old-one");
-        Path staleTwo = Path.of("/wt/btrace-old-two");
-        Path recent = Path.of("/wt/btrace-recent");
+        Path staleOne = Path.of("/wt/btrace-old-one").toAbsolutePath();
+        Path staleTwo = Path.of("/wt/btrace-old-two").toAbsolutePath();
+        Path recent = Path.of("/wt/btrace-recent").toAbsolutePath();
         In in = new In().project(BTRACE)
                 .worktree(BTRACE, staleOne, "old-one")
                 .worktree(BTRACE, staleTwo, "old-two")
@@ -502,10 +502,10 @@ class TaskTreeModelTest {
 
     @Test
     void inactiveWorktreesOlderThanSevenDaysAreGroupedAsStale() {
-        Path recent = Path.of("/wt/btrace-recent");
-        Path old = Path.of("/wt/btrace-old");
-        Path locked = Path.of("/wt/btrace-locked");
-        Path open = Path.of("/wt/btrace-open");
+        Path recent = Path.of("/wt/btrace-recent").toAbsolutePath();
+        Path old = Path.of("/wt/btrace-old").toAbsolutePath();
+        Path locked = Path.of("/wt/btrace-locked").toAbsolutePath();
+        Path open = Path.of("/wt/btrace-open").toAbsolutePath();
         In in = new In().project(BTRACE)
                 .worktree(BTRACE, recent, "recent")
                 .worktree(BTRACE, old, "old")
@@ -834,7 +834,7 @@ class TaskTreeModelTest {
 
     @Test
     void aRunningTaskFromAnotherWorktreeShownInThisWindowIsHere() {
-        Path feature = Path.of("/wt/btrace-feature");
+        Path feature = Path.of("/wt/btrace-feature").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, feature, "feature").current(BTRACE, BTRACE);
         ManagedAgentSession task = session("Hosted task", feature);
         in.sessions.add(task);
@@ -859,7 +859,7 @@ class TaskTreeModelTest {
 
     @Test
     void filterMatchesTaskNameOrBranchCaseInsensitive() {
-        Path wt = Path.of("/wt/btrace-jfr");
+        Path wt = Path.of("/wt/btrace-jfr").toAbsolutePath();
         In in = new In().project(BTRACE).project(ALPHA).project(DRYDOCK).current(DRYDOCK, DRYDOCK)
                 .worktree(BTRACE, wt, "add-jfr-events");
         in.sessions.add(session("Sampling events", wt));
@@ -874,7 +874,7 @@ class TaskTreeModelTest {
 
     @Test
     void plainSearchMatchingAProjectNameShowsTheWholeProject() {
-        Path other = Path.of("/wt/btrace-other");
+        Path other = Path.of("/wt/btrace-other").toAbsolutePath();
         In in = new In().project(BTRACE).project(ALPHA).worktree(BTRACE, other, "other");
         in.sessions.add(session("Sampling events", BTRACE));
         in.sessions.add(session("Unrelated", other));
@@ -938,7 +938,7 @@ class TaskTreeModelTest {
         // The default layout: <base>/<repo>-<slug>, never under the main
         // checkout, so no path prefix can place it once git forgets it.
         In in = new In().project(DRYDOCK);
-        ManagedAgentSession orphan = session("Removed outside Drydock", Path.of("/wt/drydock-gone"));
+        ManagedAgentSession orphan = session("Removed outside Drydock", Path.of("/wt/drydock-gone").toAbsolutePath());
         in.sessions.add(orphan);
         in.recordedRoots.put(orphan.repositoryId(), DRYDOCK);
 
@@ -1020,14 +1020,14 @@ class TaskTreeModelTest {
 
     @Test
     void pullRequestsExcludeDraftsAndCheckedOutOnesNewestFirst() {
-        In in = new In().project(DRYDOCK).worktree(DRYDOCK, Path.of("/wt/drydock-feature"), "feature/taken");
+        In in = new In().project(DRYDOCK).worktree(DRYDOCK, Path.of("/wt/drydock-feature").toAbsolutePath(), "feature/taken");
         in.pullRequestContainers.add(DRYDOCK);
         in.pullRequests.put(DRYDOCK, new PullRequestListing.Listed(List.of(
                 pullRequest(12, "Old one", "feature/old", false),
                 pullRequest(40, "New one", "feature/new", false),
                 pullRequest(41, "A draft", "feature/draft", true),
                 pullRequest(42, "Already local", "feature/taken", false))));
-        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-feature"), "feature/taken")));
+        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-feature").toAbsolutePath(), "feature/taken")));
 
         List<TaskNode> rows = pullRequestNodes(projectRow(TaskTreeModel.build(in.build()), DRYDOCK));
 
@@ -1043,7 +1043,7 @@ class TaskTreeModelTest {
                 pullRequest(7, "Checked out under pr-7", "feature/x", false))));
         // The worktree holds the pr-<n> branch a drydock checkout creates,
         // not the PR's own head branch.
-        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-pr-7"), "pr-7")));
+        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-pr-7").toAbsolutePath(), "pr-7")));
 
         ProjectRow row = projectRow(TaskTreeModel.build(in.build()), DRYDOCK);
 
@@ -1163,7 +1163,7 @@ class TaskTreeModelTest {
                 failingPullRequest(41, "feature/draft", true),
                 failingPullRequest(42, "feature/taken", false),
                 pullRequest(43, "Healthy", "feature/healthy", false))));
-        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-taken"), "feature/taken")));
+        in.pullRequestDedupWorktrees.put(DRYDOCK, List.of(linked(Path.of("/wt/drydock-taken").toAbsolutePath(), "feature/taken")));
 
         List<TaskNode> rows = pullRequestNodes(projectRow(TaskTreeModel.build(in.build()), DRYDOCK));
         assertEquals(List.of(43, 40), rows.stream().map(PullRequestRow.class::cast)
@@ -1177,8 +1177,8 @@ class TaskTreeModelTest {
 
     @Test
     void sessionRowsCarryTheirOwnJoinedPullRequestHealthPerRoot() {
-        Path btraceWt = Path.of("/wt/btrace-shared");
-        Path alphaWt = Path.of("/wt/alpha-shared");
+        Path btraceWt = Path.of("/wt/btrace-shared").toAbsolutePath();
+        Path alphaWt = Path.of("/wt/alpha-shared").toAbsolutePath();
         In in = new In().project(BTRACE).project(ALPHA)
                 .worktree(BTRACE, btraceWt, "feature/shared").worktree(ALPHA, alphaWt, "feature/shared");
         ManagedAgentSession inBtrace = session("Btrace work", btraceWt);
@@ -1201,8 +1201,8 @@ class TaskTreeModelTest {
 
     @Test
     void sessionRowsCarryTheirBabysittingPartAndTheScopedInputsKeepIt() {
-        Path watchedWt = Path.of("/wt/btrace-watched");
-        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12");
+        Path watchedWt = Path.of("/wt/btrace-watched").toAbsolutePath();
+        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, watchedWt, "feature/watched")
                 .worktree(BTRACE, babysitterWt, "HEAD");
         ManagedAgentSession watched = session("Watched", watchedWt);
@@ -1236,7 +1236,7 @@ class TaskTreeModelTest {
 
     @Test
     void anActiveBabysitterWithNoVisibleWatchedSessionIsHidden() {
-        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12");
+        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, babysitterWt, "HEAD");
         ManagedAgentSession babysitter = session("babysit PR #12", babysitterWt);
         in.sessions.add(babysitter);
@@ -1256,8 +1256,8 @@ class TaskTreeModelTest {
 
     @Test
     void aSearchHitOnTheHiddenBabysitterDoesNotShowIt() {
-        Path watchedWt = Path.of("/wt/btrace-watched");
-        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12");
+        Path watchedWt = Path.of("/wt/btrace-watched").toAbsolutePath();
+        Path babysitterWt = Path.of("/wt/btrace--babysit-pr12").toAbsolutePath();
         In in = new In().project(BTRACE).worktree(BTRACE, watchedWt, "feature/watched")
                 .worktree(BTRACE, babysitterWt, "HEAD");
         ManagedAgentSession watched = session("Watched", watchedWt);
@@ -1278,7 +1278,7 @@ class TaskTreeModelTest {
         // Running in another window whose base is ALPHA: the row still sits
         // under its own main checkout with its worktree's branch and the
         // join's answer for that session id.
-        Path feature = Path.of("/wt/btrace-feature");
+        Path feature = Path.of("/wt/btrace-feature").toAbsolutePath();
         In in = new In().project(BTRACE).project(ALPHA).worktree(BTRACE, feature, "feature/hosted")
                 .current(ALPHA, ALPHA);
         ManagedAgentSession hosted = session("Hosted elsewhere", feature.resolve("sub/dir"));
@@ -1286,7 +1286,7 @@ class TaskTreeModelTest {
         in.recordedRoots.put(hosted.repositoryId(), BTRACE);
         in.sessions.add(hosted);
         in.running.add(hosted.id());
-        in.hosts.put(hosted.id(), new TaskTreeModel.Host(Path.of("/wt/other-window"), "alpha"));
+        in.hosts.put(hosted.id(), new TaskTreeModel.Host(Path.of("/wt/other-window").toAbsolutePath(), "alpha"));
         BranchPullRequest failing = branchPullRequest(7, "feature/hosted", false, Set.of(CiFailure.FAILURE));
         in.pullRequestsBySession.put(hosted.id(), failing);
 
@@ -1486,7 +1486,7 @@ class TaskTreeModelTest {
     void theBranchesSectionListsEveryBranchWithItsOccupancy() {
         In in = new In().project(DRYDOCK)
                 .catalog(BranchRef.local("main"),
-                        new BranchRef("feature/x", false, Optional.of(Path.of("/wt/drydock--x")), false, false),
+                        new BranchRef("feature/x", false, Optional.of(Path.of("/wt/drydock--x").toAbsolutePath()), false, false),
                         BranchRef.remote("origin/feature/y"));
 
         ProjectRow project = projectRow(TaskTreeModel.build(in.build()), DRYDOCK);
@@ -1571,7 +1571,7 @@ class TaskTreeModelTest {
     void prSubgroupsDeduplicateWorktreesHideDraftsSortNewestFirstAndShowEmptyOrFailed() {
         In in = new In().project(BTRACE);
         in.pullRequestDedupWorktrees.put(BTRACE, List.of(
-                linked(Path.of("/wt/checked-out"), "feat/held")));
+                linked(Path.of("/wt/checked-out").toAbsolutePath(), "feat/held")));
         PrGroup prof = new PrGroup("pg-1", "Profiling", "comp: profiling");
         PrGroup empty = new PrGroup("pg-2", "Empty", "comp: none");
         PrGroup broken = new PrGroup("pg-3", "Broken", "comp: err");

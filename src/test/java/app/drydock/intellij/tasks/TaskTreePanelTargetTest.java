@@ -64,16 +64,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class TaskTreePanelTargetTest {
 
-    private static final Path REGISTERED_ROOT = Path.of("/work/profiling-backend");
-    private static final Path LINKED_WORKTREE = Path.of("/work/profiling-backend-fix");
+    private static final Path REGISTERED_ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
+    private static final Path LINKED_WORKTREE = Path.of("/work/profiling-backend-fix").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
 
     @Test
     void holderPredicateRequiresEqualPresentPaths() {
-        Path root = Path.of("/work/project");
+        Path root = Path.of("/work/project").toAbsolutePath();
 
         assertTrue(TaskTreePanel.isHolder(Optional.of(root), Optional.of(root)));
-        assertFalse(TaskTreePanel.isHolder(Optional.of(root), Optional.of(Path.of("/work/other"))));
+        assertFalse(TaskTreePanel.isHolder(Optional.of(root), Optional.of(Path.of("/work/other").toAbsolutePath())));
         assertFalse(TaskTreePanel.isHolder(Optional.empty(), Optional.of(root)));
         assertFalse(TaskTreePanel.isHolder(Optional.of(root), Optional.empty()));
         assertFalse(TaskTreePanel.isHolder(Optional.empty(), Optional.empty()));
@@ -270,7 +270,7 @@ class TaskTreePanelTargetTest {
         return keys;
     }
 
-    private static final Path OTHER_ROOT = Path.of("/work/drydock");
+    private static final Path OTHER_ROOT = Path.of("/work/drydock").toAbsolutePath();
 
     /** Sections of both projects, keyed "<file name>:<SectionKind>", with the real paths of a live tree. */
     private static JTree listingTree(ListingExpansionTracker tracker, Map<String, TreePath> sections) {
@@ -1276,8 +1276,8 @@ class TaskTreePanelTargetTest {
 
     @Test
     void theQuickDropCollectsEveryShownProjectsStaleWorktreesByRoot() {
-        IdleWorktree staleA = new IdleWorktree(Path.of("/w/a-wt"), "fix-a", Optional.empty(), false, false);
-        IdleWorktree staleB = new IdleWorktree(Path.of("/w/b-wt"), "fix-b", Optional.empty(), false, false);
+        IdleWorktree staleA = new IdleWorktree(Path.of("/w/a-wt").toAbsolutePath(), "fix-a", Optional.empty(), false, false);
+        IdleWorktree staleB = new IdleWorktree(Path.of("/w/b-wt").toAbsolutePath(), "fix-b", Optional.empty(), false, false);
         Section worktreesA = new Section(SectionKind.WORKTREES,
                 List.of(new StaleWorktrees(List.of(staleA))));
         Section worktreesB = new Section(SectionKind.WORKTREES,

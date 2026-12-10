@@ -485,7 +485,7 @@ public class AgentConsoleStripPlatformTest extends BasePlatformTestCase {
         ManagedAgentSession built = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), displayName,
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + displayName)), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/" + displayName).toAbsolutePath()), Instant.EPOCH)
                 .status(status).build();
         return built.withAgentSessionId(agentSessionId);
     }

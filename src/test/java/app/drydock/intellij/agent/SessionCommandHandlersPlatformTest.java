@@ -257,7 +257,7 @@ public class SessionCommandHandlersPlatformTest extends BasePlatformTestCase {
     private ManagedAgentSession.Builder row(String displayName) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), displayName,
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + displayName)), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/" + displayName).toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.IDLE);
     }
 

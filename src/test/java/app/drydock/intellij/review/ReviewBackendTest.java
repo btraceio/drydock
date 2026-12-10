@@ -291,7 +291,7 @@ class ReviewBackendTest {
                 Optional.empty(), PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }
 
-    private static final Repository REPO = new Repository(RepositoryId.newId(), Path.of("/"), "example",
+    private static final Repository REPO = new Repository(RepositoryId.newId(), Path.of("/").toAbsolutePath(), "example",
             Instant.now(), Instant.now(), RepositorySettings.DEFAULT);
 
     private HttpResponse<String> call(String url, String token, String body) throws Exception {

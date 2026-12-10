@@ -22,8 +22,10 @@ import app.drydock.agent.providers.claude.internal.ClaudeExecutableLocator;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SshRemote;
 import app.drydock.process.SshCommandBuilder;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -64,8 +66,8 @@ class ClaudeAgentProviderTest {
     /** Force "not found" so capability detection yields the conservative all-false caps deterministically. */
     private ClaudeAgentProvider newProviderNoExecutable() {
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")), null, noDdtool());
-        provider.init(new AgentContext(Path.of("/tmp"), Path.of("/tmp/activity"),
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()), null, noDdtool());
+        provider.init(new AgentContext(Path.of("/tmp").toAbsolutePath(), Path.of("/tmp/activity").toAbsolutePath(),
                 Executors.newVirtualThreadPerTaskExecutor()));
         return provider;
     }
@@ -91,7 +93,7 @@ class ClaudeAgentProviderTest {
     void createWithConservativeCapsIsBarClaude() {
         // With no executable, caps detect conservatively (no -n/--session-id/--settings).
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(
-                new CreateContext("Session 1", "uuid-1", Path.of("/tmp"), Optional.empty(), Optional.empty()));
+                new CreateContext("Session 1", "uuid-1", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertEquals(ENV + "claude", plan.command());
         assertFalse(plan.sessionIdUsed());
         assertTrue(plan.supported());
@@ -100,7 +102,7 @@ class ClaudeAgentProviderTest {
     @Test
     void createCarriesThePickedStartingModel() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("Session 1", "uuid-1",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), Optional.of("sonnet"), false, false,
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), Optional.of("sonnet"), false, false,
                 Optional.empty(), List.of()));
         assertEquals(ENV + "claude --model 'sonnet'", plan.command());
     }
@@ -108,7 +110,7 @@ class ClaudeAgentProviderTest {
     @Test
     void remoteCreateCarriesThePickedStartingModel() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("Session 1", "uuid-1",
-                Path.of("/tmp"), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty(),
+                Path.of("/tmp").toAbsolutePath(), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty(),
                 Optional.of("opus"), false, false, Optional.empty(), List.of()));
         String command = plan.command();
         // The remote command is double-quoted by SshCommandBuilder (outer ssh
@@ -121,7 +123,7 @@ class ClaudeAgentProviderTest {
     @Test
     void createWithoutAModelOmitsTheModelFlag() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("Session 1", "uuid-1",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), Optional.empty(), false, false,
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), Optional.empty(), false, false,
                 Optional.empty(), List.of()));
         assertFalse(plan.command().contains("--model"), plan.command());
     }
@@ -136,21 +138,21 @@ class ClaudeAgentProviderTest {
     @Test
     void resumePrefersSessionId() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("abc-123"), Optional.of("name"), Path.of("/tmp"), Optional.empty(), Optional.empty()));
+                new ResumeContext(Optional.of("abc-123"), Optional.of("name"), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertEquals(ENV + "claude --resume 'abc-123'", plan.command());
     }
 
     @Test
     void resumeFallsBackToName() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.empty(), Optional.of("my-name"), Path.of("/tmp"), Optional.empty(), Optional.empty()));
+                new ResumeContext(Optional.empty(), Optional.of("my-name"), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertEquals(ENV + "claude --resume 'my-name'", plan.command());
     }
 
     @Test
     void resumeFallsBackToBare() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty()));
+                new ResumeContext(Optional.empty(), Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()));
         assertEquals(ENV + "claude --resume", plan.command());
     }
 
@@ -228,10 +230,10 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = newProviderNoExecutable();
 
         assertTrue(provider.buildCreateCommand(new CreateContext(
-                "Session 1", "uuid-1", Path.of("/tmp"), Optional.empty(), Optional.empty()))
+                "Session 1", "uuid-1", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()))
                 .command().contains("LANG=en_US.UTF-8"));
         assertTrue(provider.buildResumeCommand(new ResumeContext(
-                Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty()))
+                Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()))
                 .command().contains("LANG=en_US.UTF-8"));
     }
 
@@ -240,10 +242,10 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = newProviderNoExecutable();
 
         assertTrue(provider.buildCreateCommand(new CreateContext(
-                "Session 1", "uuid-1", Path.of("/tmp"), Optional.empty(), Optional.empty()))
+                "Session 1", "uuid-1", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()))
                 .command().contains("CLAUDE_CODE_NO_FLICKER=1"));
         assertTrue(provider.buildResumeCommand(new ResumeContext(
-                Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty()))
+                Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty()))
                 .command().contains("CLAUDE_CODE_NO_FLICKER=1"));
     }
 
@@ -265,11 +267,11 @@ class ClaudeAgentProviderTest {
         Files.createDirectories(stateDir.resolve("activity"));
         Files.writeString(stateDir.resolve("hooks").resolve("settings.json"), "{}");
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")), container, noDdtool());
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()), container, noDdtool());
         provider.init(new AgentContext(stateDir, stateDir.resolve("activity"),
                 Executors.newVirtualThreadPerTaskExecutor()));
         provider.activity().orElseThrow().install();   // writes hooks/settings.json
-        LaunchPlan plan = provider.buildCreateCommand(new CreateContext("S", "sess-eval", Path.of("/tmp"),
+        LaunchPlan plan = provider.buildCreateCommand(new CreateContext("S", "sess-eval", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), true));
         String cmd = plan.command();
         assertTrue(cmd.startsWith("docker run "), () -> "eval create wraps in docker: " + cmd);
@@ -291,24 +293,24 @@ class ClaudeAgentProviderTest {
         ClaudeEvalContainer container = new ClaudeEvalContainer(stateDir, resolver);
         container.mark("sess-eval").orElseThrow();
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")), container, noDdtool());
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()), container, noDdtool());
         provider.init(new AgentContext(stateDir, stateDir.resolve("activity"),
                 Executors.newVirtualThreadPerTaskExecutor()));
         provider.activity().orElseThrow().install();
-        CreateContext create = new CreateContext("S", "sess-eval", Path.of("/tmp"),
+        CreateContext create = new CreateContext("S", "sess-eval", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), true);
         String mount = stateDir.resolve("workflow-namespaces").resolve("ns-1") + "':ro";
 
         assertFalse(provider.buildCreateCommand(create).command().contains("workflow-namespaces"));
         assertFalse(provider.buildCreateCommand(create.withWorkflowAccess(
-                new LocalWorkflowAccess(List.of(Path.of("/stage")), Optional.empty()))).command()
+                new LocalWorkflowAccess(List.of(Path.of("/stage").toAbsolutePath()), Optional.empty()))).command()
                 .contains("workflow-namespaces"));
-        LocalWorkflowAccess access = new LocalWorkflowAccess(List.of(Path.of("/stage")), Optional.of("ns-1"));
+        LocalWorkflowAccess access = new LocalWorkflowAccess(List.of(Path.of("/stage").toAbsolutePath()), Optional.of("ns-1"));
         String cmd = provider.buildCreateCommand(create.withWorkflowAccess(access)).command();
         assertTrue(cmd.contains(mount), cmd);
-        assertFalse(cmd.contains("/stage"), "read roots are never mounted into the container: " + cmd);
+        assertFalse(cmd.contains(Path.of("/stage").toAbsolutePath().toString()), "read roots are never mounted into the container: " + cmd);
         String resume = provider.buildResumeCommand(new ResumeContext(Optional.of("sess-eval"), Optional.empty(),
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), true, false, List.of(), Optional.empty())
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), true, false, List.of(), Optional.empty())
                 .withWorkflowAccess(access)).command();
         assertTrue(resume.contains(mount), resume);
         // The task-resource refusal still comes first, namespace or not.
@@ -320,7 +322,7 @@ class ClaudeAgentProviderTest {
     void evalCreateThrowsWhenSetupMissing() {
         ClaudeAgentProvider provider = newProviderNoExecutable();
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
-                provider.buildCreateCommand(new CreateContext("S", "no-such-sess", Path.of("/tmp"),
+                provider.buildCreateCommand(new CreateContext("S", "no-such-sess", Path.of("/tmp").toAbsolutePath(),
                         Optional.empty(), Optional.empty(), true)));
     }
 
@@ -340,11 +342,11 @@ class ClaudeAgentProviderTest {
             @Override protected Optional<Path> discover() { return Optional.of(fakeDdtool); }
         };
         ClaudeAgentProvider provider = new ClaudeAgentProvider(
-                new ClaudeExecutableLocator(Path.of("/nonexistent/claude")), null, ddtool);
-        provider.init(new AgentContext(Path.of("/tmp"), Path.of("/tmp/activity"),
+                new ClaudeExecutableLocator(Path.of("/nonexistent/claude").toAbsolutePath()), null, ddtool);
+        provider.init(new AgentContext(Path.of("/tmp").toAbsolutePath(), Path.of("/tmp/activity").toAbsolutePath(),
                 Executors.newVirtualThreadPerTaskExecutor()));
         String command = provider.buildCreateCommand(
-                new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty())).command();
+                new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())).command();
         int envIdx = command.indexOf(ENV);
         int pathIdx = command.indexOf("PATH='");
         int claudeIdx = command.indexOf(" claude", pathIdx < 0 ? 0 : pathIdx);
@@ -378,9 +380,9 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = newProviderNoExecutable();
 
         String created = provider.buildCreateCommand(new CreateContext(
-                "S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty(), false, true)).command();
+                "S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), false, true)).command();
         String resumed = provider.buildResumeCommand(new ResumeContext(
-                Optional.of("sess"), Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty(),
+                Optional.of("sess"), Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(),
                 false, true)).command();
 
         assertFalse(created.contains("--permission-mode"), created);
@@ -394,7 +396,7 @@ class ClaudeAgentProviderTest {
         // noDdtool() -> ddtool unresolved -> nothing to inject.
         ClaudeAgentProvider provider = newProviderNoExecutable();
         String command = provider.buildCreateCommand(
-                new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty())).command();
+                new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())).command();
         assertEquals(ENV + "claude", command);
         assertFalse(command.contains("PATH='"), "no PATH override when ddtool is absent/on PATH: " + command);
     }
@@ -407,12 +409,12 @@ class ClaudeAgentProviderTest {
     @Test
     void theInitialPromptIsThePositionalPromptAfterEndOfOptions() {
         ClaudeAgentProvider provider = newProviderNoExecutable();
-        String command = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp"),
+        String command = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), false, false,
                 Optional.of("--fix the 'parser' crash"))).command();
         assertTrue(command.endsWith(" -- '--fix the '\\''parser'\\'' crash'"), command);
 
-        String blank = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp"),
+        String blank = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty(), false, false, Optional.of("  "))).command();
         assertEquals(ENV + "claude", blank, "a blank task must not become an empty first message");
     }
@@ -421,16 +423,20 @@ class ClaudeAgentProviderTest {
 
     /** One plain extra directory, the minimal request. */
     private static final LaunchResources ONE_DIR = new LaunchResources(
-            List.of(Path.of("/wt/prereq")), Optional.empty());
+            List.of(Path.of("/wt/prereq").toAbsolutePath()), Optional.empty());
+
+    /** A double quote for the embedded-quote case, where the host's file names may hold one. */
+    private static final String DQ = Hosts.fileNameQuote();
 
     /** Three extra directories whose paths carry a space, an embedded quote, and a leading dash. */
     private static final LaunchResources NASTY_DIRS = new LaunchResources(List.of(
-            Path.of("/wt/prereq one"), Path.of("/wt/it's \"quoted\" wt"), Path.of("/-lead-dash/wt")),
+            Path.of("/wt/prereq one").toAbsolutePath(), Path.of("/wt/it's " + DQ + "quoted" + DQ + " wt").toAbsolutePath(), Path.of("/-lead-dash/wt").toAbsolutePath()),
             Optional.empty());
 
     /** The shell-quoted add-dir arguments NASTY_DIRS must render as. */
-    private static final String NASTY_ADD_DIRS = " --add-dir '/wt/prereq one' --add-dir '/wt/it'\\''s \"quoted\" wt'"
-            + " --add-dir '/-lead-dash/wt'";
+    private static final String NASTY_ADD_DIRS = " --add-dir '" + Path.of("/wt/prereq one").toAbsolutePath() + "' --add-dir '"
+            + Path.of("/wt").toAbsolutePath() + File.separator + "it'\\''s " + DQ + "quoted" + DQ + " wt'"
+            + " --add-dir '" + Path.of("/-lead-dash/wt").toAbsolutePath() + "'";
 
     /**
      * Each requested extra working directory is one safely quoted {@code
@@ -441,7 +447,7 @@ class ClaudeAgentProviderTest {
     @Test
     void createRendersEachExtraDirectoryAsAQuotedAddDir() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(
-                new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty())
+                new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())
                         .withLaunchResources(NASTY_DIRS));
         assertEquals(ENV + "claude" + NASTY_ADD_DIRS, plan.command());
     }
@@ -449,7 +455,7 @@ class ClaudeAgentProviderTest {
     @Test
     void resumeRendersEachExtraDirectoryAsAQuotedAddDirAfterTheResumeId() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.empty(), Optional.empty()).withLaunchResources(NASTY_DIRS));
         assertEquals(ENV + "claude --resume 'abc-123'" + NASTY_ADD_DIRS, plan.command());
     }
@@ -462,30 +468,30 @@ class ClaudeAgentProviderTest {
     @Test
     void extraDirectoriesStayBeforeThePositionalPromptOnCreateAndResume() {
         String created = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), false, false,
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), false, false,
                 Optional.of("--fix the 'parser' crash")).withLaunchResources(ONE_DIR)).command();
-        assertEquals(ENV + "claude --add-dir '/wt/prereq' -- '--fix the '\\''parser'\\'' crash'", created);
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' -- '--fix the '\\''parser'\\'' crash'", created);
 
         String resumed = newProviderNoExecutable().buildResumeCommand(new ResumeContext(Optional.of("abc-123"),
-                Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty(), false, false, List.of(),
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), false, false, List.of(),
                 Optional.of("pick up")).withLaunchResources(ONE_DIR)).command();
-        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '/wt/prereq' -- 'pick up'", resumed);
+        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' -- 'pick up'", resumed);
     }
 
     /** Duplicates collapse to the first occurrence, in first-occurrence order. */
     @Test
     void duplicateDirectoriesCollapseKeepingFirstOccurrenceOrder() {
-        LaunchResources dups = new LaunchResources(List.of(Path.of("/wt/a"), Path.of("/wt/b"),
-                Path.of("/wt/a"), Path.of("/wt/c"), Path.of("/wt/b")), Optional.empty());
+        LaunchResources dups = new LaunchResources(List.of(Path.of("/wt/a").toAbsolutePath(), Path.of("/wt/b").toAbsolutePath(),
+                Path.of("/wt/a").toAbsolutePath(), Path.of("/wt/c").toAbsolutePath(), Path.of("/wt/b").toAbsolutePath()), Optional.empty());
         LaunchPlan create = newProviderNoExecutable().buildCreateCommand(
-                new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty())
+                new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())
                         .withLaunchResources(dups));
-        assertEquals(ENV + "claude --add-dir '/wt/a' --add-dir '/wt/b' --add-dir '/wt/c'", create.command());
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/wt/a").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/b").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/c").toAbsolutePath() + "'", create.command());
 
         LaunchPlan resume = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.empty(), Optional.empty()).withLaunchResources(dups));
-        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '/wt/a' --add-dir '/wt/b' --add-dir '/wt/c'",
+        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '" + Path.of("/wt/a").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/b").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/c").toAbsolutePath() + "'",
                 resume.command());
     }
 
@@ -500,27 +506,27 @@ class ClaudeAgentProviderTest {
     void createAndResumeWithoutExtraDirectoriesKeepTodayExactCommand() {
         ClaudeAgentProvider provider = newProviderNoExecutable();
 
-        String bareCreate = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp"),
+        String bareCreate = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty())).command();
-        String emptyCreate = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp"),
+        String emptyCreate = provider.buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty())
                 .withLaunchResources(new LaunchResources(List.of(), Optional.empty()))).command();
         String guidanceOnlyCreate = provider.buildCreateCommand(new CreateContext("S", "uuid",
-                Path.of("/tmp"), Optional.empty(), Optional.empty())
-                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance")))))
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())
+                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance").toAbsolutePath()))))
                 .command();
         assertEquals(ENV + "claude", bareCreate);
         assertEquals(bareCreate, emptyCreate);
         assertEquals(bareCreate, guidanceOnlyCreate);
 
         String bareResume = provider.buildResumeCommand(new ResumeContext(Optional.of("abc-123"),
-                Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty())).command();
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())).command();
         String emptyResume = provider.buildResumeCommand(new ResumeContext(Optional.of("abc-123"),
-                Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty())
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())
                 .withLaunchResources(new LaunchResources(List.of(), Optional.empty()))).command();
         String guidanceOnlyResume = provider.buildResumeCommand(new ResumeContext(Optional.of("abc-123"),
-                Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty())
-                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance")))))
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())
+                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/guidance").toAbsolutePath()))))
                 .command();
         assertEquals(ENV + "claude --resume 'abc-123'", bareResume);
         assertEquals(bareResume, emptyResume);
@@ -535,14 +541,14 @@ class ClaudeAgentProviderTest {
     @Test
     void repeatedResumesRenderTheSameAddDirsEveryTime() {
         ClaudeAgentProvider provider = newProviderNoExecutable();
-        ResumeContext withDirs = new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+        ResumeContext withDirs = new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty()).withLaunchResources(ONE_DIR);
-        String expected = ENV + "claude --resume 'abc-123' --add-dir '/wt/prereq'";
+        String expected = ENV + "claude --resume 'abc-123' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'";
         assertEquals(expected, provider.buildResumeCommand(withDirs).command());
         assertEquals(expected, provider.buildResumeCommand(withDirs).command());
         assertEquals(ENV + "claude --resume 'abc-123'",
                 provider.buildResumeCommand(new ResumeContext(Optional.of("abc-123"), Optional.empty(),
-                        Path.of("/tmp"), Optional.empty(), Optional.empty())).command());
+                        Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty())).command());
         assertEquals(expected, provider.buildResumeCommand(withDirs).command());
     }
 
@@ -555,25 +561,25 @@ class ClaudeAgentProviderTest {
     @Test
     void remoteCreateRefusesRequestedExtraDirectories() {
         LaunchPlan refused = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid",
-                Path.of("/tmp"), Optional.of(new SshRemote("build-box", "/srv")), Optional.empty())
+                Path.of("/tmp").toAbsolutePath(), Optional.of(new SshRemote("build-box", "/srv")), Optional.empty())
                 .withLaunchResources(ONE_DIR));
         assertFalse(refused.supported());
 
         LaunchPlan plain = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid",
-                Path.of("/tmp"), Optional.of(new SshRemote("build-box", "/srv")), Optional.empty()));
+                Path.of("/tmp").toAbsolutePath(), Optional.of(new SshRemote("build-box", "/srv")), Optional.empty()));
         assertTrue(plain.supported());
     }
 
     @Test
     void remoteResumeRefusesRequestedExtraDirectories() {
         LaunchPlan refused = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.of(new SshRemote("build-box", "/srv")), Optional.empty())
                         .withLaunchResources(ONE_DIR));
         assertFalse(refused.supported());
 
         LaunchPlan plain = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.of(new SshRemote("build-box", "/srv")), Optional.empty()));
         assertTrue(plain.supported());
     }
@@ -588,14 +594,14 @@ class ClaudeAgentProviderTest {
     @Test
     void evalCreateRefusesRequestedExtraDirectories() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "sess-eval",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), true).withLaunchResources(ONE_DIR));
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), true).withLaunchResources(ONE_DIR));
         assertFalse(plan.supported());
     }
 
     @Test
     void evalResumeRefusesRequestedExtraDirectories() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("sess-eval"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("sess-eval"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.empty(), Optional.empty(), true, false, List.of(), Optional.empty())
                         .withLaunchResources(ONE_DIR));
         assertFalse(plan.supported());
@@ -604,14 +610,14 @@ class ClaudeAgentProviderTest {
     // ---- local workflow read roots (LocalWorkflowAccess) -------------------
 
     private static final LocalWorkflowAccess ACCESS = new LocalWorkflowAccess(
-            List.of(Path.of("/stage/wf one"), Path.of("/wt/prereq")), Optional.of("ns-1"));
+            List.of(Path.of("/stage/wf one").toAbsolutePath(), Path.of("/wt/prereq").toAbsolutePath()), Optional.of("ns-1"));
 
     private static CreateContext createCtx() {
-        return new CreateContext("S", "uuid", Path.of("/tmp"), Optional.empty(), Optional.empty());
+        return new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty());
     }
 
     private static ResumeContext resumeCtx() {
-        return new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp"),
+        return new ResumeContext(Optional.of("abc-123"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                 Optional.empty(), Optional.empty());
     }
 
@@ -620,12 +626,12 @@ class ClaudeAgentProviderTest {
     void workflowReadRootsAreUnionedIntoAddDirOnCreateAndResume() {
         String create = newProviderNoExecutable().buildCreateCommand(
                 createCtx().withLaunchResources(ONE_DIR).withWorkflowAccess(ACCESS)).command();
-        assertEquals(ENV + "claude --add-dir '/wt/prereq' --add-dir '/stage/wf one'", create);
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "'", create);
         String resume = newProviderNoExecutable().buildResumeCommand(
                 resumeCtx().withLaunchResources(ONE_DIR).withWorkflowAccess(ACCESS)).command();
-        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '/wt/prereq' --add-dir '/stage/wf one'", resume);
+        assertEquals(ENV + "claude --resume 'abc-123' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "' --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "'", resume);
 
-        assertEquals(ENV + "claude --add-dir '/stage/wf one' --add-dir '/wt/prereq'",
+        assertEquals(ENV + "claude --add-dir '" + Path.of("/stage/wf one").toAbsolutePath() + "' --add-dir '" + Path.of("/wt/prereq").toAbsolutePath() + "'",
                 newProviderNoExecutable().buildCreateCommand(createCtx().withWorkflowAccess(ACCESS)).command());
         assertEquals(ENV + "claude", newProviderNoExecutable().buildCreateCommand(createCtx()).command());
         assertEquals(ENV + "claude --resume 'abc-123'",
@@ -636,13 +642,13 @@ class ClaudeAgentProviderTest {
     @Test
     void workflowAccessLeavesRefusalsAndGuidanceUnchanged() {
         assertFalse(newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "sess-eval",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), true)
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), true)
                 .withLaunchResources(ONE_DIR).withWorkflowAccess(ACCESS)).supported());
         assertFalse(newProviderNoExecutable().buildResumeCommand(new ResumeContext(Optional.of("e"),
-                Optional.empty(), Path.of("/tmp"), Optional.empty(), Optional.empty(), true, false,
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), true, false,
                 List.of(), Optional.empty()).withLaunchResources(ONE_DIR).withWorkflowAccess(ACCESS)).supported());
         SshRemote box = new SshRemote("build-box", "/srv");
-        assertFalse(newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp"),
+        assertFalse(newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "uuid", Path.of("/tmp").toAbsolutePath(),
                 Optional.of(box), Optional.empty()).withLaunchResources(ONE_DIR).withWorkflowAccess(ACCESS))
                 .supported());
         String command = newProviderNoExecutable().buildCreateCommand(createCtx().withWorkflowAccess(
@@ -652,8 +658,8 @@ class ClaudeAgentProviderTest {
                 .command().contains("--plugin-dir"));
         // Guidance-only resources stay refused for eval even with read roots present.
         assertFalse(newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "sess-eval",
-                Path.of("/tmp"), Optional.empty(), Optional.empty(), true)
-                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/g"))))
+                Path.of("/tmp").toAbsolutePath(), Optional.empty(), Optional.empty(), true)
+                .withLaunchResources(new LaunchResources(List.of(), Optional.of(Path.of("/g").toAbsolutePath())))
                 .withWorkflowAccess(ACCESS)).supported());
     }
 
@@ -774,7 +780,7 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = fullCapsProvider(dir);
 
         LaunchPlan plan = provider.buildCreateCommand(new CreateContext("My session", "gen-42",
-                Path.of("/wt/repo"), Optional.empty(), Optional.empty(), Optional.of("sonnet"), false, true,
+                Path.of("/wt/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), Optional.of("sonnet"), false, true,
                 Optional.of("Fix the 'parser' today"), List.of()));
 
         assertEquals(ENV + AgentCommands.shellQuote(dir.resolve("claude").toString())
@@ -797,7 +803,7 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = fullCapsProvider(dir);
 
         LaunchPlan plan = provider.buildCreateCommand(new CreateContext("My session", "gen-42",
-                Path.of("/wt/repo"), Optional.empty(), Optional.empty()));
+                Path.of("/wt/repo").toAbsolutePath(), Optional.empty(), Optional.empty()));
 
         assertEquals(ENV + AgentCommands.shellQuote(dir.resolve("claude").toString())
                         + " -n 'My session' --session-id 'gen-42'"
@@ -818,13 +824,13 @@ class ClaudeAgentProviderTest {
         String binary = AgentCommands.shellQuote(dir.resolve("claude").toString());
 
         String byId = provider.buildResumeCommand(new ResumeContext(Optional.of("conv-7"), Optional.empty(),
-                Path.of("/wt/repo"), Optional.empty(), Optional.empty(), false, true, List.of(),
+                Path.of("/wt/repo").toAbsolutePath(), Optional.empty(), Optional.empty(), false, true, List.of(),
                 Optional.of("pick up"))).command();
         assertEquals(ENV + binary + " --resume 'conv-7'" + settings
                 + " --permission-mode plan -- " + AgentCommands.shellQuote("pick up"), byId);
 
         String byName = provider.buildResumeCommand(new ResumeContext(Optional.empty(), Optional.of("my-name"),
-                Path.of("/wt/repo"), Optional.empty(), Optional.empty())).command();
+                Path.of("/wt/repo").toAbsolutePath(), Optional.empty(), Optional.empty())).command();
         assertEquals(ENV + binary + " --resume 'my-name'" + settings, byName);
     }
 
@@ -838,7 +844,7 @@ class ClaudeAgentProviderTest {
     @Test
     void remoteCreateWithoutPersistenceRendersTodayExactString() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("My session", "gen-42",
-                Path.of("/tmp"), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty()));
+                Path.of("/tmp").toAbsolutePath(), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty()));
 
         assertEquals(REMOTE_SSH_PREFIX + "exec env LANG=en_US.UTF-8 CLAUDE_CODE_NO_FLICKER=1 claude'",
                 plan.command());
@@ -850,7 +856,7 @@ class ClaudeAgentProviderTest {
     @Test
     void remoteCreateWithAModelRendersTodayExactString() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("My session", "gen-42",
-                Path.of("/tmp"), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty(),
+                Path.of("/tmp").toAbsolutePath(), Optional.of(new SshRemote("build-box", "/srv/repo")), Optional.empty(),
                 Optional.of("opus"), false, false, Optional.empty(), List.of()));
 
         assertEquals(REMOTE_SSH_PREFIX
@@ -870,15 +876,15 @@ class ClaudeAgentProviderTest {
         String prefix = REMOTE_SSH_PREFIX + "exec env LANG=en_US.UTF-8 CLAUDE_CODE_NO_FLICKER=1 claude --resume ";
 
         String byId = provider.buildResumeCommand(new ResumeContext(Optional.of("conv-7"), Optional.empty(),
-                Path.of("/tmp"), remote, Optional.empty())).command();
+                Path.of("/tmp").toAbsolutePath(), remote, Optional.empty())).command();
         assertEquals(prefix + "'\\''conv-7'\\'''", byId);
 
         String byName = provider.buildResumeCommand(new ResumeContext(Optional.empty(), Optional.of("my-name"),
-                Path.of("/tmp"), remote, Optional.empty())).command();
+                Path.of("/tmp").toAbsolutePath(), remote, Optional.empty())).command();
         assertEquals(prefix + "'\\''my-name'\\'''", byName);
 
         String bare = provider.buildResumeCommand(new ResumeContext(Optional.empty(), Optional.empty(),
-                Path.of("/tmp"), remote, Optional.empty())).command();
+                Path.of("/tmp").toAbsolutePath(), remote, Optional.empty())).command();
         assertEquals(REMOTE_SSH_PREFIX + "exec env LANG=en_US.UTF-8 CLAUDE_CODE_NO_FLICKER=1 claude --resume'",
                 bare);
     }
@@ -933,7 +939,7 @@ class ClaudeAgentProviderTest {
     @Test
     void persistentCreateRendersTheAttachOrCreateTmuxPlan() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("My session",
-                "gen-42", Path.of("/tmp"), Optional.of(BOX), Optional.empty(), Optional.of("sonnet"),
+                "gen-42", Path.of("/tmp").toAbsolutePath(), Optional.of(BOX), Optional.empty(), Optional.of("sonnet"),
                 false, true, Optional.of("Fix the parser today"), List.of())
                 .withPersistence(persistence()));
 
@@ -951,7 +957,7 @@ class ClaudeAgentProviderTest {
     @Test
     void persistentCreateWithoutModelReadOnlyOrPrompt() {
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "gen-42",
-                Path.of("/tmp"), Optional.of(BOX), Optional.empty())
+                Path.of("/tmp").toAbsolutePath(), Optional.of(BOX), Optional.empty())
                 .withPersistence(persistence()));
 
         assertEquals(boxPlan(boxExec("claude -n 'S' --session-id 'gen-42'")), plan.command());
@@ -969,7 +975,7 @@ class ClaudeAgentProviderTest {
     @Test
     void persistentResumeRendersTheAttachPlanById() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.of(BOX), Optional.empty(), false, true, List.of(),
                         Optional.of("pick up"))
                         .withPersistence(persistence()));
@@ -986,7 +992,7 @@ class ClaudeAgentProviderTest {
     @Test
     void persistentResumeWithoutReadOnlyOrPrompt() {
         LaunchPlan plan = newProviderNoExecutable().buildResumeCommand(
-                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.of(BOX), Optional.empty())
                         .withPersistence(persistence()));
 
@@ -1006,13 +1012,13 @@ class ClaudeAgentProviderTest {
         Optional<SshRemote> box = Optional.of(BOX);
 
         LaunchPlan noId = provider.buildResumeCommand(new ResumeContext(Optional.empty(),
-                Optional.of("my-name"), Path.of("/tmp"), box, Optional.empty())
+                Optional.of("my-name"), Path.of("/tmp").toAbsolutePath(), box, Optional.empty())
                 .withPersistence(persistence()));
         LaunchPlan blankId = provider.buildResumeCommand(new ResumeContext(Optional.of("  "),
-                Optional.empty(), Path.of("/tmp"), box, Optional.empty())
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), box, Optional.empty())
                 .withPersistence(persistence()));
         LaunchPlan bare = provider.buildResumeCommand(new ResumeContext(Optional.empty(),
-                Optional.empty(), Path.of("/tmp"), box, Optional.empty())
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), box, Optional.empty())
                 .withPersistence(persistence()));
 
         assertFalse(noId.supported(), "a name must not stand in for the conversation id on a box");
@@ -1033,10 +1039,10 @@ class ClaudeAgentProviderTest {
         ClaudeAgentProvider provider = newProviderNoExecutable();
 
         LaunchPlan refusedCreate = provider.buildCreateCommand(new CreateContext("S", "gen-42",
-                Path.of("/tmp"), Optional.of(BOX), Optional.empty())
+                Path.of("/tmp").toAbsolutePath(), Optional.of(BOX), Optional.empty())
                 .withPersistence(persistence()).withLaunchResources(ONE_DIR));
         LaunchPlan refusedResume = provider.buildResumeCommand(
-                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp"),
+                new ResumeContext(Optional.of("conv-7"), Optional.empty(), Path.of("/tmp").toAbsolutePath(),
                         Optional.of(BOX), Optional.empty())
                         .withPersistence(persistence()).withLaunchResources(ONE_DIR));
 
@@ -1056,12 +1062,12 @@ class ClaudeAgentProviderTest {
     @Test
     void persistentPlansCarryNoLocalFlags() {
         ClaudeAgentProvider provider = newProviderNoExecutable();
-        McpAccess mcp = new McpAccess("http://127.0.0.1:0/mcp", "token", Optional.of(Path.of("/tmp/mcp.json")));
+        McpAccess mcp = new McpAccess("http://127.0.0.1:0/mcp", "token", Optional.of(Path.of("/tmp/mcp.json").toAbsolutePath()));
 
-        String created = provider.buildCreateCommand(new CreateContext("S", "gen-42", Path.of("/tmp"),
+        String created = provider.buildCreateCommand(new CreateContext("S", "gen-42", Path.of("/tmp").toAbsolutePath(),
                 Optional.of(BOX), Optional.of(mcp)).withPersistence(persistence())).command();
         String resumed = provider.buildResumeCommand(new ResumeContext(Optional.of("conv-7"),
-                Optional.empty(), Path.of("/tmp"), Optional.of(BOX), Optional.of(mcp))
+                Optional.empty(), Path.of("/tmp").toAbsolutePath(), Optional.of(BOX), Optional.of(mcp))
                 .withPersistence(persistence())).command();
 
         for (String command : List.of(created, resumed)) {
@@ -1085,7 +1091,7 @@ class ClaudeAgentProviderTest {
                 Map.of("CLAUDE_CODE_EXTRA", "on", "ANTHROPIC_BASE_URL", "http://127.0.0.1:4000"));
 
         LaunchPlan plan = newProviderNoExecutable().buildCreateCommand(new CreateContext("S", "gen-42",
-                Path.of("/tmp"), Optional.of(BOX), Optional.empty())
+                Path.of("/tmp").toAbsolutePath(), Optional.of(BOX), Optional.empty())
                 .withPersistence(unsorted));
 
         assertEquals(boxPlan("exec " + ENV

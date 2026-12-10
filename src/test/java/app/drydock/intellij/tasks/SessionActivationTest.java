@@ -35,7 +35,7 @@ class SessionActivationTest {
         AgentBinding binding = new AgentBinding(AgentKind.PI, Optional.of("conv"), Optional.empty(),
                 SessionMode.WRITES);
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), name, binding,
-                SessionWorkspace.inRepository(Path.of("/wt/x")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/x").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
     }
 

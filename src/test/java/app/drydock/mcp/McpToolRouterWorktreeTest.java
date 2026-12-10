@@ -169,7 +169,7 @@ class McpToolRouterWorktreeTest {
         JsonValue result = router.call(caller, "worktree_create",
                 argsWithFlag("existing", true, "branch", "origin/feat/login"));
 
-        assertEquals("/wt/drydock-login", str(result, "path"));
+        assertEquals(Path.of("/wt/drydock-login").toString(), str(result, "path"));
         // The resolved name, not the argument: they differ here, and it is the
         // name the agent has to hand to session_start.
         assertEquals("feat/login", str(result, "branch"));
@@ -201,7 +201,7 @@ class McpToolRouterWorktreeTest {
         router.call(caller, "worktree_create", args("branch", "feat/cross", "repo", "other-repo"));
 
         assertEquals(List.of("other-repo"), context.createdWorktreeRepos);
-        assertEquals("/repos/wt-feat-cross", context.createdWorktrees.get("feat/cross").toString());
+        assertEquals(Path.of("/repos/wt-feat-cross"), context.createdWorktrees.get("feat/cross"));
     }
 
     /** An unknown name is refused before git runs, pointing at repos_list. */

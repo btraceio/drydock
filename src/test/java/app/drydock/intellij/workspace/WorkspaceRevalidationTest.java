@@ -97,7 +97,7 @@ public class WorkspaceRevalidationTest extends BasePlatformTestCase {
     private static ManagedAgentSession remoteSession(ManagedSessionId id, String boxName) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Remote " + id,
                 AgentBinding.unlaunched(AgentKind.CLAUDE),
-                new SessionWorkspace(Path.of("/tmp/never-local"), Optional.of(Path.of("/tmp/never-local")), true),
+                new SessionWorkspace(Path.of("/tmp/never-local").toAbsolutePath(), Optional.of(Path.of("/tmp/never-local").toAbsolutePath()), true),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(new WorkspaceBoxBinding(boxName, "/Users/dev/clone")))
@@ -107,7 +107,7 @@ public class WorkspaceRevalidationTest extends BasePlatformTestCase {
     private static ManagedAgentSession localSession(ManagedSessionId id) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Local " + id,
                 AgentBinding.unlaunched(AgentKind.CLAUDE),
-                new SessionWorkspace(Path.of("/tmp/local"), Optional.of(Path.of("/tmp/local")), true),
+                new SessionWorkspace(Path.of("/tmp/local").toAbsolutePath(), Optional.of(Path.of("/tmp/local").toAbsolutePath()), true),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(SessionStatus.IDLE)
                 .build();

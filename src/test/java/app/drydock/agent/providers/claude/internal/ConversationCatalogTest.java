@@ -1,6 +1,7 @@
 package app.drydock.agent.providers.claude.internal;
 
 import app.drydock.agent.providers.claude.internal.ConversationCatalog.Conversation;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,8 +29,11 @@ class ConversationCatalogTest {
     @Test
     void encodesTheWorkingDirectoryLikeClaudeDoes() {
         ConversationCatalog catalog = new ConversationCatalog(projectsRoot);
-        assertEquals(projectsRoot.resolve("-private-tmp-drydock-visual-repo"),
-                catalog.projectDirFor(Path.of("/private/tmp/drydock-visual-repo")));
+        Path workingDirectory = Path.of("/private/tmp/drydock-visual-repo").toAbsolutePath();
+        // On Windows the path starts at a drive, which claude spells as its letter and two dashes (C:\ -> C--).
+        String encodedRoot = Hosts.windows() ? workingDirectory.getRoot().toString().charAt(0) + "--" : "-";
+        assertEquals(projectsRoot.resolve(encodedRoot + "private-tmp-drydock-visual-repo"),
+                catalog.projectDirFor(workingDirectory));
     }
 
     @Test

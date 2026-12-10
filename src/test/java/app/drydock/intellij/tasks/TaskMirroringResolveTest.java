@@ -48,11 +48,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TaskMirroringResolveTest {
 
     private static SharedProject shared(RepositoryId id, String root) {
-        return SharedProject.local(id, Path.of(root), "repo", Instant.EPOCH);
+        return SharedProject.local(id, Path.of(root).toAbsolutePath(), "repo", Instant.EPOCH);
     }
 
     private static Repository install(RepositoryId id, String root) {
-        return new Repository(id, Path.of(root), "repo", Instant.EPOCH, Instant.EPOCH,
+        return new Repository(id, Path.of(root).toAbsolutePath(), "repo", Instant.EPOCH, Instant.EPOCH,
                 RepositorySettings.DEFAULT);
     }
 
@@ -80,7 +80,7 @@ class TaskMirroringResolveTest {
         // A Jira mirror talks to the site alone; the remote check is the caller's.
         RepositoryId sharedId = RepositoryId.newId();
         RepositoryId installId = RepositoryId.newId();
-        SharedProject remote = new SharedProject(sharedId, Path.of("/placeholder"), "remote",
+        SharedProject remote = new SharedProject(sharedId, Path.of("/placeholder").toAbsolutePath(), "remote",
                 Instant.EPOCH, Optional.of(new SshRemote("host", "/remote/path")));
         assertEquals(Optional.of(remote), TaskMirroring.resolveShared(
                 List.of(remote),

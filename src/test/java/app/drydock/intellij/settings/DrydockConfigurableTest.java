@@ -23,7 +23,7 @@ class DrydockConfigurableTest {
     @Test
     void aWorktreeFolderMustBeAFullPathOrEmpty() {
         assertEquals(Optional.empty(), DrydockConfigurable.refusal(""));
-        assertEquals(Optional.empty(), DrydockConfigurable.refusal("/work/trees"));
+        assertEquals(Optional.empty(), DrydockConfigurable.refusal(Path.of("/work/trees").toAbsolutePath().toString()));
         assertEquals(Optional.of("Enter a full folder path, or leave it empty for the default."),
                 DrydockConfigurable.refusal("wt"));
     }

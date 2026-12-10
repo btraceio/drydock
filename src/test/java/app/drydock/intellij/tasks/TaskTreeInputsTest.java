@@ -1392,7 +1392,7 @@ class TaskTreeInputsTest {
     }
 
     private static Worktree worktree(String name) {
-        return new Worktree(Path.of("/wt/" + name), Optional.of("fix/" + name), false, false,
+        return new Worktree(Path.of("/wt/" + name).toAbsolutePath(), Optional.of("fix/" + name), false, false,
                 false, false, Optional.empty(), false);
     }
 }

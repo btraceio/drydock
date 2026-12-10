@@ -42,7 +42,7 @@ class CodexEditorAskRolloutReaderTest {
     @BeforeEach
     void setUp() {
         store = new CodexRolloutStore(root.resolve("sessions"));
-        cwd = Path.of("/work/checkout");
+        cwd = Path.of("/work/checkout").toAbsolutePath();
         launched = Instant.now().minusSeconds(60);
     }
 
@@ -56,8 +56,8 @@ class CodexEditorAskRolloutReaderTest {
                 d.getDayOfMonth()));
         Files.createDirectories(dir);
         Path f = dir.resolve(String.format("rollout-x%03d-%s.jsonl", fileSeq++, id));
-        Files.writeString(f, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\"" + cwdStr
-                + "\",\"timestamp\":\"" + ts + "\",\"source\":\"vscode\"}}\n");
+        Files.writeString(f, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\""
+                + cwdStr.replace("\\", "\\\\") + "\",\"timestamp\":\"" + ts + "\",\"source\":\"vscode\"}}\n");
         return f;
     }
 

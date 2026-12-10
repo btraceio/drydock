@@ -86,7 +86,7 @@ import java.util.stream.Stream;
  */
 public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
 
-    private static final Path ROOT = Path.of("/work/profiling-backend");
+    private static final Path ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
 
     public void testEveryTaskActionUpdatesOffTheEdt() throws Exception {
         Set<AnAction> actions = new LinkedHashSet<>(TaskActions.taskActions().values());
@@ -407,7 +407,7 @@ public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
     private static TaskRow row() {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), "Task", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH).build();
         return new TaskRow(session, Optional.empty(), false, Optional.empty(),
                 new TaskPlacement.Idle(false), false, false, true);
     }

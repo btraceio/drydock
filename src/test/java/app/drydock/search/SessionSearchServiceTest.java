@@ -58,7 +58,7 @@ class SessionSearchServiceTest {
         List<FileHit> hits = service.searchFiles(repo, "session").get();
 
         assertEquals(2, hits.size());
-        assertTrue(hits.stream().anyMatch(h -> h.relativePath().toString().equals("src/SessionCodec.java")));
+        assertTrue(hits.stream().anyMatch(h -> h.relativePath().toString().equals(Path.of("src", "SessionCodec.java").toString())));
     }
 
     @Test

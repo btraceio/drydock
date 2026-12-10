@@ -32,7 +32,10 @@ class BabysitEscalationsTest {
     private static ManagedAgentSession session(String name) {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), name,
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + name.replace(' ', '-'))), T).build();
+                // Any valid directory will do: the name, minus what a
+                // file name may not hold (Windows refuses '<' and '>').
+                SessionWorkspace.inRepository(Path.of("/wt").toAbsolutePath()
+                        .resolve(name.replaceAll("[^A-Za-z0-9#]+", "-"))), T).build();
     }
 
     private static Escalation escalation(BabysitPairing pairing, String message, boolean resolved) {

@@ -34,10 +34,10 @@ class GitStatusServiceBabysitWorktreeTest {
     void theCommandsAreTheOneBranchRefspecAndADetachedAddAfterEndOfOptions() {
         Path git = Path.of("/usr/bin/git");
         Path root = Path.of("/repo");
-        assertEquals(List.of("/usr/bin/git", "-C", "/repo", "fetch", "origin",
+        assertEquals(List.of(Path.of("/usr/bin/git").toString(), "-C", Path.of("/repo").toString(), "fetch", "origin",
                         "+feature/x:refs/remotes/origin/feature/x"),
                 GitStatusService.fetchBranchCommand(git, root, "feature/x"));
-        assertEquals(List.of("/usr/bin/git", "-C", "/repo", "worktree", "add", "--detach", "/wt/repo--babysit-pr7",
+        assertEquals(List.of(Path.of("/usr/bin/git").toString(), "-C", Path.of("/repo").toString(), "worktree", "add", "--detach", Path.of("/wt/repo--babysit-pr7").toString(),
                         "--end-of-options", "abc123"),
                 GitStatusService.addDetachedWorktreeCommand(git, root, Path.of("/wt/repo--babysit-pr7"), "abc123"));
     }
@@ -156,7 +156,7 @@ class GitStatusServiceBabysitWorktreeTest {
 
     @Test
     void thePruneCommandIsTheRepositorysWorktreePrune() {
-        assertEquals(List.of("/usr/bin/git", "-C", "/repo", "worktree", "prune"),
+        assertEquals(List.of(Path.of("/usr/bin/git").toString(), "-C", Path.of("/repo").toString(), "worktree", "prune"),
                 GitStatusService.pruneWorktreesCommand(Path.of("/usr/bin/git"), Path.of("/repo")));
     }
 

@@ -130,13 +130,14 @@ class BabysitDeltaTest {
 
     @Test
     void thePointerIsOneWakeLine() {
-        Path delta = Path.of("/cfg/drydock/babysit/").resolve(BabysitDelta.fileName(watched, 42, at.toEpochMilli()));
+        Path delta = Path.of("/cfg/drydock/babysit/").toAbsolutePath().resolve(BabysitDelta.fileName(watched, 42, at.toEpochMilli()));
 
         String pointer = BabysitDelta.pointer(42, delta);
 
         assertTrue(BabysitWakePolicy.isWakePointer(pointer), pointer);
-        assertEquals("Drydock babysitting update for PR #42: read /cfg/drydock/babysit/"
-                + watched + "-pr42-delta-1794996930000.md and act only as it allows.", pointer);
+        assertEquals("Drydock babysitting update for PR #42: read "
+                + Path.of("/cfg/drydock/babysit/").toAbsolutePath().resolve(watched + "-pr42-delta-1794996930000.md")
+                + " and act only as it allows.", pointer);
     }
 
     @Test

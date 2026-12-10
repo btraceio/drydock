@@ -9,6 +9,7 @@ import app.drydock.intellij.tasks.TaskMirroring;
 import app.drydock.tasks.TaskNode.DelayedTaskRow;
 import app.drydock.tasks.TaskState.Presentation;
 import app.drydock.tasks.*;
+import app.drydock.testing.Hosts;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.notification.NotificationType;
@@ -35,6 +36,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.*;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -336,7 +338,7 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
     private static ManagedAgentSession session(ManagedSessionId id, String title) {
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), title,
                 AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + title)), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/wt/" + title).toAbsolutePath()), Instant.EPOCH).build();
     }
     private TaskId task(String title) {
         var outcome = plugin.taskService().create(title, List.of(), RepositoryId.newId()).join();

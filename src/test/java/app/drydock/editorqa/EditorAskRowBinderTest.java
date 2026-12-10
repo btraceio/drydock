@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EditorAskRowBinderTest {
 
-    private static final Path ROOT = Path.of("/tmp/qa-binder-repo");
+    private static final Path ROOT = Path.of("/tmp/qa-binder-repo").toAbsolutePath();
 
     private static final class Repo implements ApplicationStateRepository {
         volatile ApplicationState state = ApplicationState.empty();

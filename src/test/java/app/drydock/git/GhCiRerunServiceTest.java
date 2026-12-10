@@ -35,17 +35,17 @@ class GhCiRerunServiceTest {
 
     @Test
     void theEndpointKeepsGhsPlaceholdersWithoutARepositorySetting() {
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST",
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST",
                         "repos/{owner}/{repo}/actions/runs/123/rerun-failed-jobs"),
                 GhCiRerunService.command(GH, Optional.empty(), 123));
     }
 
     @Test
     void anOwnerRepoSettingNamesTheRepositoryAndAHostAddsHostname() {
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST",
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST",
                         "repos/o/r/actions/runs/9/rerun-failed-jobs"),
                 GhCiRerunService.command(GH, Optional.of("o/r"), 9));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "POST", "--hostname", "ghe.example.com",
+        assertEquals(List.of(GH.toString(), "api", "--method", "POST", "--hostname", "ghe.example.com",
                         "repos/o/r/actions/runs/9/rerun-failed-jobs"),
                 GhCiRerunService.command(GH, Optional.of("ghe.example.com/o/r"), 9));
     }
@@ -195,9 +195,9 @@ class GhCiRerunServiceTest {
 
     @Test
     void theRunReadIsAnExplicitGetOfTheRun() {
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "GET", "repos/{owner}/{repo}/actions/runs/123"),
+        assertEquals(List.of(GH.toString(), "api", "--method", "GET", "repos/{owner}/{repo}/actions/runs/123"),
                 GhCiRerunService.readCommand(GH, Optional.empty(), 123));
-        assertEquals(List.of("/usr/bin/gh", "api", "--method", "GET", "--hostname", "ghe.example.com",
+        assertEquals(List.of(GH.toString(), "api", "--method", "GET", "--hostname", "ghe.example.com",
                         "repos/o/r/actions/runs/9"),
                 GhCiRerunService.readCommand(GH, Optional.of("ghe.example.com/o/r"), 9));
     }

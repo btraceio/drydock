@@ -30,7 +30,7 @@ class RunningPlanTest {
             RepositoryId.of("11111111-1111-1111-1111-111111111111");
     private static final RepositoryId OTHER_REPO =
             RepositoryId.of("22222222-2222-2222-2222-222222222222");
-    private static final Path WORKTREE = Path.of("/tmp/worktrees/alpha");
+    private static final Path WORKTREE = Path.of("/tmp/worktrees/alpha").toAbsolutePath();
     private static final PlanLaunch.Origin ORIGIN = new PlanLaunch.Origin("win-1", WORKTREE);
 
     private static PlanLaunch.Selection selection(AgentKind agent) {
@@ -257,7 +257,7 @@ class RunningPlanTest {
         assertTrue(json.contains("\"pi\""));
         assertTrue(json.contains("\"" + REPO + "\""));
         assertTrue(json.contains("\"win-1\""));
-        assertTrue(json.contains("\"" + WORKTREE + "\""));
+        assertTrue(json.contains("\"" + WORKTREE.toString().replace("\\", "\\\\") + "\""), json);
         assertTrue(json.contains("\"drydock-plugin\""));
 
         String[] forbidden = {"app.drydock", "AgentKind", "RepositoryId", "PlanLaunch",

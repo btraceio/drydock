@@ -146,11 +146,11 @@ class BoxShellTest {
     @Test
     void copyRunsTheBuilderScpArgvWithTheCallersTimeout() throws Exception {
         FakeRunner runner = new FakeRunner();
-        BoxShell.BoxResult result = new BoxShell(runner)
-                .copy(Path.of("/tmp/omlx_proxy"), HOST, "omlx_proxy", Duration.ofMinutes(2));
+        Path local = Path.of("/tmp/omlx_proxy");
+        BoxShell.BoxResult result = new BoxShell(runner).copy(local, HOST, "omlx_proxy", Duration.ofMinutes(2));
 
         assertInstanceOf(BoxShell.BoxResult.Ok.class, result);
-        assertEquals(List.of("scp", "--", "/tmp/omlx_proxy", HOST + ":omlx_proxy"),
+        assertEquals(List.of("scp", "--", local.toString(), HOST + ":omlx_proxy"),
                 runner.argvRuns.get(0));
         assertEquals(Duration.ofMinutes(2), runner.optionsRuns.get(0).timeout());
     }

@@ -13,6 +13,7 @@ import app.drydock.domain.SshRemote;
 import app.drydock.intellij.project.ProjectRepositoryService.Registration;
 import app.drydock.projects.SharedProject;
 import app.drydock.state.JsonApplicationStateRepository;
+import app.drydock.testing.Hosts;
 
 import com.intellij.openapi.project.Project;
 
@@ -79,7 +80,7 @@ class ProjectRepositoryServiceTest {
         return new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), repositoryId, "Session",
                 AgentBinding.unlaunched(AgentKind.CLAUDE),
-                new SessionWorkspace(Path.of("/tmp/wt"), Optional.of(Path.of("/tmp/wt")), true),
+                new SessionWorkspace(Path.of("/tmp/wt").toAbsolutePath(), Optional.of(Path.of("/tmp/wt").toAbsolutePath()), true),
                 Instant.parse("2026-08-12T10:15:30Z"))
                 .status(SessionStatus.INACTIVE)
                 .build();

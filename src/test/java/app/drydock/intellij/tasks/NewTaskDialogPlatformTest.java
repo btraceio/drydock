@@ -240,7 +240,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
                 NewTaskPlan.Choice original = dialog.choice();
                 assertTrue(original.branch(), original.branch().matches("drydock/[a-z]+-[a-z]+-[a-z]+"));
                 assertFalse(original.branch().contains("parser"));
-                assertEquals(Path.of("/tmp/profiler-" + WorktreeNaming.slug(original.branch())),
+                assertEquals(Path.of("/tmp/profiler-" + WorktreeNaming.slug(original.branch())).toAbsolutePath(),
                         original.folder());
 
                 dialog.diagSetInstructions("Investigate a completely different task");
@@ -276,16 +276,17 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
             try {
                 dialog.diagSetInstructions("Fix the parser");
                 control(dialog, "branch", JBTextField.class).setText("my-branch");
-                assertEquals(Path.of("/tmp/profiler-my-branch"), dialog.choice().folder());
+                assertEquals(Path.of("/tmp/profiler-my-branch").toAbsolutePath(), dialog.choice().folder());
                 dialog.diagSetInstructions("A different task");
                 assertEquals("my-branch", dialog.choice().branch());
-                assertEquals(Path.of("/tmp/profiler-my-branch"), dialog.choice().folder());
+                assertEquals(Path.of("/tmp/profiler-my-branch").toAbsolutePath(), dialog.choice().folder());
 
-                control(dialog, "folder", TextFieldWithBrowseButton.class).setText("/tmp/custom-checkout");
+                control(dialog, "folder", TextFieldWithBrowseButton.class)
+                        .setText(Path.of("/tmp/custom-checkout").toAbsolutePath().toString());
                 control(dialog, "branch", JBTextField.class).setText("my-other-branch");
                 dialog.diagSetInstructions("Another task");
                 assertEquals("my-other-branch", dialog.choice().branch());
-                assertEquals(Path.of("/tmp/custom-checkout"), dialog.choice().folder());
+                assertEquals(Path.of("/tmp/custom-checkout").toAbsolutePath(), dialog.choice().folder());
             } finally {
                 Disposer.dispose(dialog.getDisposable());
             }
@@ -302,7 +303,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
                 NewTaskPlan.Choice choice = dialog.choice();
                 assertEquals(NewTaskPlan.WorkIn.NEW_WORKTREE, choice.workIn());
                 assertTrue(choice.branch(), choice.branch().matches("drydock/[a-z]+-[a-z]+-[a-z]+"));
-                assertEquals(Path.of("/tmp/profiler-" + WorktreeNaming.slug(choice.branch())), choice.folder());
+                assertEquals(Path.of("/tmp/profiler-" + WorktreeNaming.slug(choice.branch())).toAbsolutePath(), choice.folder());
                 assertEquals("#42 Fix allocation accounting", choice.name());
                 String prompt = NewTaskPlan.initialPrompt(choice).orElseThrow();
                 assertTrue(prompt, prompt.contains("call session_rename"));
@@ -340,7 +341,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     }
 
     public void testExistingWorktreeKeepsItsBranchAndFolder() {
-        NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(Path.of("/tmp/existing"), "existing-branch");
+        NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(Path.of("/tmp/existing").toAbsolutePath(), "existing-branch");
         ApplicationManager.getApplication().invokeAndWait(() -> {
             NewTaskDialog dialog = new NewTaskDialog(getProject(),
                     inputs(Optional.of(fixed), kind -> ModelTiers.EMPTY, kind -> true), Optional.empty());
@@ -376,10 +377,10 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     private static NewTaskPlan.Inputs inputs(Optional<NewTaskPlan.FixedWorktree> fixed, List<Agent> agents,
                                              Function<AgentKind, ModelTiers> lastUsedTiers,
                                              Predicate<AgentKind> supportsSubagents) {
-        Path root = Path.of("/tmp/profiler");
+        Path root = Path.of("/tmp/profiler").toAbsolutePath();
         SharedProject project = SharedProject.local(RepositoryId.newId(), root, "profiler", Instant.EPOCH);
         return new NewTaskPlan.Inputs(project, "profiler", fixed, agents, AgentKind.PI,
-                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp"), false,
+                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp").toAbsolutePath(), false,
                 kind -> Optional.empty(), kind -> List.of(), lastUsedTiers, supportsSubagents);
     }
 
@@ -613,7 +614,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     }
 
     public void testWorkspaceBoxIsNotEnabledForAFixedWorktree() {
-        NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(Path.of("/tmp/existing"), "existing-branch");
+        NewTaskPlan.FixedWorktree fixed = new NewTaskPlan.FixedWorktree(Path.of("/tmp/existing").toAbsolutePath(), "existing-branch");
         ApplicationManager.getApplication().invokeAndWait(() -> {
             WorkspaceSettings.setEnabled(true);
             NewTaskDialog dialog = new NewTaskDialog(getProject(), claudeInputs(fixed), Optional.empty());
@@ -651,7 +652,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     }
 
     public void testWorkspaceBoxIsNotEnabledForAnSshRemoteProject() {
-        Path root = Path.of("/tmp/profiler");
+        Path root = Path.of("/tmp/profiler").toAbsolutePath();
         SharedProject remote = new SharedProject(RepositoryId.newId(), root, "profiler", Instant.EPOCH,
                 Optional.of(new SshRemote("box.example", "/remote/profiler")));
         ApplicationManager.getApplication().invokeAndWait(() -> {
@@ -675,12 +676,12 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
         // Today's 13-argument signature keeps every existing construction
         // site compiling, and delegates to a local (false) remote offer.
         NewTaskPlan.Choice today = new NewTaskPlan.Choice("Task", Optional.of("Fix the parser"), AgentKind.CLAUDE,
-                SessionMode.WRITES, NewTaskPlan.WorkIn.NEW_WORKTREE, "b", "origin/main", Path.of("/tmp/f"),
+                SessionMode.WRITES, NewTaskPlan.WorkIn.NEW_WORKTREE, "b", "origin/main", Path.of("/tmp/f").toAbsolutePath(),
                 NewTaskPlan.OpenIn.THIS_WINDOW, Optional.empty(), Optional.empty(), Optional.empty());
         assertFalse(today.onWorkspaceBox());
 
         NewTaskPlan.Choice remote = new NewTaskPlan.Choice("Task", Optional.of("Fix the parser"), AgentKind.CLAUDE,
-                SessionMode.WRITES, NewTaskPlan.WorkIn.NEW_WORKTREE, "b", "origin/main", Path.of("/tmp/f"),
+                SessionMode.WRITES, NewTaskPlan.WorkIn.NEW_WORKTREE, "b", "origin/main", Path.of("/tmp/f").toAbsolutePath(),
                 NewTaskPlan.OpenIn.THIS_WINDOW, Optional.empty(), Optional.empty(), Optional.empty(), true);
         assertTrue(remote.onWorkspaceBox());
     }
@@ -702,7 +703,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     }
 
     private static NewTaskPlan.Inputs claudeInputs() {
-        return claudeInputs(Optional.empty(), SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler"),
+        return claudeInputs(Optional.empty(), SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler").toAbsolutePath(),
                 "profiler", Instant.EPOCH));
     }
 
@@ -710,15 +711,15 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
     private static NewTaskPlan.Inputs claudeInputsEval() {
         Agent claude = agentOf(AgentKind.CLAUDE);
         Agent pi = agentOf(AgentKind.PI);
-        return new NewTaskPlan.Inputs(SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler"),
+        return new NewTaskPlan.Inputs(SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler").toAbsolutePath(),
                 "profiler", Instant.EPOCH), "profiler", Optional.empty(), List.of(claude, pi), AgentKind.CLAUDE,
-                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp"), "", false,
+                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp").toAbsolutePath(), "", false,
                 kind -> Optional.empty(), kind -> List.of(), kind -> ModelTiers.EMPTY, kind -> true,
                 kind -> kind == AgentKind.PI);
     }
 
     private static NewTaskPlan.Inputs claudeInputs(NewTaskPlan.FixedWorktree fixed) {
-        return claudeInputs(Optional.of(fixed), SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler"),
+        return claudeInputs(Optional.of(fixed), SharedProject.local(RepositoryId.newId(), Path.of("/tmp/profiler").toAbsolutePath(),
                 "profiler", Instant.EPOCH));
     }
 
@@ -726,7 +727,7 @@ public class NewTaskDialogPlatformTest extends BasePlatformTestCase {
         Agent claude = agentOf(AgentKind.CLAUDE);
         Agent pi = agentOf(AgentKind.PI);
         return new NewTaskPlan.Inputs(project, "profiler", fixed, List.of(claude, pi), AgentKind.CLAUDE,
-                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp"), false,
+                "origin/main", List.of("origin/main"), List.of("origin"), Set.of(), Path.of("/tmp").toAbsolutePath(), false,
                 kind -> Optional.empty(), kind -> List.of(), kind -> ModelTiers.EMPTY, kind -> true);
     }
 

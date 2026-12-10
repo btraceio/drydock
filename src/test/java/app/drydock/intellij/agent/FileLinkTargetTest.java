@@ -15,19 +15,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /** Which paths in an agent's console become links into its worktree (frame F2). */
 class FileLinkTargetTest {
 
-    private static final Path WORKTREE = Path.of("/w/b");
-    private static final Predicate<Path> EXISTS = Set.of(Path.of("/w/b/core/A.java"), Path.of("/w/b/README.md"),
-            Path.of("/w/other/B.java"))::contains;
+    private static final Path WORKTREE = Path.of("/w/b").toAbsolutePath();
+    private static final Predicate<Path> EXISTS = Set.of(Path.of("/w/b/core/A.java").toAbsolutePath(), Path.of("/w/b/README.md").toAbsolutePath(),
+            Path.of("/w/other/B.java").toAbsolutePath())::contains;
 
     @Test
     void aRelativePathWithALineResolvesUnderTheWorktree() {
-        assertEquals(Optional.of(new Target(Path.of("/w/b/core/A.java"), 212)),
+        assertEquals(Optional.of(new Target(Path.of("/w/b/core/A.java").toAbsolutePath(), 212)),
                 FileLinkTarget.resolve("core/A.java:212", WORKTREE, EXISTS));
     }
 
     @Test
     void anAbsolutePathWithoutALineResolvesToItsFirstLine() {
-        assertEquals(Optional.of(new Target(Path.of("/w/b/README.md"), 1)),
+        assertEquals(Optional.of(new Target(Path.of("/w/b/README.md").toAbsolutePath(), 1)),
                 FileLinkTarget.resolve("/w/b/README.md", WORKTREE, EXISTS));
     }
 

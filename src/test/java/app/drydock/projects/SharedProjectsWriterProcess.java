@@ -23,7 +23,7 @@ public final class SharedProjectsWriterProcess {
         String prefix = args[1];
         int count = Integer.parseInt(args[2]);
         for (int i = 0; i < count; i++) {
-            Path root = Path.of("/w/" + prefix + "-" + i);
+            Path root = Path.of("/w/" + prefix + "-" + i).toAbsolutePath();
             String name = prefix + i;
             shared.update(list -> {
                 List<SharedProject> next = new ArrayList<>(list);

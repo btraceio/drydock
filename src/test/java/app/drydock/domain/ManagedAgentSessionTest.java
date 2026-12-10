@@ -167,7 +167,7 @@ class ManagedAgentSessionTest {
         ManagedAgentSession session = new ManagedAgentSession(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Session 1",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
         assertEquals(AgentKind.CODEX, session.withAgentKind(AgentKind.CODEX).agentKind());

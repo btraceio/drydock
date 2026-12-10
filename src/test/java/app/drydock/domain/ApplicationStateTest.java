@@ -27,7 +27,7 @@ class ApplicationStateTest {
 
     @Test
     void everyOtherWithMethodKeepsPairingsAndEscalations() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         List<ApplicationState> derived = List.of(
                 babysat().withRepositories(List.of(repo)),

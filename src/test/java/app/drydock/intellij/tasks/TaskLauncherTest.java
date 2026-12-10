@@ -40,8 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskLauncherTest {
 
-    private static final Path MAIN = Path.of("/w/drydock");
-    private static final Path FOLDER = Path.of("/wt/drydock-task");
+    private static final Path MAIN = Path.of("/w/drydock").toAbsolutePath();
+    private static final Path FOLDER = Path.of("/wt/drydock-task").toAbsolutePath();
     private static final Optional<SharedProject> REGISTERED =
             Optional.of(SharedProject.local(RepositoryId.newId(), MAIN, "drydock", Instant.EPOCH));
 
@@ -130,14 +130,15 @@ class TaskLauncherTest {
 
     @Test
     void aWindowThatDidNotOpenIsReportedWithItsFolder() {
-        assertEquals("The worktree /wt/drydock-x is ready, but its window did not open. "
+        assertEquals("The worktree " + Path.of("/wt/drydock-x").toAbsolutePath()
+                + " is ready, but its window did not open. "
                         + "Open it with File › Open, or double-click the task in the Drydock tool window.",
-                TaskLauncher.windowDidNotOpen(Path.of("/wt/drydock-x")));
+                TaskLauncher.windowDidNotOpen(Path.of("/wt/drydock-x").toAbsolutePath()));
     }
 
     // ---- the workspace-box remote branch (T20) ---------------------------------
 
-    private static final Path BOX_MAIN = Path.of("/w/profiling-plugins");
+    private static final Path BOX_MAIN = Path.of("/w/profiling-plugins").toAbsolutePath();
     private static final String BOX_REPO = "profiling-plugins";
     private static final String DEFAULT_BOX = "drydock-profiling-plugins";
     private static final String BOX_HOST = "workspace-" + DEFAULT_BOX;
@@ -344,7 +345,7 @@ class TaskLauncherTest {
         return new HostBinaryLocator("workspaces", List.of()) {
             @Override
             protected Optional<Path> discover() {
-                return Optional.of(Path.of("/opt/homebrew/bin/workspaces"));
+                return Optional.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath());
             }
         };
     }
@@ -534,7 +535,7 @@ class TaskLauncherTest {
         // AC-17: workspaces create through CommandRunner, exact argv, 10 min,
         // discardInput, in the local main checkout.
         BoxCall create = harness.runner.workspacesCreate();
-        assertEquals(List.of("/opt/homebrew/bin/workspaces", "create", DEFAULT_BOX,
+        assertEquals(List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "create", DEFAULT_BOX,
                 "-R", "DataDog/profiling-plugins", "-s", "bash", "-y", "--no-color"), create.argv());
         assertEquals(Duration.ofMinutes(10), create.options().timeout());
         assertTrue(create.options().discardInput());
@@ -565,7 +566,7 @@ class TaskLauncherTest {
         // ...confirm creates <base>-2 and updates the mapping; the stopped
         // box itself is left in place (never deleted, never restarted).
         assertEquals(List.of(fresh), harness.mapping.recordedBoxes);
-        assertEquals(List.of("/opt/homebrew/bin/workspaces", "create", fresh,
+        assertEquals(List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "create", fresh,
                 "-R", "DataDog/profiling-plugins", "-s", "bash", "-y", "--no-color"),
                 harness.runner.workspacesCreate().argv());
         assertEquals(List.of("list", "create"), harness.runner.workspacesSubcommands());
@@ -843,7 +844,7 @@ class TaskLauncherTest {
         // -2 is absent from the listing yet still taken: the fresh box is -4.
         String fresh = DEFAULT_BOX + "-4";
         assertEquals(fresh, ((TaskLauncher.RemoteBoxOutcome.ReadyBox) outcome).binding().boxName());
-        assertEquals(List.of("/opt/homebrew/bin/workspaces", "create", fresh,
+        assertEquals(List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "create", fresh,
                 "-R", "DataDog/profiling-plugins", "-s", "bash", "-y", "--no-color"),
                 harness.runner.workspacesCreate().argv());
         assertEquals(List.of(fresh), harness.mapping.recordedBoxes);
@@ -877,7 +878,7 @@ class TaskLauncherTest {
         assertEquals(1, harness.confirmations.size());
         assertTrue(harness.confirmations.get(0).contains("no longer exists"),
                 harness.confirmations.get(0));
-        assertEquals(List.of("/opt/homebrew/bin/workspaces", "create", DEFAULT_BOX + "-2",
+        assertEquals(List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "create", DEFAULT_BOX + "-2",
                 "-R", "DataDog/profiling-plugins", "-s", "bash", "-y", "--no-color"),
                 harness.runner.workspacesCreate().argv());
         assertEquals(List.of(DEFAULT_BOX, DEFAULT_BOX + "-2"), harness.mapping.recordedBoxes);
@@ -897,7 +898,7 @@ class TaskLauncherTest {
         assertEquals(DEFAULT_BOX + "-2", ((TaskLauncher.RemoteBoxOutcome.ReadyBox) outcome).binding().boxName());
         assertEquals(1, harness.confirmations.size(), "the loss is offered, never silent");
         assertTrue(harness.confirmations.get(0).contains("no longer exists"), harness.confirmations.get(0));
-        assertEquals(List.of("/opt/homebrew/bin/workspaces", "create", DEFAULT_BOX + "-2",
+        assertEquals(List.of(Path.of("/opt/homebrew/bin/workspaces").toAbsolutePath().toString(), "create", DEFAULT_BOX + "-2",
                 "-R", "DataDog/profiling-plugins", "-s", "bash", "-y", "--no-color"),
                 harness.runner.workspacesCreate().argv());
     }
@@ -923,8 +924,8 @@ class TaskLauncherTest {
 
     @Test
     void theProductionProvisioningClaimAllowsOneLaunchPerRepositoryAtATime() {
-        Path repo = Path.of("/w/one-repo");
-        Path other = Path.of("/w/other-repo");
+        Path repo = Path.of("/w/one-repo").toAbsolutePath();
+        Path other = Path.of("/w/other-repo").toAbsolutePath();
         assertTrue(TaskLauncher.PRODUCTION_PROVISIONING.acquire(repo));
         // A second overlapping launch for the SAME repository is refused…
         assertFalse(TaskLauncher.PRODUCTION_PROVISIONING.acquire(repo));

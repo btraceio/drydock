@@ -228,7 +228,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
     private static ManagedAgentSession stopped(String displayName, Optional<String> agentSessionId) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), displayName, AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/" + displayName)), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/" + displayName).toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.INACTIVE).build();
         return session.withAgentSessionId(agentSessionId);
     }
@@ -431,7 +431,7 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
 
     public void testADetachedLiveExecutionShowsAgentInTheRealHeaderButton() throws Exception {
         // The window-detached rule (A6, reconnect first): session A's agent
-        // runs globally — a real registry execution, a live /bin/sh process
+        // runs globally — a real registry execution, a live child process
         // through the registry's own start path — but no window shows it
         // (release), so the header and the popup offer Show agent: never
         // Deactivate from a detached view, never a start.

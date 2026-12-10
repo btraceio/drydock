@@ -3,6 +3,7 @@ package app.drydock.git;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,7 +88,10 @@ class GitStatusServiceCheckoutTest {
         // git's own refusal, verbatim: which branch, and where it is checked out.
         assertTrue(failure.getMessage().contains("feature"),
                 "refusal must name the branch: " + failure.getMessage());
-        assertTrue(failure.getMessage().contains(worktree.toString()),
+        // git spells the path its own way: the real path, with '/' even on Windows.
+        String gitSpelling = worktree.toRealPath().toString().replace(File.separatorChar, '/');
+        assertTrue(failure.getMessage().contains(worktree.toString())
+                        || failure.getMessage().contains(gitSpelling),
                 "refusal must name the occupying worktree: " + failure.getMessage());
         // The refusal must have changed nothing.
         assertEquals(Optional.of("main"), service.currentBranchBlocking(repo));

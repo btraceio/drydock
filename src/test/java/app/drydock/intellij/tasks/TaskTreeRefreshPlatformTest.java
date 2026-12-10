@@ -45,7 +45,7 @@ import java.util.List;
  */
 public class TaskTreeRefreshPlatformTest extends BasePlatformTestCase {
 
-    private static final Path REGISTERED_ROOT = Path.of("/work/profiling-backend");
+    private static final Path REGISTERED_ROOT = Path.of("/work/profiling-backend").toAbsolutePath();
     private static final Instant NOW = Instant.parse("2026-10-20T17:00:00Z");
 
     /** Records what one refresh gesture dispatched, in order (F8). */

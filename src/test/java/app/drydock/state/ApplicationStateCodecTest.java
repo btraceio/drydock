@@ -30,6 +30,7 @@ import app.drydock.state.json.JsonWriter;
 import app.drydock.state.json.JsonValue.JsonArray;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
+import app.drydock.testing.Hosts;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -56,7 +57,7 @@ class ApplicationStateCodecTest {
     private static final String SESSION_ID = "22222222-3333-4444-5555-666666666666";
     private static final String OTHER_ID = "99999999-8888-7777-6666-555555555555";
 
-    private static final String SESSION_WITHOUT_PROVENANCE = """
+    private static final String SESSION_WITHOUT_PROVENANCE = Hosts.hostJson("""
             {
               "schemaVersion": 2,
               "repositories": [
@@ -82,10 +83,10 @@ class ApplicationStateCodecTest {
               ],
               "ui": {"selectedRepositoryId": null, "sidebarWidth": 260.0, "expandedRepositoryIds": []}
             }
-            """.formatted(REPO_ID, REPO_ID);
+            """.formatted(REPO_ID, REPO_ID));
 
     private static String document(String uiJson) {
-        return """
+        return Hosts.hostJson("""
                 {
                   "schemaVersion": 2,
                   "repositories": [
@@ -101,7 +102,7 @@ class ApplicationStateCodecTest {
                   "sessions": [],
                   "ui": %s
                 }
-                """.formatted(REPO_ID, uiJson);
+                """.formatted(REPO_ID, uiJson));
     }
 
     @Test
@@ -162,7 +163,7 @@ class ApplicationStateCodecTest {
 
     @Test
     void repositoryWithoutRemoteMemberDecodesAsLocal() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x"), "x",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x").toAbsolutePath(), "x",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ApplicationState state = new ApplicationState(List.of(repo), List.of(), List.of(), WorkspaceUiState.empty(), List.of());
         JsonValue json = ApplicationStateCodec.toJson(state);
@@ -179,7 +180,7 @@ class ApplicationStateCodecTest {
     void malformedRemoteMemberDecodesAsLocalNotCorrupt() {
         // Lenient like prState/theme: a bad "remote" must never cost the
         // user their whole state file.
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x"), "x",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/x").toAbsolutePath(), "x",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ApplicationState state = new ApplicationState(List.of(repo), List.of(), List.of(), WorkspaceUiState.empty(), List.of());
         JsonObject json = (JsonObject) ApplicationStateCodec.toJson(state);
@@ -195,12 +196,12 @@ class ApplicationStateCodecTest {
     @Test
     void missingAgentKindDecodesAsClaude() {
         // Build a session JSON WITHOUT agentKind (pre-migration shape) and decode it.
-        String json = """
+        String json = Hosts.hostJson("""
                 {"schemaVersion":2,"repositories":[],"sessions":[
                   {"id":"22222222-3333-4444-5555-666666666666","repositoryId":"%s","displayName":"Session 1",
                    "claudeSessionId":"abc","workingDirectory":"/tmp",
                    "status":"INACTIVE","createdAt":"2020-01-01T00:00:00Z","lastOpenedAt":"2020-01-01T00:00:00Z",
-                   "prState":"NONE","branchCreatedHere":true}]}""".formatted(REPO_ID);
+                   "prState":"NONE","branchCreatedHere":true}]}""".formatted(REPO_ID));
         ApplicationState state = ApplicationStateCodec.fromJson(JsonParser.parse(json));
         ManagedAgentSession session = state.sessions().get(0);
         assertEquals(AgentKind.CLAUDE, session.agentKind());
@@ -209,12 +210,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void unknownAgentKindIsRetainedAsUnsupported() {
-        String json = """
+        String json = Hosts.hostJson("""
                 {"schemaVersion":2,"repositories":[],"sessions":[
                   {"id":"22222222-3333-4444-5555-666666666666","repositoryId":"%s","agentKind":"gemini","displayName":"Session 1",
                    "workingDirectory":"/tmp","status":"INACTIVE",
                    "createdAt":"2020-01-01T00:00:00Z","lastOpenedAt":"2020-01-01T00:00:00Z",
-                   "prState":"NONE","branchCreatedHere":true}]}""".formatted(REPO_ID);
+                   "prState":"NONE","branchCreatedHere":true}]}""".formatted(REPO_ID));
         ApplicationState state = ApplicationStateCodec.fromJson(JsonParser.parse(json));
         ManagedAgentSession session = state.sessions().get(0);
         assertEquals(SessionStatus.UNSUPPORTED_AGENT, session.status());
@@ -226,7 +227,7 @@ class ApplicationStateCodecTest {
         ManagedAgentSession session = new ManagedAgentSession(
                 ManagedSessionId.newId(), RepositoryId.of(REPO_ID), "Session 1",
                 new AgentBinding(AgentKind.CODEX, Optional.of("id"), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.RUNNING, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
         ApplicationState state = ApplicationState.empty().withSessions(List.of(session));
@@ -240,12 +241,12 @@ class ApplicationStateCodecTest {
         // Regression guard: if encode/decode flips or drops an explicit
         // false on branchCreatedHere, the whole suite must break.
         // A false value protects a pre-existing branch from deletion.
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ManagedAgentSession session = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "test session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), false),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), false),
                 SessionStatus.INACTIVE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
         ApplicationState state = new ApplicationState(List.of(repo), List.of(session), List.of(), WorkspaceUiState.empty(), List.of());
@@ -257,12 +258,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void namePinnedSurvivesARoundTrip() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ManagedAgentSession pinned = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "test session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), true, Optional.empty());
         ApplicationState state = new ApplicationState(List.of(repo), List.of(pinned), List.of(), WorkspaceUiState.empty(), List.of());
@@ -298,12 +299,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void evalModeRoundTrips() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ManagedAgentSession eval = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "eval session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty(), true);
         ApplicationState state = new ApplicationState(List.of(repo), List.of(eval), List.of(), WorkspaceUiState.empty(), List.of());
@@ -334,12 +335,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void readOnlyModeRoundTrips() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ManagedAgentSession readOnly = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "reading session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty(), SessionMode.READ_ONLY),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.INACTIVE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
         ApplicationState state = new ApplicationState(List.of(repo), List.of(readOnly), List.of(),
@@ -375,7 +376,7 @@ class ApplicationStateCodecTest {
 
     @Test
     void repositoryLastUsedAgentRoundTrips() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT)
                 .withSettings(RepositorySettings.DEFAULT.withLastUsedAgent(AgentKind.CODEX));
         ApplicationState state = ApplicationState.empty().withRepositories(List.of(repo));
@@ -388,7 +389,7 @@ class ApplicationStateCodecTest {
     @Test
     void repositoryWithoutLastUsedAgentDecodesEmpty() {
         // A repo whose settings object is empty (pre-migration) → empty lastUsedAgent.
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ApplicationState state = ApplicationState.empty().withRepositories(List.of(repo));
 
@@ -399,7 +400,7 @@ class ApplicationStateCodecTest {
 
     @Test
     void repositoryLastUsedModelsRoundTrip() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT)
                 .withSettings(RepositorySettings.DEFAULT
                         .withLastUsedModel(AgentKind.PI, Optional.of("ai-gw-bedrock/bedrock/openai.gpt-5.4"))
@@ -418,7 +419,7 @@ class ApplicationStateCodecTest {
     void unknownAgentNamesAndNonStringModelsAreSkippedLeniently() {
         // Lenient per-entry, like the cosmetic-UI rules demand: one bad entry
         // must not cost the whole repository — the good entries survive.
-        String json = """
+        String json = Hosts.hostJson("""
                 {"schemaVersion": 2, "repositories": [{
                     "id": "%s", "root": "/tmp/repo", "displayName": "repo",
                     "addedAt": "2026-01-01T00:00:00Z", "lastOpenedAt": "2026-01-01T00:00:00Z",
@@ -428,7 +429,7 @@ class ApplicationStateCodecTest {
                         "claude": "sonnet"
                     }}
                 }], "sessions": [], "ui": {}}
-                """.formatted(RepositoryId.newId().value());
+                """.formatted(RepositoryId.newId().value()));
 
         ApplicationState back = ApplicationStateCodec.fromJson(JsonParser.parse(json));
 
@@ -440,7 +441,7 @@ class ApplicationStateCodecTest {
     @Test
     void repositoryLastUsedTiersRoundTrip() {
         ModelTiers tiers = new ModelTiers(Optional.of("opus"), Optional.of("sonnet"), Optional.of("haiku"));
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT)
                 .withSettings(RepositorySettings.DEFAULT.withLastUsedTiers(AgentKind.CLAUDE, tiers));
         ApplicationState state = ApplicationState.empty().withRepositories(List.of(repo));
@@ -453,7 +454,7 @@ class ApplicationStateCodecTest {
     @Test
     void aPartiallyFilledTierRoundTripsWithItsEmptyMembers() {
         ModelTiers tiers = new ModelTiers(Optional.of("opus"), Optional.empty(), Optional.empty());
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT)
                 .withSettings(RepositorySettings.DEFAULT.withLastUsedTiers(AgentKind.PI, tiers));
         ApplicationState state = ApplicationState.empty().withRepositories(List.of(repo));
@@ -468,7 +469,7 @@ class ApplicationStateCodecTest {
         // Per-entry and per-field leniency, same as lastUsedModels: an unknown
         // agent, a non-object tier value and a non-string member are each
         // skipped; the well-formed entries survive.
-        String json = """
+        String json = Hosts.hostJson("""
                 {"schemaVersion": 2, "repositories": [{
                     "id": "%s", "root": "/tmp/repo", "displayName": "repo",
                     "addedAt": "2026-01-01T00:00:00Z", "lastOpenedAt": "2026-01-01T00:00:00Z",
@@ -478,7 +479,7 @@ class ApplicationStateCodecTest {
                         "claude": {"strong": "opus", "mid": 42, "low": "haiku"}
                     }}
                 }], "sessions": [], "ui": {}}
-                """.formatted(RepositoryId.newId().value());
+                """.formatted(RepositoryId.newId().value()));
 
         ApplicationState back = ApplicationStateCodec.fromJson(JsonParser.parse(json));
 
@@ -495,7 +496,7 @@ class ApplicationStateCodecTest {
      * lenient fields exercised elsewhere in this file).
      */
     private static String sessionDocument(String sessionJson) {
-        return """
+        return Hosts.hostJson("""
                 {
                   "schemaVersion": 2,
                   "repositories": [
@@ -511,10 +512,10 @@ class ApplicationStateCodecTest {
                   "sessions": [%s],
                   "ui": {"selectedRepositoryId": null, "sidebarWidth": 260.0, "expandedRepositoryIds": []}
                 }
-                """.formatted(REPO_ID, sessionJson);
+                """.formatted(REPO_ID, sessionJson));
     }
 
-    private static final String VALID_SESSION = """
+    private static final String VALID_SESSION = Hosts.hostJson("""
             {
               "id": "22222222-3333-4444-5555-666666666666",
               "repositoryId": "%s",
@@ -524,7 +525,7 @@ class ApplicationStateCodecTest {
               "createdAt": "2026-01-01T00:00:00Z",
               "lastOpenedAt": "2026-01-02T00:00:00Z"
             }
-            """.formatted(REPO_ID);
+            """.formatted(REPO_ID));
 
     @Test
     void sessionMissingIdThrowsStateDecodeException() {
@@ -571,14 +572,14 @@ class ApplicationStateCodecTest {
     // ---- status migration: execution sessions, plan T1 ---------------------
 
     private static String sessionWithStatus(String status) {
-        return """
+        return Hosts.hostJson("""
                 {"id":"%s","repositoryId":"%s","displayName":"migrating session",
                  "agentKind":"claude","agentSessionId":"conv-1",
                  "agentSessionName":"the conversation","workingDirectory":"/tmp/repo/wd","worktreeRoot":null,
                  "status":"%s","createdAt":"2026-01-01T00:00:00Z","lastOpenedAt":"2026-01-02T00:00:00Z",
                  "lastExitCode":null,"prState":"NONE","prNumber":null,
                  "branchCreatedHere":true,"namePinned":false,"forkedFrom":null,"evalMode":false}
-                """.formatted(SESSION_ID, REPO_ID, status);
+                """.formatted(SESSION_ID, REPO_ID, status));
     }
 
     private static String documentWithSessions(String... sessionJsons) {
@@ -598,7 +599,7 @@ class ApplicationStateCodecTest {
         for (ManagedAgentSession session : state.sessions()) {
             assertEquals(SessionStatus.IDLE, session.status());
             assertEquals(Optional.of("conv-1"), session.agentSessionId());
-            assertEquals(Path.of("/tmp/repo/wd"), session.workingDirectory());
+            assertEquals(Path.of("/tmp/repo/wd").toAbsolutePath(), session.workingDirectory());
         }
     }
 
@@ -618,12 +619,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void idleRoundTripsThroughTheCodec() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         ManagedAgentSession idle = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "idle session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.IDLE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
         ApplicationState state = new ApplicationState(List.of(repo), List.of(idle), List.of(),
@@ -730,7 +731,7 @@ class ApplicationStateCodecTest {
         return new ManagedAgentSession(
                 ManagedSessionId.newId(), RepositoryId.of(REPO_ID), "Session 1",
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.RUNNING, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }
@@ -840,12 +841,12 @@ class ApplicationStateCodecTest {
 
     @Test
     void anUnparseableForkedFromCostsTheLineageNotTheSession() {
-        String badLineage = """
+        String badLineage = Hosts.hostJson("""
                 {"schemaVersion":2,"repositories":[],"sessions":[
                   {"id":"%s","repositoryId":"%s","displayName":"s","agentKind":"claude",
                    "workingDirectory":"/tmp","status":"RUNNING",
                    "createdAt":"2026-08-12T10:15:30Z","lastOpenedAt":"2026-08-12T10:15:30Z",
-                   "forkedFrom":"not-a-uuid"}],"ui":{}}""".formatted(OTHER_ID, REPO_ID);
+                   "forkedFrom":"not-a-uuid"}],"ui":{}}""".formatted(OTHER_ID, REPO_ID));
 
         ApplicationState decoded = ApplicationStateCodec.fromJson(JsonParser.parse(badLineage));
 
@@ -1083,7 +1084,7 @@ class ApplicationStateCodecTest {
         ManagedAgentSession session = new ManagedAgentSession(ManagedSessionId.newId(),
                 RepositoryId.newId(), "test-session",
                 new AgentBinding(AgentKind.CLAUDE, java.util.Optional.empty(), java.util.Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 SessionStatus.INACTIVE, Instant.parse("2026-08-28T10:00:00Z"),
                 Instant.parse("2026-08-28T10:00:00Z"), java.util.Optional.empty(),
                 PrLink.none(), false, java.util.Optional.empty(), false,
@@ -1103,7 +1104,7 @@ class ApplicationStateCodecTest {
         ManagedAgentSession session = new ManagedAgentSession(ManagedSessionId.newId(),
                 RepositoryId.newId(), "test-session",
                 new AgentBinding(AgentKind.CLAUDE, java.util.Optional.empty(), java.util.Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 SessionStatus.INACTIVE, Instant.parse("2026-08-28T10:00:00Z"),
                 Instant.parse("2026-08-28T10:00:00Z"), java.util.Optional.empty(),
                 PrLink.none(), false, java.util.Optional.empty(), false,
@@ -1123,7 +1124,7 @@ class ApplicationStateCodecTest {
         ManagedAgentSession session = new ManagedAgentSession(ManagedSessionId.newId(),
                 RepositoryId.newId(), "test-session",
                 new AgentBinding(AgentKind.CLAUDE, java.util.Optional.empty(), java.util.Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/repo")),
+                SessionWorkspace.inRepository(Path.of("/tmp/repo").toAbsolutePath()),
                 SessionStatus.INACTIVE, Instant.parse("2026-08-28T10:00:00Z"),
                 Instant.parse("2026-08-28T10:00:00Z"), java.util.Optional.empty(),
                 PrLink.none(), false, java.util.Optional.empty()).withFlagged(true);
@@ -1134,7 +1135,7 @@ class ApplicationStateCodecTest {
         assertTrue(decoded.sessions().get(0).flagged());
 
         // State written before the member existed: the session decodes, unflagged.
-        JsonValue old = JsonParser.parse("""
+        JsonValue old = JsonParser.parse(Hosts.hostJson("""
                 {"schemaVersion":2,"repositories":[],
                  "sessions":[{"id":"%s","repositoryId":"%s","displayName":"old-session",
                   "agentKind":"claude","agentSessionId":null,"agentSessionName":null,
@@ -1144,7 +1145,7 @@ class ApplicationStateCodecTest {
                   "branchCreatedHere":false,"namePinned":false,"forkedFrom":null,"evalMode":false}],
                  "ui":{"selectedRepositoryId":null,"sidebarWidth":288.0,
                         "expandedRepositoryIds":[],"theme":"DARK"}}
-                """.formatted(SESSION_ID, REPO_ID));
+                """.formatted(SESSION_ID, REPO_ID)));
         assertFalse(ApplicationStateCodec.fromJson(old).sessions().get(0).flagged());
     }
 
@@ -1175,7 +1176,7 @@ class ApplicationStateCodecTest {
         ManagedAgentSession session = new ManagedAgentSession(
                 ManagedSessionId.of(SESSION_ID), RepositoryId.of(REPO_ID), "pinned session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.of("conv-42"), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.of(Path.of("/tmp/repo/wt")), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.of(Path.of("/tmp/repo/wt").toAbsolutePath()), true),
                 SessionStatus.IDLE, Instant.EPOCH, Instant.EPOCH, Optional.of(7),
                 PrLink.of(PrState.OPEN, Optional.of(128)), true, Optional.empty(),
                 true, Optional.empty(), true, true);
@@ -1186,7 +1187,7 @@ class ApplicationStateCodecTest {
                 .get("sessions")).elements().getFirst();
 
         assertFalse(sessionObj.has("workspaceBox"));
-        String expected = """
+        String expected = Hosts.hostJson("""
                 {
                   "id": "22222222-3333-4444-5555-666666666666",
                   "repositoryId": "11111111-2222-3333-4444-555555555555",
@@ -1211,20 +1212,20 @@ class ApplicationStateCodecTest {
                   "startedWithTask": true,
                   "flagged": true
                 }
-                """;
+                """);
         assertEquals(expected, JsonWriter.write(sessionObj));
     }
 
     @Test
     void workspaceBoxRoundTripsWhenPresentAndIsOmittedWhenAbsent() {
-        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo"), "repo",
+        Repository repo = new Repository(RepositoryId.newId(), Path.of("/tmp/repo").toAbsolutePath(), "repo",
                 Instant.EPOCH, Instant.EPOCH, RepositorySettings.DEFAULT);
         WorkspaceBoxBinding binding = new WorkspaceBoxBinding(
                 "drydock-profiling-rt-ai-plugins", "/home/user/profiling-rt-ai-plugins");
         ManagedAgentSession remote = new ManagedAgentSession(
                 ManagedSessionId.newId(), repo.id(), "box session",
                 new AgentBinding(AgentKind.CLAUDE, Optional.of("conv-9"), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.IDLE, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty())
                 .toBuilder().workspaceBox(Optional.of(binding)).build();
@@ -1269,7 +1270,7 @@ class ApplicationStateCodecTest {
 
         ManagedAgentSession row = decoded.sessions().getFirst();
         assertTrue(row.workspaceBox().isEmpty());
-        assertEquals(Path.of("/tmp/repo"), row.workingDirectory());
+        assertEquals(Path.of("/tmp/repo").toAbsolutePath(), row.workingDirectory());
         assertTrue(row.worktreeRoot().isEmpty());
     }
 
@@ -1313,7 +1314,7 @@ class ApplicationStateCodecTest {
     void aSessionWithoutAWorkflowIdDecodesAsUnaffiliated() {
         // Old state written before workflowId existed; the session must
         // decode with an empty workflowId, not fail.
-        JsonValue json = JsonParser.parse("""
+        JsonValue json = JsonParser.parse(Hosts.hostJson("""
                 {"schemaVersion":2,"repositories":[],
                  "sessions":[{"id":"%s","repositoryId":"%s","displayName":"old-session",
                   "agentKind":"claude","agentSessionId":null,"agentSessionName":null,
@@ -1323,7 +1324,7 @@ class ApplicationStateCodecTest {
                   "branchCreatedHere":false,"namePinned":false,"forkedFrom":null,"evalMode":false}],
                  "ui":{"selectedRepositoryId":null,"sidebarWidth":288.0,
                         "expandedRepositoryIds":[],"theme":"DARK"}}
-                """.formatted(SESSION_ID, REPO_ID));
+                """.formatted(SESSION_ID, REPO_ID)));
 
         ApplicationState decoded = ApplicationStateCodec.fromJson(json);
         assertEquals(1, decoded.sessions().size());

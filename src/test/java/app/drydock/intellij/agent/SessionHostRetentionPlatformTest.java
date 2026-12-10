@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
- * Twenty harmless {@code /bin/sh} agents behind the assembled facade ({@code AgentConsoles.show},
+ * Twenty harmless stand-in agents behind the assembled facade ({@code AgentConsoles.show},
  * the real host editor, hide and reopen): each session keeps its execution, handler, PID,
  * {@link TerminalExecutionConsole} and router sink, output and exits that happen while the host
  * is closed still arrive, and no release, replay or launch event is ever published.
@@ -40,7 +40,10 @@ import java.util.function.BooleanSupplier;
  * survived. The T32 manual gate stays mandatory for those.</p>
  */
 public class SessionHostRetentionPlatformTest extends HeavyPlatformTestCase {
-    private static final String WAIT_THEN = "while [ ! -e \"$0\" ]; do sleep 0.05; done; ";
+    /** The step that holds an agent until its trigger file exists. */
+    private static String awaiting(Path trigger) {
+        return "await=" + trigger;
+    }
 
     private record Held(AgentExecution execution, KillableProcessHandler handler, long pid,
                         TerminalExecutionConsole console, Object sink) {
@@ -188,10 +191,10 @@ public class SessionHostRetentionPlatformTest extends HeavyPlatformTestCase {
 
     private List<ManagedSessionId> twentyHarmless(Path go, Path leave) throws Exception {
         for (int i = 0; i < 18; i++) {
-            start("sleep 30", go);
+            start("sleep=30");
         }
-        start(WAIT_THEN + "echo HIDDEN-OUTPUT; sleep 30", go);
-        start(WAIT_THEN + "exit 3", leave);
+        start(awaiting(go), "print=HIDDEN-OUTPUT\\n", "sleep=30");
+        start(awaiting(leave), "exit=3");
         assertEquals(20, started.size());
         return List.copyOf(started);
     }

@@ -268,7 +268,7 @@ public class TaskActionsPlatformTest extends BasePlatformTestCase {
     private static TaskRow row(SessionStatus status, boolean resumable) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
                 RepositoryId.newId(), "Task", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH)
                 .status(status).build();
         return new TaskRow(session, Optional.empty(), false, Optional.empty(),
                 new TaskPlacement.Idle(false), false, false, resumable);
@@ -282,7 +282,7 @@ public class TaskActionsPlatformTest extends BasePlatformTestCase {
     private static TaskRow remoteRow(ManagedSessionId id, Optional<RemoteSessionLiveness.State> liveness) {
         ManagedAgentSession session = new ManagedAgentSession.Builder(
                 id, RepositoryId.newId(), "Task", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/wt/task")), Instant.EPOCH)
+                SessionWorkspace.inRepository(Path.of("/wt/task").toAbsolutePath()), Instant.EPOCH)
                 .status(SessionStatus.IDLE)
                 .workspaceBox(Optional.of(new WorkspaceBoxBinding("drydock-demo", "/Users/dev/clone")))
                 .build();

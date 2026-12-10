@@ -26,7 +26,7 @@ class PullRequestTargetCodecTest {
     private static ManagedAgentSession session() {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(), "session",
                 AgentBinding.unlaunched(AgentKind.PI),
-                new SessionWorkspace(Path.of("/tmp/worktree"), Optional.empty(), false), Instant.EPOCH).build();
+                new SessionWorkspace(Path.of("/tmp/worktree").toAbsolutePath(), Optional.empty(), false), Instant.EPOCH).build();
     }
 
     private static ApplicationState state(ManagedAgentSession session) {

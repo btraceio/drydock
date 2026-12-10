@@ -32,13 +32,13 @@ class BranchOwnershipTest {
 
     @Test
     void aBranchThisAppCreatedMayBeDeleted() {
-        Path worktree = Path.of("/wt/feature");
+        Path worktree = Path.of("/wt/feature").toAbsolutePath();
         assertTrue(BranchOwnership.mayDeleteBranchOf(List.of(session(worktree, true)), worktree));
     }
 
     @Test
     void aPreExistingBranchCheckedOutHereMayNotBeDeleted() {
-        Path worktree = Path.of("/wt/feature");
+        Path worktree = Path.of("/wt/feature").toAbsolutePath();
         assertFalse(BranchOwnership.mayDeleteBranchOf(List.of(session(worktree, false)), worktree));
     }
 
@@ -46,8 +46,8 @@ class BranchOwnershipTest {
     void aWorktreeWithNoSessionAtAllMayNotHaveItsBranchDeleted() {
         // Discovered on disk by the sidebar rescan: drydock never created it,
         // so it has no business force-deleting the branch.
-        assertFalse(BranchOwnership.mayDeleteBranchOf(List.of(), Path.of("/wt/discovered")));
+        assertFalse(BranchOwnership.mayDeleteBranchOf(List.of(), Path.of("/wt/discovered").toAbsolutePath()));
         assertFalse(BranchOwnership.mayDeleteBranchOf(
-                List.of(session(Path.of("/wt/other"), true)), Path.of("/wt/discovered")));
+                List.of(session(Path.of("/wt/other").toAbsolutePath(), true)), Path.of("/wt/discovered").toAbsolutePath()));
     }
 }

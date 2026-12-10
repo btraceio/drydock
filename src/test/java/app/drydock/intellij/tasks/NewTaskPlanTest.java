@@ -29,12 +29,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NewTaskPlanTest {
 
-    private static final Path ROOT = Path.of("/w/drydock");
+    private static final Path ROOT = Path.of("/w/drydock").toAbsolutePath();
 
     private static NewTaskPlan.Inputs inputs(Optional<FixedWorktree> fixed, boolean writerActive) {
         return new NewTaskPlan.Inputs(SharedProject.local(RepositoryId.newId(), ROOT, "drydock", Instant.EPOCH),
                 "drydock", fixed, List.of(), AgentKind.CLAUDE, "origin/main", List.of("main", "origin/main"),
-                List.of("origin"), Set.of("main", "taken-branch"), Path.of("/b"), writerActive,
+                List.of("origin"), Set.of("main", "taken-branch"), Path.of("/b").toAbsolutePath(), writerActive,
                 kind -> Optional.empty(), kind -> List.of(), kind -> ModelTiers.EMPTY, kind -> false);
     }
 
@@ -46,23 +46,24 @@ class NewTaskPlanTest {
 
     @Test
     void folderUsesBaseRepoAndBranch() {
-        assertEquals(Path.of("/b/drydock-x"), NewTaskPlan.folderFor(Path.of("/b"), "drydock", "x"));
+        assertEquals(Path.of("/b/drydock-x").toAbsolutePath(), NewTaskPlan.folderFor(Path.of("/b").toAbsolutePath(), "drydock", "x"));
     }
 
     @Test
     void folderOfAPrefixedGeneratedBranchDropsThePrefixComponent() {
         // WorktreeNaming.slug keeps only the branch tail past the last '/':
         // the drydock/ prefix never duplicates into the folder name.
-        assertEquals(Path.of("/b/drydock-jb-lively-coral-caribou"),
-                NewTaskPlan.folderFor(Path.of("/b"), "drydock", "drydock/jb-lively-coral-caribou"));
+        assertEquals(Path.of("/b/drydock-jb-lively-coral-caribou").toAbsolutePath(),
+                NewTaskPlan.folderFor(Path.of("/b").toAbsolutePath(), "drydock", "drydock/jb-lively-coral-caribou"));
     }
 
     @Test
     void summaryNewWorktreeExactCopy() {
         Choice choice = choice("Task-centric tool window", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE,
-                "task-centric-tool-window", Path.of("/b/drydock-task-centric-tool-window"));
+                "task-centric-tool-window", Path.of("/b/drydock-task-centric-tool-window").toAbsolutePath());
 
-        assertEquals("New branch task-centric-tool-window from origin/main in /b/drydock-task-centric-tool-window",
+        assertEquals("New branch task-centric-tool-window from origin/main in "
+                        + Path.of("/b/drydock-task-centric-tool-window").toAbsolutePath(),
                 NewTaskPlan.summary(inputs(Optional.empty(), false), choice));
     }
 
@@ -76,7 +77,7 @@ class NewTaskPlanTest {
 
     @Test
     void summaryExistingWorktreeExactCopy() {
-        FixedWorktree fixed = new FixedWorktree(Path.of("/wt/drydock-old"), "old-experiment");
+        FixedWorktree fixed = new FixedWorktree(Path.of("/wt/drydock-old").toAbsolutePath(), "old-experiment");
         Choice choice = choice("Revive", Optional.empty(), SessionMode.WRITES, WorkIn.EXISTING_WORKTREE,
                 "old-experiment", fixed.dir());
 
@@ -87,7 +88,7 @@ class NewTaskPlanTest {
     @Test
     void initialPromptIsEmptyWhenInstructionsBlankEvenWithName() {
         Choice choice = choice("Add a farewell method", Optional.of("  \n "), SessionMode.WRITES, WorkIn.NEW_WORKTREE,
-                "add-a-farewell", Path.of("/b/drydock-add-a-farewell"));
+                "add-a-farewell", Path.of("/b/drydock-add-a-farewell").toAbsolutePath());
 
         assertEquals(Optional.empty(), NewTaskPlan.initialPrompt(choice));
     }
@@ -104,7 +105,7 @@ class NewTaskPlanTest {
     @Test
     void initialPromptPrependsClarifyFirst() {
         Choice choice = choice("Farewell", Optional.of("Add farewell() to Greeter.\nKeep it short."),
-                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", Path.of("/b/drydock-farewell"));
+                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", Path.of("/b/drydock-farewell").toAbsolutePath());
 
         String prompt = NewTaskPlan.initialPrompt(choice).orElseThrow();
         assertTrue(prompt.startsWith("Before writing any code"), prompt);
@@ -116,7 +117,7 @@ class NewTaskPlanTest {
     @Test
     void aSlashOneLinerIsSentExactlyAsTyped() {
         Choice withRule = new Choice("Review", Optional.of("/sphinx review"), AgentKind.PI, SessionMode.WRITES,
-                WorkIn.NEW_WORKTREE, "review", "origin/main", Path.of("/b/r"), OpenIn.OWN_WINDOW,
+                WorkIn.NEW_WORKTREE, "review", "origin/main", Path.of("/b/r").toAbsolutePath(), OpenIn.OWN_WINDOW,
                 Optional.empty(), Optional.empty(), Optional.of("When you dispatch subagents you MUST pass a model"));
 
         assertEquals(Optional.of("/sphinx review"), NewTaskPlan.initialPrompt(withRule));
@@ -125,7 +126,7 @@ class NewTaskPlanTest {
     @Test
     void aMultiLineTaskStartingWithSlashIsStillFramed() {
         Choice choice = choice("Review", Optional.of("/sphinx review\npay attention to the diff"),
-                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "review", Path.of("/b/r"));
+                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "review", Path.of("/b/r").toAbsolutePath());
 
         String prompt = NewTaskPlan.initialPrompt(choice).orElseThrow();
         assertTrue(prompt.contains(CreateContext.TASK_SEPARATOR), prompt);
@@ -217,7 +218,7 @@ class NewTaskPlanTest {
     void initialPromptAsksForAnEarlyTitleAndKeepsItCurrentInEveryWorkLocation() {
         for (WorkIn workIn : WorkIn.values()) {
             Choice task = choice("Temporary label", Optional.of("Fix the parser."), SessionMode.WRITES,
-                    workIn, "curious-mossy-otter", Path.of("/b/parser"));
+                    workIn, "curious-mossy-otter", Path.of("/b/parser").toAbsolutePath());
 
             String prompt = NewTaskPlan.initialPrompt(task).orElseThrow();
             assertTrue(prompt.contains("call session_rename"), prompt);
@@ -234,7 +235,7 @@ class NewTaskPlanTest {
     @Test
     void initialPromptRidesTheSubagentModelRuleInTheFramingBeforeTheSeparator() {
         Choice withRule = new Choice("Farewell", Optional.of("Do the thing."), AgentKind.CLAUDE,
-                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", "origin/main", Path.of("/b/f"),
+                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", "origin/main", Path.of("/b/f").toAbsolutePath(),
                 OpenIn.OWN_WINDOW, Optional.empty(), Optional.empty(),
                 Optional.of("When you dispatch subagents you MUST pass an explicit model"));
 
@@ -249,7 +250,7 @@ class NewTaskPlanTest {
     @Test
     void initialPromptWithoutAModelRuleAddsNoSubagentRules() {
         Choice noRule = new Choice("Farewell", Optional.of("Do the thing."), AgentKind.CLAUDE,
-                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", "origin/main", Path.of("/b/f"),
+                SessionMode.WRITES, WorkIn.NEW_WORKTREE, "farewell", "origin/main", Path.of("/b/f").toAbsolutePath(),
                 OpenIn.OWN_WINDOW, Optional.empty(), Optional.empty(), Optional.empty());
 
         String prompt = NewTaskPlan.initialPrompt(noRule).orElseThrow();
@@ -260,7 +261,7 @@ class NewTaskPlanTest {
     void blankNameNoLongerRefuses() {
         // A blank description names the task "New task" and starts at the
         // agent's own prompt; nothing left to refuse before the branch checks.
-        Choice choice = choice("  ", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE, "task", Path.of("/b/task"));
+        Choice choice = choice("  ", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE, "task", Path.of("/b/task").toAbsolutePath());
 
         assertEquals(Optional.empty(),
                 NewTaskPlan.refusal(inputs(Optional.empty(), false), choice, folder -> false));
@@ -269,7 +270,7 @@ class NewTaskPlanTest {
     @Test
     void blankInstructionsPromptNothing() {
         Choice chat = choice("New task", Optional.empty(), SessionMode.WRITES, WorkIn.MAIN_CHECKOUT,
-                "", Path.of("/b/main"));
+                "", Path.of("/b/main").toAbsolutePath());
 
         assertEquals(Optional.empty(), NewTaskPlan.initialPrompt(chat));
     }
@@ -303,7 +304,7 @@ class NewTaskPlanTest {
     @Test
     void refusesTakenBranch() {
         Choice choice = choice("T", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE, "taken-branch",
-                Path.of("/b/x"));
+                Path.of("/b/x").toAbsolutePath());
 
         assertEquals(Optional.of("A branch named taken-branch already exists. Choose another name."),
                 NewTaskPlan.refusal(inputs(Optional.empty(), false), choice, folder -> false));
@@ -311,17 +312,17 @@ class NewTaskPlanTest {
 
     @Test
     void refusesExistingNonEmptyFolder() {
-        Path folder = Path.of("/b/drydock-x");
+        Path folder = Path.of("/b/drydock-x").toAbsolutePath();
         Choice choice = choice("T", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE, "x", folder);
 
-        assertEquals(Optional.of("/b/drydock-x already exists and is not empty."),
+        assertEquals(Optional.of(Path.of("/b/drydock-x").toAbsolutePath() + " already exists and is not empty."),
                 NewTaskPlan.refusal(inputs(Optional.empty(), false), choice, folder::equals));
     }
 
     @Test
     void refusesInvalidBranchName() {
         Choice choice = choice("T", Optional.empty(), SessionMode.WRITES, WorkIn.NEW_WORKTREE, "bad..name",
-                Path.of("/b/x"));
+                Path.of("/b/x").toAbsolutePath());
 
         assertTrue(NewTaskPlan.refusal(inputs(Optional.empty(), false), choice, folder -> false).isPresent());
     }
@@ -355,7 +356,7 @@ class NewTaskPlanTest {
     @Test
     void refusesWhenNoAgentIsAvailable() {
         Choice noAgent = new Choice("T", Optional.empty(), null, SessionMode.WRITES, WorkIn.NEW_WORKTREE, "x",
-                "origin/main", Path.of("/b/x"), OpenIn.OWN_WINDOW, Optional.empty(), Optional.empty(),
+                "origin/main", Path.of("/b/x").toAbsolutePath(), OpenIn.OWN_WINDOW, Optional.empty(), Optional.empty(),
                 Optional.empty());
 
         assertEquals(Optional.of("No agent is installed. Install Claude, Codex or pi to start a task."),

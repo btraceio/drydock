@@ -74,7 +74,7 @@ public class BabysitMonitorLifecyclePlatformTest extends BasePlatformTestCase {
                 .withSessions(List.of(localRow(watched), localRow(babysitter)))
                 .withPairings(List.of(new BabysitPairing(babysitter, watched, RepositoryId.newId(), 42,
                         BabysitState.WATCHING))));
-        monitor = new BabysitMonitorService(() -> store, Path.of("/never/babysit"),
+        monitor = new BabysitMonitorService(() -> store, Path.of("/never/babysit").toAbsolutePath(),
                 (root, repositoryName, prNumber) -> CompletableFuture.completedFuture(
                         new PrSnapshot.Failed("never read")),
                 root -> Optional.empty(),
@@ -140,7 +140,7 @@ public class BabysitMonitorLifecyclePlatformTest extends BasePlatformTestCase {
         // to stop, nothing to resume without a bound conversation.
         return new ManagedAgentSession.Builder(id, RepositoryId.newId(), "Row " + id,
                 new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                SessionWorkspace.inRepository(Path.of("/tmp/local-" + id)),
+                SessionWorkspace.inRepository(Path.of("/tmp/local-" + id).toAbsolutePath()),
                 OPENED_AT)
                 .build();
     }

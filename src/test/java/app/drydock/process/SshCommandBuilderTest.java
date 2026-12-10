@@ -267,19 +267,18 @@ class SshCommandBuilderTest {
 
     @Test
     void copyCommandShape() {
-        List<String> command = SshCommandBuilder.copyCommand(
-                Path.of("/usr/local/bin/omlx_proxy"), "workspace-e2e", "/root/omlx_proxy");
-        assertEquals(List.of("scp", "--", "/usr/local/bin/omlx_proxy", "workspace-e2e:/root/omlx_proxy"),
-                command);
+        Path local = Path.of("/usr/local/bin/omlx_proxy");
+        List<String> command = SshCommandBuilder.copyCommand(local, "workspace-e2e", "/root/omlx_proxy");
+        assertEquals(List.of("scp", "--", local.toString(), "workspace-e2e:/root/omlx_proxy"), command);
         // -- guards both positionals, the host-bearing destination included.
         int dashDash = command.indexOf("--");
         assertEquals("scp", command.get(dashDash - 1));
         assertTrue(command.subList(dashDash, command.size()).contains("workspace-e2e:/root/omlx_proxy"));
         // Paths are literal argv elements — there is no shell between the
         // runner and scp, so quoting here would corrupt the filenames.
-        List<String> spaces = SshCommandBuilder.copyCommand(
-                Path.of("/tmp/drydock cfg.json"), "workspace-e2e", "/root/with space");
-        assertEquals("/tmp/drydock cfg.json", spaces.get(2));
+        Path spaced = Path.of("/tmp/drydock cfg.json");
+        List<String> spaces = SshCommandBuilder.copyCommand(spaced, "workspace-e2e", "/root/with space");
+        assertEquals(spaced.toString(), spaces.get(2));
         assertEquals("workspace-e2e:/root/with space", spaces.get(3));
     }
 

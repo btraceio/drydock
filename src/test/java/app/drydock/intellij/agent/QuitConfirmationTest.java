@@ -61,7 +61,7 @@ class QuitConfirmationTest {
     private static ManagedAgentSession session(ManagedSessionId id) {
         return new ManagedAgentSession(id, RepositoryId.of("11111111-2222-3333-4444-555555555555"),
                 "session", new AgentBinding(AgentKind.CLAUDE, Optional.empty(), Optional.empty()),
-                new SessionWorkspace(Path.of("/tmp/repo/wd"), Optional.empty(), true),
+                new SessionWorkspace(Path.of("/tmp/repo/wd").toAbsolutePath(), Optional.empty(), true),
                 SessionStatus.RUNNING, Instant.EPOCH, Instant.EPOCH, Optional.empty(),
                 PrLink.of(PrState.NONE, Optional.empty()), false, Optional.empty());
     }

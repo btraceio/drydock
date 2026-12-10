@@ -7,6 +7,7 @@ import app.drydock.state.json.JsonValue.JsonObject;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -26,14 +27,24 @@ class SharedProjectsCodecTest {
     @Test
     void unknownTopLevelAndEntryMembersAreIgnored() {
         RepositoryId id = RepositoryId.newId();
-        String json = """
+        String json = hostRoots("""
                 {"schemaVersion":1,"writtenBy":"a future version","projects":[
                   {"id":"%s","root":"/w/a","displayName":"a","addedAt":"2026-10-19T10:00:00Z","color":"blue"}
-                ]}""".formatted(id);
+                ]}""".formatted(id));
 
         List<SharedProject> projects = SharedProjectsCodec.fromJson(json);
 
-        assertEquals(List.of(SharedProject.local(id, Path.of("/w/a"), "a", Instant.parse("2026-10-19T10:00:00Z"))),
-                projects);
+        assertEquals(List.of(SharedProject.local(id, Path.of("/w/a").toAbsolutePath(), "a",
+                Instant.parse("2026-10-19T10:00:00Z"))), projects);
+    }
+
+    /**
+     * {@code json} with each {@code "root":"/w/...} spelled as this host's
+     * absolute path, JSON-escaped: a drive-less {@code /w} is not absolute
+     * on Windows, so the codec would rightly skip it there.
+     */
+    private static String hostRoots(String json) {
+        String w = Path.of("/w").toAbsolutePath() + File.separator;
+        return json.replace("\"root\":\"/w/", "\"root\":\"" + w.replace("\\", "\\\\"));
     }
 }

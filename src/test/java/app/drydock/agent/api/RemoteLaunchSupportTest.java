@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RemoteLaunchSupportTest {
 
-    private static final Path WT = Path.of("/wt/alpha");
+    private static final Path WT = Path.of("/wt/alpha").toAbsolutePath();
     private static final ReviewConnection CONNECTION =
             new ReviewConnection("/home/u/.drydock/mcp.json", "mcp-1", "launch-7");
     private static final WorkflowAccess ACCESS = new WorkflowAccess(List.of("/home/u/.drydock/wf/ns-1"));

@@ -65,9 +65,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskTreeRendererTest {
 
-    private static final Path DIR = Path.of("/wt/dd-jmc-fix");
+    private static final Path DIR = Path.of("/wt/dd-jmc-fix").toAbsolutePath();
 
-    private static final Path ROOT = Path.of("/wt/dd-main");
+    private static final Path ROOT = Path.of("/wt/dd-main").toAbsolutePath();
 
     private static OpenIssue issue42() {
         return new OpenIssue(42, "Fix allocation accounting", Optional.of("https://github.com/o/r/issues/42"),
@@ -604,7 +604,7 @@ class TaskTreeRendererTest {
 
     @Test
     void prGroupAndAllBadgesReflectAnsweredStateAndGroupedSectionUsesAllWithoutDoubleCounting() {
-        Path root = Path.of("/repo");
+        Path root = Path.of("/repo").toAbsolutePath();
         PrGroup prof = new PrGroup("pg-1", "Profiling", "comp: profiling");
         TaskNode.PullRequestRow pr1 = new TaskNode.PullRequestRow(root, healthPr(false, Set.of()));
         TaskNode.PullRequestRow pr2 = new TaskNode.PullRequestRow(root,

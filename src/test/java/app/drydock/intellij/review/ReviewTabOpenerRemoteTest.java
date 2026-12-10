@@ -73,7 +73,7 @@ class ReviewTabOpenerRemoteTest {
         calls.clear();
 
         opener().openIn(project, Optional.empty());
-        assertEquals(List.of("saveDocuments", "placeholder", "resolve: /repo", "hasData", "content: Drydock Review",
+        assertEquals(List.of("saveDocuments", "placeholder", "resolve: " + Path.of("/repo"), "hasData", "content: Drydock Review",
                 "openWorkbench", "reloadTab"), calls);
     }
 

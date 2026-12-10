@@ -329,7 +329,7 @@ class DiffServiceTest {
 
     @Test
     void rulesDiffCommandsMatchTheScopeRanges() {
-        assertEquals(List.of("git", "-C", "/r", "diff", "--no-color", "--no-ext-diff", "-U3",
+        assertEquals(List.of("git", "-C", Path.of("/r").toString(), "diff", "--no-color", "--no-ext-diff", "-U3",
                         "--end-of-options", "HEAD"),
                 GitReviewQueryRules.diffCommand("git", Path.of("/r"), DiffScope.WORKING_TREE, "main", 3, () -> "x"));
         assertEquals("@{upstream}...HEAD", lastOf(
@@ -338,11 +338,11 @@ class DiffServiceTest {
                 GitReviewQueryRules.diffCommand("git", Path.of("/r"), DiffScope.BASE, "feat", 3, () -> "x")));
         assertEquals("abc123", lastOf(GitReviewQueryRules.diffCommand(
                 "git", Path.of("/r"), DiffScope.BRANCH_WORKING_TREE, "feat", 12, () -> "abc123")));
-        assertEquals(List.of("git", "-C", "/r", "merge-base", "--end-of-options", "-b", "HEAD"),
+        assertEquals(List.of("git", "-C", Path.of("/r").toString(), "merge-base", "--end-of-options", "-b", "HEAD"),
                 GitReviewQueryRules.mergeBaseCommand("git", Path.of("/r"), "-b"));
-        assertEquals(List.of("git", "-C", "/r", "ls-files", "--others", "--exclude-standard", "-z"),
+        assertEquals(List.of("git", "-C", Path.of("/r").toString(), "ls-files", "--others", "--exclude-standard", "-z"),
                 GitReviewQueryRules.untrackedCommand("git", Path.of("/r")));
-        assertEquals(List.of("git", "-C", "/r", "diff", "--cached", "--name-only", "-z"),
+        assertEquals(List.of("git", "-C", Path.of("/r").toString(), "diff", "--cached", "--name-only", "-z"),
                 GitReviewQueryRules.stagedCommand("git", Path.of("/r")));
         assertEquals(List.of("rev-list", "--count", "--end-of-options", "origin/main..HEAD"),
                 GitReviewQueryRules.commitsAheadArguments("origin/main"));

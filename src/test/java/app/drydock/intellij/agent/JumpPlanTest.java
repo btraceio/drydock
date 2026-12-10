@@ -61,7 +61,8 @@ class JumpPlanTest {
 
     @Test
     void theGoneFolderDialogNamesThePlaceAndThePath() {
-        assertEquals("The folder for dd-jmc · fix/chunk_memory no longer exists on disk: /worktrees/dd-jmc",
+        assertEquals("The folder for dd-jmc · fix/chunk_memory no longer exists on disk: "
+                        + Path.of("/worktrees/dd-jmc"),
                 JumpPlan.folderGone(DD_JMC.label(), Path.of("/worktrees/dd-jmc")));
     }
 
