@@ -1,6 +1,7 @@
 package app.drydock.mcp;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import java.util.logging.Logger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class McpConfigWriterTest {
 
@@ -68,6 +70,7 @@ class McpConfigWriterTest {
      */
     @Test
     void theMcpDirectoryIsOwnerOnly(@TempDir Path base) throws Exception {
+        assumePosixPermissions(base);
         Path config = new McpConfigWriter(base).writeFor(ManagedSessionId.newId(), "http://127.0.0.1:1/mcp", "tok");
 
         assertEquals(PosixFilePermissions.fromString("rwx------"),
@@ -78,6 +81,7 @@ class McpConfigWriterTest {
     /** ...including one left looser by an earlier run: it is tightened, not trusted. */
     @Test
     void anExistingLooseMcpDirectoryIsTightened(@TempDir Path base) throws Exception {
+        assumePosixPermissions(base);
         Path directory = Files.createDirectory(base.resolve("mcp"),
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")));
 
@@ -89,6 +93,7 @@ class McpConfigWriterTest {
 
     @Test
     void theFileIsNotReadableByOtherUsers(@TempDir Path base) throws Exception {
+        assumePosixPermissions(base);
         McpConfigWriter writer = new McpConfigWriter(base);
 
         Path config = writer.writeFor(ManagedSessionId.newId(), "http://127.0.0.1:1/mcp", "secret-token");
@@ -143,6 +148,7 @@ class McpConfigWriterTest {
 
     @Test
     void theTokenFileIsNotReadableByOtherUsers(@TempDir Path base) throws Exception {
+        assumePosixPermissions(base);
         McpConfigWriter writer = new McpConfigWriter(base);
 
         Path tokenFile = writer.writeTokenFor(ManagedSessionId.newId(), "tok-abc");
@@ -219,5 +225,15 @@ class McpConfigWriterTest {
         } finally {
             logger.removeHandler(recorder);
         }
+    }
+
+    /**
+     * The permission tests read POSIX modes, which only a POSIX file store has. On Windows (NTFS,
+     * no posix view) the files are written without modes and the user-profile ACL keeps them private,
+     * so there is nothing for these assertions to check; the write itself is covered by the tests
+     * above.
+     */
+    private static void assumePosixPermissions(Path base) {
+        assumeTrue(OwnerOnlyFiles.posix(base), "the file store has no POSIX permissions");
     }
 }

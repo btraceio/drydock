@@ -92,7 +92,7 @@ class ReviewPullRequestByUrlActionTest {
         assertTrue(message.startsWith("No locally registered Drydock project matches github.com/owner/repo."), message);
         assertTrue(message.contains("could not be inspected") && message.contains("moved-away")
                 && message.contains("Could not run Git in /moved-away"), message);
-        assertFalse(message.contains("/other"), "a confirmed nonmatch is not listed as uninspectable");
+        assertFalse(message.contains(other.root().toString()), "a confirmed nonmatch is not listed as uninspectable");
         assertFalse(ReviewPullRequestByUrlAction.noMatchMessage(target,
                 new UrlReviewPreparation.Discovery(List.of(), List.of())).contains("could not be inspected"));
     }
@@ -115,7 +115,8 @@ class ReviewPullRequestByUrlActionTest {
     void twoRegisteredClonesOfOneRepositoryGetDifferentNewReviewDirectories() {
         SharedProject first = local("repo");
         SharedProject second = local("repo");
-        Path home = Path.of("/home/me");
+        Path home = Path.of("/home/me").toAbsolutePath();
+        Path worktrees = Path.of("/wt").toAbsolutePath();
         Path a = UrlReviewPreparation.newWorktreeDirectory(home, Optional.empty(), first, "pr-7");
         Path b = UrlReviewPreparation.newWorktreeDirectory(home, Optional.empty(), second, "pr-7");
 
@@ -123,7 +124,7 @@ class ReviewPullRequestByUrlActionTest {
         assertEquals(a, UrlReviewPreparation.newWorktreeDirectory(home, Optional.empty(), first, "pr-7"), "stable");
         assertTrue(a.getFileName().toString().startsWith("repo-") && a.getFileName().toString().endsWith("-pr-7"),
                 a::toString);
-        assertEquals(Path.of("/wt"), UrlReviewPreparation.newWorktreeDirectory(home, Optional.of(Path.of("/wt")),
+        assertEquals(worktrees, UrlReviewPreparation.newWorktreeDirectory(home, Optional.of(worktrees),
                 first, "pr-7").getParent());
     }
 
@@ -146,11 +147,12 @@ class ReviewPullRequestByUrlActionTest {
 
     @Test
     void aCancelAfterTheCheckoutWasCreatedSaysWhereItWasKept() {
-        String message = UrlReviewPreparation.keptAfterCancel(7, Path.of("/wt/repo-pr-7"));
-        assertTrue(message.contains("PR #7") && message.contains("/wt/repo-pr-7") && message.contains("kept"), message);
+        Path kept = Path.of("/wt/repo-pr-7").toAbsolutePath();
+        String message = UrlReviewPreparation.keptAfterCancel(7, kept);
+        assertTrue(message.contains("PR #7") && message.contains(kept.toString()) && message.contains("kept"), message);
     }
 
     private static SharedProject local(String name) {
-        return SharedProject.local(RepositoryId.newId(), Path.of("/").resolve(name), name, Instant.EPOCH);
+        return SharedProject.local(RepositoryId.newId(), Path.of("/").toAbsolutePath().resolve(name), name, Instant.EPOCH);
     }
 }
