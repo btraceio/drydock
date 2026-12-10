@@ -333,6 +333,25 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         }
     }
 
+    public void testTheStepsShownAboveAHunkAreTheTourStepsThatReachIt() {
+        SectionsModel.Hunk card = new SectionsModel.Hunk("A.java", 0, "h_A.java_0", "d0", "1-3", "n1", 0, 1,
+                List.of(2), false, Optional.empty(), Optional.empty());
+        SectionsModel.Section first = new SectionsModel.Section("step:s1", 1, Optional.of("s1"), "One",
+                "Why the first change.", List.of(), List.of(), List.of(card), 0, 1, 0);
+        SectionsModel.Section second = new SectionsModel.Section("step:s2", 2, Optional.of("s2"), "Two",
+                "Why the second.", List.of(), List.of(), List.of(card), 0, 1, 0);
+        SectionsModel.Section elsewhere = new SectionsModel.Section("step:s3", 3, Optional.of("s3"), "Three",
+                "Another hunk.", List.of(), List.of(), List.of(), 0, 0, 0);
+        SectionsModel.Snapshot tour = new SectionsModel.Snapshot(SectionsModel.Source.TOUR, Optional.empty(),
+                List.of(first, second, elsewhere));
+
+        assertEquals(List.of(first, second), ReviewWorkbenchFlowView.stepsOf(tour, "h_A.java_0"));
+        assertEquals(List.of(), ReviewWorkbenchFlowView.stepsOf(tour, "h_B.java_0"));
+        assertEquals("computed sections carry no narrative to show", List.of(),
+                ReviewWorkbenchFlowView.stepsOf(new SectionsModel.Snapshot(SectionsModel.Source.COMPUTED,
+                        Optional.empty(), List.of(first)), "h_A.java_0"));
+    }
+
     public void testTheUnifiedViewerGoesFirstAndNothingElseMoves() {
         String unified = UnifiedDiffTool.class.getCanonicalName();
         assertEquals(List.of(unified), ReviewWorkbenchFlowView.unifiedFirst(List.of()));

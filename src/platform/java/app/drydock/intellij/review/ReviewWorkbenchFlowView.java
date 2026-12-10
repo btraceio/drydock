@@ -3,6 +3,7 @@ package app.drydock.intellij.review;
 import app.drydock.git.DiffService;
 import app.drydock.intellij.review.workbench.model.FlowModel;
 import app.drydock.intellij.review.workbench.model.OutboxModel;
+import app.drydock.intellij.review.workbench.model.SectionsModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.impl.DiffRequestProcessor;
@@ -39,6 +40,7 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.components.panels.HorizontalLayout;
+import com.intellij.ui.components.panels.VerticalLayout;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
@@ -48,7 +50,10 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.text.JTextComponent;
 import java.awt.BorderLayout;
@@ -59,6 +64,7 @@ import java.awt.EventQueue;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
 import java.awt.event.ActionListener;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
@@ -155,6 +161,17 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     final JBLabel flaggedChip = new JBLabel(FLAGGED, AllIcons.Nodes.Bookmark, SwingConstants.LEFT);
     final JBLabel position = new JBLabel();
     private final JPanel holder = new JPanel(new BorderLayout());
+    /** The tour steps that reach the shown hunk: their numbers, titles and narratives. */
+    final JPanel steps = new WidthTrackingPanel();
+    /** {@link #steps}, scrolling past {@link #STEPS_MAX_HEIGHT} so a long tour cannot crowd out the diff. */
+    private final JBScrollPane stepsScroll = new JBScrollPane(steps) {
+        @Override public Dimension getPreferredSize() {
+            Dimension size = super.getPreferredSize();
+            return new Dimension(size.width, Math.min(size.height, JBUI.scale(STEPS_MAX_HEIGHT)));
+        }
+    };
+    /** The steps block's tallest, in unscaled px: about six lines of narrative. */
+    static final int STEPS_MAX_HEIGHT = 140;
     private final JBLabel placeholder = new JBLabel(LOADING, SwingConstants.CENTER);
     final JButton next = new JButton(NEXT);
     final JButton comment = new JButton(COMMENT, AllIcons.General.Balloon);
@@ -276,8 +293,15 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         south.add(composer, BorderLayout.NORTH);
         south.add(footer, BorderLayout.SOUTH);
 
+        steps.setBorder(JBUI.Borders.empty(8, 16));
+        stepsScroll.setBorder(JBUI.Borders.customLineBottom(JBColor.border()));
+        stepsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        stepsScroll.setVisible(false);
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(bar, BorderLayout.NORTH);
+        north.add(stepsScroll, BorderLayout.CENTER);
         JPanel diff = new JPanel(new BorderLayout());
-        diff.add(bar, BorderLayout.NORTH);
+        diff.add(north, BorderLayout.NORTH);
         diff.add(holder, BorderLayout.CENTER);
         diff.add(south, BorderLayout.SOUTH);
         body.add(diff, DIFF_CARD);
@@ -391,6 +415,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             position.setText("");
             flaggedChip.setVisible(false);
             setFooterEnabled(false);
+            renderSteps(List.of());
             showPanel(null);
             // The first render starts with nothing shown, which showPanel treats as already shown:
             // clear the initial "Loading the diff…" here, or it stays under "Nothing to review.".
@@ -412,8 +437,44 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         back.setEnabled(at > 0);
         flag.setText(flow.currentFlagged() ? UNFLAG : FLAG);
         composerLabel.setText("Comment on " + current.fileName() + " · " + current.lines());
+        WorkbenchState state = flow.state();
+        renderSteps(state == null ? List.of() : stepsOf(state.sections(), current.key()));
         showPanel(current);
         toolbar.updateActionsAsync();
+    }
+
+    /**
+     * The tour steps that reach the hunk with {@code hunkKey}, in tour order (pure): only a stored
+     * tour's steps, which carry the agent's narrative; computed sections have none to show.
+     */
+    static List<SectionsModel.Section> stepsOf(SectionsModel.Snapshot sections, String hunkKey) {
+        if (sections.source() != SectionsModel.Source.TOUR) {
+            return List.of();
+        }
+        return sections.sections().stream()
+                .filter(section -> !section.narrative().isBlank())
+                .filter(section -> section.hunks().stream().anyMatch(card -> card.hunkId().equals(hunkKey)))
+                .toList();
+    }
+
+    /** Shows {@code reaching}'s numbers, titles and narratives above the diff; hidden when there are none. */
+    private void renderSteps(List<SectionsModel.Section> reaching) {
+        steps.removeAll();
+        for (SectionsModel.Section step : reaching) {
+            SimpleColoredComponent heading = new SimpleColoredComponent();
+            heading.setOpaque(false);
+            heading.setIpad(JBUI.emptyInsets());
+            heading.append("§" + step.number() + "  ", ReviewTypography.MUTED);
+            heading.append(step.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+            JTextArea narrative = ReviewTypography.prose(ReviewTypography.Role.BODY);
+            narrative.setText(step.narrative());
+            steps.add(heading);
+            steps.add(ReviewTypography.measured(narrative));
+        }
+        stepsScroll.setVisible(!reaching.isEmpty());
+        stepsScroll.getVerticalScrollBar().setValue(0);
+        stepsScroll.revalidate();
+        stepsScroll.repaint();
     }
 
     private void setFooterEnabled(boolean enabled) {
@@ -783,6 +844,33 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         @Override
         public void updateRequest(boolean scrollToChange, DiffUserDataKeysEx.ScrollToPolicy policy) {
             applyRequest(request, scrollToChange, policy);
+        }
+    }
+
+    /** A vertical stack that takes the viewport's width, so its prose wraps instead of running past the edge. */
+    private static final class WidthTrackingPanel extends JPanel implements Scrollable {
+        WidthTrackingPanel() {
+            super(new VerticalLayout(JBUI.scale(6)));
+        }
+
+        @Override public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return JBUI.scale(16);
+        }
+
+        @Override public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return Math.max(visible.height - JBUI.scale(16), JBUI.scale(16));
+        }
+
+        @Override public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override public boolean getScrollableTracksViewportHeight() {
+            return false;
         }
     }
 }

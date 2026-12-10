@@ -9,6 +9,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
@@ -189,6 +190,12 @@ final class ReviewTypography {
     /** One child, at most the measure wide; its height measured at that width. */
     private static final class MeasureLayout implements LayoutManager {
         private final JComponent child;
+        /**
+         * The width the child was last laid out at; 0 before the first layout. The preferred height
+         * is measured there: measured at the full measure instead, prose in a container narrower
+         * than the measure (the queue's Intent) was granted one line's height and clipped.
+         */
+        private int laidOutWidth;
 
         MeasureLayout(JComponent child) {
             this.child = Objects.requireNonNull(child, "child");
@@ -202,8 +209,9 @@ final class ReviewTypography {
 
         @Override public Dimension preferredLayoutSize(Container parent) {
             Insets insets = parent.getInsets();
+            int width = laidOutWidth > 0 ? laidOutWidth : measure();
             return new Dimension(measure() + insets.left + insets.right,
-                    measuredHeight(measure()) + insets.top + insets.bottom);
+                    measuredHeight(width) + insets.top + insets.bottom);
         }
 
         @Override public Dimension minimumLayoutSize(Container parent) {
@@ -222,6 +230,12 @@ final class ReviewTypography {
             int available = parent.getWidth() - insets.left - insets.right;
             int width = Math.min(measure(), Math.max(1, available));
             child.setBounds(insets.left, insets.top, width, measuredHeight(width));
+            if (width != laidOutWidth) {
+                laidOutWidth = width;
+                // The preferred height depends on this width: one more pass lets the ancestors
+                // grant it. Converges, since the next layout sees the same width.
+                SwingUtilities.invokeLater(parent::revalidate);
+            }
         }
 
         /** The child's preferred height at {@code width}: sized there, measured, left sized (idempotent). */
