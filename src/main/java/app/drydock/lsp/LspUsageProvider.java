@@ -295,7 +295,9 @@ public final class LspUsageProvider implements UsageProvider, AutoCloseable {
                 return candidate;
             }
             return Optional.of(new Usage(
-                    relative.toString(),
+                    // A row's file is the worktree-relative path every other tier spells with '/' (git's
+                    // form); Path.toString() would hand Windows' backslashes to the review instead.
+                    relative.toString().replace(relative.getFileSystem().getSeparator(), "/"),
                     lspLine + 1, // LSP 0-based → seam 1-based (§7: the only place the +1 lives)
                     text.strip(),
                     Provenance.RESOLVED,
