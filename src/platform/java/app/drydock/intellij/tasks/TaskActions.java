@@ -5,6 +5,8 @@ import app.drydock.domain.SshRemote;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PullRequestTarget;
+import app.drydock.git.GhCliService;
+import app.drydock.git.GhCliService.PrInfo.PrLifecycle;
 import app.drydock.git.WorktreeService;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.DrydockSessionsListener;
@@ -108,12 +110,12 @@ final class TaskActions {
 
     /**
      * The actions the context menu offers but the toolbar does not: the
-     * babysitting commands. They apply to few rows -- a session with an open
+     * pull-request commands. They apply to few rows -- a session with an open
      * PR, or either side of an engagement -- so as toolbar buttons they would
      * stand greyed on nearly every selection (four more of them, crowding
      * the buttons people use); the row menu is where they are found.
      */
-    static final Set<TaskMenu.Item> MENU_ONLY = EnumSet.of(TaskMenu.Item.BABYSIT_PR,
+    static final Set<TaskMenu.Item> MENU_ONLY = EnumSet.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_PR,
             TaskMenu.Item.BABYSIT_ASSIGNED_PR, TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER,
             TaskMenu.Item.SHOW_WATCHED);
 
@@ -260,6 +262,14 @@ final class TaskActions {
         actions.put(TaskMenu.Item.REMOVE_INACTIVE_WORKTREES, removeWorktrees);
         actions.put(TaskMenu.Item.REMOVE_WORKTREES, removeWorktrees);
         actions.put(TaskMenu.Item.REMOVE_FROM_DRYDOCK, removeProject);
+        actions.put(TaskMenu.Item.REVIEW_PULL_REQUEST, task("Review PR…",
+                "Review this session's pull request in its own worktree: a section review, the educational tour"
+                        + " or a Sphinx review", AllIcons.Actions.Preview,
+                row -> reviewablePullRequest(row).isPresent(), row -> true,
+                (presentation, row) -> reviewablePullRequest(row).ifPresent(
+                        target -> presentation.setText("Review PR #" + target.number() + "…")),
+                (project, row) -> reviewablePullRequest(row).ifPresent(
+                        target -> ReviewPullRequestByUrlAction.review(project, target))));
         actions.put(TaskMenu.Item.BABYSIT_PR, task("Babysit This PR",
                 "Start a babysitter session that watches this session's pull request for conflicts and CI failures",
                 InboxList.BABYSITTER_ICON, BabysitActions::offersStart,
@@ -339,6 +349,26 @@ final class TaskActions {
                 }
             }
         });
+    }
+
+    /**
+     * The pull request Review PR reviews (pure): the session's assigned target, else its branch's
+     * open PR from the badge join. Only a github.com PR, the one host the URL review accepts.
+     */
+    static Optional<PullRequestTarget> reviewablePullRequest(TaskRow row) {
+        Optional<PullRequestTarget> target = row.session().targetPullRequest().or(() -> row.branchPullRequest()
+                .filter(pr -> pr.state() == PrLifecycle.OPEN)
+                .flatMap(GhCliService.BranchPullRequest::url)
+                .flatMap(TaskActions::parsedPullRequest));
+        return target.filter(pr -> pr.repository().startsWith("github.com/"));
+    }
+
+    private static Optional<PullRequestTarget> parsedPullRequest(String url) {
+        try {
+            return Optional.of(PullRequestTarget.fromReviewUrl(url));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     /** Whether Ask Agent to Review Changes applies: the agent runs, whatever its mode. Pure. */

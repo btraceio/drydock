@@ -179,7 +179,7 @@ class BabysitActionsTest {
         ManagedAgentSession session = new ManagedAgentSession.Builder(
                 ManagedSessionId.newId(), RepositoryId.newId(), "Fix allocation profile",
                 AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/work/profiling-backend-fix")), Instant.now())
+                SessionWorkspace.inRepository(Path.of("/work/profiling-backend-fix").toAbsolutePath()), Instant.now())
                 .build();
         if (target != null) {
             session = session.toBuilder().targetPullRequest(Optional.of(target)).build();
