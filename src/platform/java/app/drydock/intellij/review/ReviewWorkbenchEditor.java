@@ -180,6 +180,11 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
     private final JComponent inboxComponent;
     /** Whether the pane is collapsed by this view's empty-yield (not the user): only our own yield re-expands. */
     private boolean emptyYielded;
+    /**
+     * Whether an open composer expanded a pane the user had collapsed: a comment started from the
+     * diff (the gutter "+", Comment on Selection) must be visible, and closing it folds the pane back.
+     */
+    private boolean composerOpened;
     final OnePixelSplitter navSplitter = new OnePixelSplitter(false, NAV_KEY, 0.2f);
     final OnePixelSplitter inboxSplitter = new OnePixelSplitter(false, INBOX_KEY, 0.7f);
     final CollapsiblePane navigatorPane;
@@ -384,12 +389,22 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
      * a finding or the composer needs it. EDT.
      */
     private void updateInboxVisibility() {
-        WorkbenchState state = flow.map(ReviewWorkbenchFlow::state).orElse(null);
-        if (state == null || inboxPane == null) {
+        if (inboxPane == null) {
             return;
         }
-        boolean reachable = inboxShown(state)
-                || (inboxComponent instanceof ReviewWorkbenchInbox inbox && inbox.composer().isPresent());
+        boolean composing = inboxComponent instanceof ReviewWorkbenchInbox inbox && inbox.composer().isPresent();
+        if (composing && inboxPane.isCollapsed() && !emptyYielded) {
+            composerOpened = true;
+            inboxPane.setCollapsed(false, false); // the user's collapse stays recorded; this is a visit
+        } else if (!composing && composerOpened) {
+            composerOpened = false;
+            inboxPane.setCollapsed(true, false);
+        }
+        WorkbenchState state = flow.map(ReviewWorkbenchFlow::state).orElse(null);
+        if (state == null) {
+            return;
+        }
+        boolean reachable = inboxShown(state) || composing;
         if (reachable) {
             if (emptyYielded) {
                 emptyYielded = false;

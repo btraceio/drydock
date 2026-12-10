@@ -392,6 +392,9 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             flaggedChip.setVisible(false);
             setFooterEnabled(false);
             showPanel(null);
+            // The first render starts with nothing shown, which showPanel treats as already shown:
+            // clear the initial "Loading the diff…" here, or it stays under "Nothing to review.".
+            placeholder.setText("");
             return;
         }
         FlowModel.Hunk current = hunk.get();
