@@ -202,10 +202,15 @@ public class DelayedTaskActionsPlatformTest extends BasePlatformTestCase {
         await(() -> !shown.isEmpty(), "the no-live-blocker refusal");
         assertTrue("no live blocker refuses", shown.get(0).contains("no blocker that a live session is running"));
         IsolatedCatalog.seed(session(live, "runs the blocker"));
-        plugin.taskService().snapshot().get(30, TimeUnit.SECONDS); // one fresh scan: the session is live
-        assertTrue("the session is live", plugin.taskService().liveSessionIds().contains(live.toString()));
-        perm("---------");
-        IsolatedCatalog.remove(live); // live in the cached view, gone from the catalog
+        try {
+            plugin.taskService().snapshot().get(30, TimeUnit.SECONDS); // one fresh scan: the session is live
+            assertTrue("the session is live", plugin.taskService().liveSessionIds().contains(live.toString()));
+            perm("---------");
+        } finally {
+            // Live in the cached view, gone from the catalog. Removed even when the setup above fails:
+            // the catalog persists in the sandbox, and a leftover session breaks later runs' counts.
+            IsolatedCatalog.remove(live);
+        }
         try {
             AnAction action = ActionManager.getInstance().getAction(DelayedTaskActions.GotoBlockerSession.ID);
             var menu = new com.intellij.openapi.actionSystem.Presentation();
