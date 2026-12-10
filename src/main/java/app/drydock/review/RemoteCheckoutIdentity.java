@@ -25,7 +25,6 @@ import java.util.Optional;
  */
 public final class RemoteCheckoutIdentity {
     static final int MAX_WORKTREES = 256;
-    private static final String TOKEN_PREFIX = "/.drydock-remote";
 
     /** The catalog side of a claim; {@code sshAlias} is the connection alias, not a path. */
     public record Owner(RepositoryId repository, ManagedSessionId session, WorkspaceBoxBinding box,
@@ -48,7 +47,7 @@ public final class RemoteCheckoutIdentity {
 
     /** Registers a live claim; re-claiming by the same repository+session (reconnect) is idempotent. */
     public synchronized void claim(Path token, Owner owner) {
-        if (!token.startsWith(TOKEN_PREFIX)) {
+        if (!token.startsWith(SshRemote.PLACEHOLDER_PREFIX)) {
             throw new IllegalArgumentException("not a remote identity token: " + token);
         }
         Owner existing = claims.get(token);
