@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.claude.internal;
 
+import app.drydock.process.ExecutableNames;
+
 import java.io.File;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -110,10 +112,11 @@ public final class ClaudeExecutableLocator {
                 if (dir.isBlank()) {
                     continue;
                 }
-                Path candidate = Path.of(dir).resolve("claude");
-                if (isExecutableFile(candidate)) {
-                    searchedDescription = searched;
-                    return Optional.of(candidate);
+                for (Path candidate : ExecutableNames.candidates(Path.of(dir), "claude")) {
+                    if (isExecutableFile(candidate)) {
+                        searchedDescription = searched;
+                        return Optional.of(candidate);
+                    }
                 }
             }
         }

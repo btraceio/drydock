@@ -1,5 +1,7 @@
 package app.drydock.agent.providers.pi.internal;
 
+import app.drydock.process.ExecutableNames;
+
 import java.io.File;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -68,10 +70,11 @@ public final class PiExecutableLocator {
                 if (dir.isBlank()) {
                     continue;
                 }
-                Path candidate = Path.of(dir).resolve("pi");
-                if (isExecutableFile(candidate)) {
-                    searchedDescription = searched;
-                    return Optional.of(candidate);
+                for (Path candidate : ExecutableNames.candidates(Path.of(dir), "pi")) {
+                    if (isExecutableFile(candidate)) {
+                        searchedDescription = searched;
+                        return Optional.of(candidate);
+                    }
                 }
             }
         }

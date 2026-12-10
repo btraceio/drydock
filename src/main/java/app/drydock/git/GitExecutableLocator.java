@@ -1,5 +1,7 @@
 package app.drydock.git;
 
+import app.drydock.process.ExecutableNames;
+
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.file.Files;
@@ -106,10 +108,11 @@ public final class GitExecutableLocator {
                 if (dir.isBlank()) {
                     continue;
                 }
-                Path candidate = Path.of(dir).resolve("git");
-                if (isExecutableFile(candidate)) {
-                    searchedDescription = searched;
-                    return Optional.of(candidate);
+                for (Path candidate : ExecutableNames.candidates(Path.of(dir), "git")) {
+                    if (isExecutableFile(candidate)) {
+                        searchedDescription = searched;
+                        return Optional.of(candidate);
+                    }
                 }
             }
         }
