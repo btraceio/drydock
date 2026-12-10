@@ -387,6 +387,11 @@ final class ReviewWorkbenchQueue extends JPanel {
         }
     }
 
+    /** What the list says while it has no rows: no hunks, or why the review is not shown yet. EDT. */
+    void setEmptyText(String text) {
+        list.getEmptyText().setText(text);
+    }
+
     /** The queue's list, for the workbench's preferred focus. */
     JComponent focusTarget() {
         return list;

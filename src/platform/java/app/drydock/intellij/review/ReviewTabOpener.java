@@ -352,10 +352,11 @@ public final class ReviewTabOpener {
      * off the EDT, because it reads the persisted stores.
      */
     private void mint(Project project, Optional<ManagedAgentSession> linkSession, AtomicReference<Outcome> into) {
-        Path checkout = checkoutOf(project);
+        Path checkout = reviewedCheckout(project, linkSession);
         try {
             ReviewScope scope = scopes.resolve(checkout, linkSession).join();
-            into.set(new Outcome(scope, preparations.hasData(scope)));
+            boolean foreign = !sameDirectory(checkout, checkoutOf(project));
+            into.set(new Outcome(scope, checkout, foreign, preparations.hasData(scope)));
         } catch (RuntimeException e) {
             // The open is not lost: the tab's own load resolves the same
             // checkout and shows the failure in its own states (AC22).
@@ -379,13 +380,24 @@ public final class ReviewTabOpener {
         if (project.isDisposed()) {
             return;
         }
-        selectTab(project);
+        if (outcome != null && outcome.foreign()) {
+            // A session in another checkout than this window's (a worktree review session whose console
+            // is a tab in the main window): show exactly the scope its agent posts into. Recorded before
+            // the content can be created, as the explicit open does, so the load adopts it.
+            synchronized (project) {
+                project.putUserData(REQUESTED_SCOPE, outcome.scope());
+            }
+            host.prepareContent(project, ReviewToolWindowFactory.TOOL_WINDOW_ID);
+            host.openWorkbench(project);
+            host.showScope(project, outcome.scope());
+        } else {
+            selectTab(project);
+        }
         if (!offer || outcome == null || outcome.hasData()) {
             return; // not offered here, mint failed (already warned), or a review exists for this checkout
         }
-        Path checkout = checkoutOf(project);
-        if (preparations.offer(project, checkout, outcome.scope())) {
-            preparations.launch(project, checkout, outcome.scope());
+        if (preparations.offer(project, outcome.checkout(), outcome.scope())) {
+            preparations.launch(project, outcome.checkout(), outcome.scope());
         }
     }
 
@@ -408,7 +420,16 @@ public final class ReviewTabOpener {
      * it already carries review data. The flag is computed off the EDT,
      * where the stores are read.
      */
-    private record Outcome(ReviewScope scope, boolean hasData) { }
+    private record Outcome(ReviewScope scope, Path checkout, boolean foreign, boolean hasData) { }
+
+    /** Whether two paths are one directory: by real path, else normalized. File I/O: never on the EDT. */
+    static boolean sameDirectory(Path a, Path b) {
+        try {
+            return a.toRealPath().equals(b.toRealPath());
+        } catch (IOException | RuntimeException e) {
+            return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
+        }
+    }
 
     /**
      * The empty-review offer's seams: the data probe (off the EDT, reading
@@ -437,9 +458,20 @@ public final class ReviewTabOpener {
         void launch(Project project, Path checkout, ReviewScope scope);
     }
 
-    /** The project's checkout — the window's own scope, which on both strip
-     * paths is the linked session's (AC18).
+    /**
+     * The checkout a Changes-link open reviews (pure but for the window's base path): the linked
+     * local session's own working directory, else the window's. A session's console is often a tab in
+     * another checkout's window (the main window hosting a worktree's review session), and its agent's
+     * {@code review_*} calls post into the scope of the checkout it runs in, so the window's base path
+     * would mint a scope the agent never writes to.
      */
+    static Path reviewedCheckout(Project project, Optional<ManagedAgentSession> linkSession) {
+        return linkSession.filter(session -> session.workspaceBox().isEmpty())
+                .map(ManagedAgentSession::workingDirectory)
+                .orElseGet(() -> checkoutOf(project));
+    }
+
+    /** The window's own checkout: its base path. */
     private static Path checkoutOf(Project project) {
         String base = project.getBasePath();
         if (base == null) {

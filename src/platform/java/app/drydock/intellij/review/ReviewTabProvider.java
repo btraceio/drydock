@@ -251,6 +251,11 @@ final class ReviewTabProvider {
     // ---- the review workbench (spec §3) ----
     /** The workbench panes fed with every state (EDT only). */
     private final List<WorkbenchView> workbenchViews = new ArrayList<>();
+    /** The workbench editors shown every load status (EDT only): the tool window that has the label is hidden. */
+    private final List<Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>>> statusViews = new ArrayList<>();
+    /** The status last rendered, empty once READY (EDT only); a newly attached editor starts from it. */
+    private Optional<ReviewWorkbenchEditor.LoadStatus> lastStatus =
+            Optional.of(new ReviewWorkbenchEditor.LoadStatus(true, ReviewTabStatus.LOADING.message()));
     /** The file of the hunk a workbench flow shows, if any; the inbox's This File scope follows it. */
     private volatile String shownFile;
     /** The workbench inbox's tab and scope; set on the EDT, read when the state is rebuilt. */
@@ -416,6 +421,7 @@ final class ReviewTabProvider {
         shownFile = null;
         changedSincePending = false;
         workbenchViews.clear();
+        statusViews.clear();
         workbenchState = null;
         mismatchMemo.reset();
         wired.set(false);
@@ -447,7 +453,9 @@ final class ReviewTabProvider {
                     ReviewTabStatus.BACKEND_NOT_READY.message()));
             return;
         }
-        Path base = basePath();
+        // The checkout under review: the one a review start recorded for this window (a session's
+        // worktree, possibly not this window's own checkout), else the window's own.
+        Path base = requestedScope(backend).map(ReviewScope::diffRoot).orElseGet(this::basePath);
         if (base == null || !ReviewTabVisibility.covers(plugin, base)) {
             // Q8's in-window half: the factory hides the window in projects
             // with no covering session; if the platform does not re-evaluate
@@ -473,8 +481,8 @@ final class ReviewTabProvider {
                     }
                     // Read at completion, not at the start: a review start that recorded its scope while
                     // this load was resolving must still win over the checkout's other scopes.
-                    ReviewScope scope = requestedScope(backend, base).orElse(resolved);
-                    ReviewTabProvider.this.checkoutRoot = checkoutRoot(scope.diffRoot(), base,
+                    ReviewScope scope = requestedScope(backend).orElse(resolved);
+                    ReviewTabProvider.this.checkoutRoot = checkoutRoot(scope.diffRoot(), basePath(),
                             ReviewTabProvider::realPathOrNull);
                     ReviewTabProvider.this.scope = scope;
                     onEdt(() -> nameWorkbench(scope));
@@ -491,14 +499,12 @@ final class ReviewTabProvider {
 
     /**
      * The scope a review start recorded for this window ({@link ReviewTabOpener#requestedScope}),
-     * as the registry holds it now, when it is still registered and is this checkout's. Off the EDT:
-     * compares real paths.
+     * as the registry holds it now, when it is still registered. It may be another checkout's than
+     * the window's: a worktree review session's console is commonly a tab in the main window.
      */
-    private Optional<ReviewScope> requestedScope(ReviewBackend backend, Path base) {
-        Path real = realPathOrNull(base);
+    private Optional<ReviewScope> requestedScope(ReviewBackend backend) {
         return ReviewTabOpener.requestedScope(project)
-                .flatMap(requested -> backend.scopeRegistry().byId(requested.id()))
-                .filter(requested -> real != null && real.equals(realPathOrNull(requested.diffRoot())));
+                .flatMap(requested -> backend.scopeRegistry().byId(requested.id()));
     }
 
     /**
@@ -765,9 +771,37 @@ final class ReviewTabProvider {
     private void renderStatus(ReviewTabStatus state, String text) {
         lastState = state;
         renderStatusText(state == ReviewTabStatus.READY ? null : text);
+        lastStatus = loadStatus(state, text);
+        for (Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>> view : List.copyOf(statusViews)) {
+            view.accept(lastStatus);
+        }
         if (state != ReviewTabStatus.LOADING) {
             finishRefreshes();
         }
+    }
+
+    /** What the workbench says for a load state (pure): nothing once READY, else the state's text. */
+    static Optional<ReviewWorkbenchEditor.LoadStatus> loadStatus(ReviewTabStatus state, String text) {
+        if (state == ReviewTabStatus.READY || text == null || text.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(new ReviewWorkbenchEditor.LoadStatus(state == ReviewTabStatus.LOADING, text));
+    }
+
+    /**
+     * Shows {@code project}'s live review's load status in a workbench editor until {@code parent}
+     * is disposed, starting with the current one. False when the project has no live Review content. EDT.
+     */
+    static boolean hostedStatus(Project project, Disposable parent,
+                                Consumer<Optional<ReviewWorkbenchEditor.LoadStatus>> view) {
+        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
+        if (provider == null || provider.disposed.get()) {
+            return false;
+        }
+        provider.statusViews.add(view);
+        Disposer.register(parent, () -> provider.statusViews.remove(view));
+        view.accept(provider.lastStatus);
+        return true;
     }
 
     /** Runs and forgets every waiting workbench Refresh's {@code done}. EDT only. */

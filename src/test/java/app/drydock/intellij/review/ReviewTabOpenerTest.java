@@ -79,7 +79,7 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=" + link.id(),
+                "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
@@ -95,7 +95,7 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=" + link.id(),
+                "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
@@ -109,7 +109,7 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=<unbound>",
+                "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
@@ -127,14 +127,14 @@ class ReviewTabOpenerTest {
                 },
                 recordingLoading(), preparations(true));
 
-        opener.openIn(project("/nowhere"), Optional.of(link));
+        opener.openIn(project("/repo"), Optional.of(link));
 
         // The open is not lost with the mint: the window opens and its own
         // load path shows the failure in its own states (AC22).
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /nowhere link=" + link.id(),
+                "resolve: " + dir("/repo") + " link=" + link.id(),
                 "content: Drydock Review",
                 "openWorkbench",
                 "reloadTab"), calls);
@@ -159,6 +159,42 @@ class ReviewTabOpenerTest {
     }
 
     @Test
+    void aSessionInAnotherCheckoutIsReviewedInItsOwnCheckoutAndItsScopeIsShown() {
+        // A worktree review session whose console is a tab in the main window: the window's base path
+        // is the main checkout, but the agent posts into the worktree's scope.
+        ManagedAgentSession worktreeSession = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
+                RepositoryId.newId(), "Review", AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
+                SessionWorkspace.inRepository(Path.of("/repo/.worktrees/feature").toAbsolutePath()), Instant.EPOCH).build();
+        Project main = project("/repo");
+
+        opener(scopeSource()).openIn(main, Optional.of(worktreeSession), false);
+
+        assertEquals(List.of(
+                "saveDocuments",
+                "placeholder: Loading review…",
+                "resolve: " + Path.of("/repo/.worktrees/feature").toAbsolutePath() + " link=" + worktreeSession.id(),
+                "hasData: scope-1",
+                "record: " + ReviewTabOpener.requestedScope(main).orElseThrow(),
+                "content: Drydock Review",
+                "openWorkbench",
+                "showScope: scope-1"), calls);
+        assertEquals("scope-1", ReviewTabOpener.requestedScope(main).orElseThrow().id(),
+                "recorded, so the window's load adopts the worktree's scope instead of its own checkout's");
+    }
+
+    @Test
+    void theReviewedCheckoutIsTheLocalSessionsOwnElseTheWindows() {
+        Project main = project("/repo");
+        ManagedAgentSession worktreeSession = new ManagedAgentSession.Builder(ManagedSessionId.newId(),
+                RepositoryId.newId(), "Review", AgentBinding.unlaunched(AgentKind.CLAUDE, SessionMode.WRITES),
+                SessionWorkspace.inRepository(Path.of("/repo/.worktrees/feature").toAbsolutePath()), Instant.EPOCH).build();
+
+        assertEquals(Path.of("/repo/.worktrees/feature").toAbsolutePath(), ReviewTabOpener.reviewedCheckout(main,
+                Optional.of(worktreeSession)));
+        assertEquals(Path.of(dir("/repo")), ReviewTabOpener.reviewedCheckout(main, Optional.empty()));
+    }
+
+    @Test
     void anOrdinaryOpenRecordsNoRequestedScope() {
         Project project = project("/repo");
         opener(scopeSource()).openIn(project, Optional.of(link));
@@ -174,7 +210,7 @@ class ReviewTabOpenerTest {
         // Q9: the save is the first call, before the placeholder fronts the
         // background mint; the reload comes only once the window is active.
         assertEquals("saveDocuments", calls.get(0), calls::toString);
-        assertTrue(calls.indexOf("saveDocuments") < calls.indexOf("resolve: /repo link=" + link.id()),
+        assertTrue(calls.indexOf("saveDocuments") < calls.indexOf("resolve: " + dir("/repo") + " link=" + link.id()),
                 calls::toString);
         assertEquals("reloadTab", calls.get(calls.size() - 1), calls::toString);
         assertTrue(calls.indexOf("content: Drydock Review") < calls.indexOf("openWorkbench"), calls::toString);
@@ -216,7 +252,7 @@ class ReviewTabOpenerTest {
                 "record: " + target,
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=<unbound>",
+                "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
@@ -238,7 +274,7 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=<unbound>",
+                "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
@@ -430,8 +466,8 @@ class ReviewTabOpenerTest {
 
         opener.openIn(project("/repo"), Optional.of(link));
 
-        assertTrue(calls.contains("offer: /repo scope-1"), calls::toString);
-        assertTrue(calls.indexOf("content: Drydock Review") < calls.indexOf("offer: /repo scope-1"),
+        assertTrue(calls.contains("offer: " + dir("/repo") + " scope-1"), calls::toString);
+        assertTrue(calls.indexOf("content: Drydock Review") < calls.indexOf("offer: " + dir("/repo") + " scope-1"),
                 "the window opens before the offer: " + calls);
         assertTrue(calls.stream().noneMatch(call -> call.startsWith("launch")), calls::toString);
     }
@@ -446,13 +482,13 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "placeholder: Loading review…",
-                "resolve: /repo link=" + link.id(),
+                "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
                 "content: Drydock Review",
                 "openWorkbench",
                 "reloadTab",
-                "offer: /repo scope-1",
-                "launch: /repo scope-1"), calls);
+                "offer: " + dir("/repo") + " scope-1",
+                "launch: " + dir("/repo") + " scope-1"), calls);
     }
 
     /** An open without the offer (a PR opened in the workbench) opens the window and asks nothing. */
@@ -478,7 +514,7 @@ class ReviewTabOpenerTest {
 
         opener.openIn(project("/repo"), Optional.of(link), false);
 
-        assertTrue(calls.contains("resolve: /repo link=" + link.id()), calls::toString);
+        assertTrue(calls.contains("resolve: " + dir("/repo") + " link=" + link.id()), calls::toString);
         assertTrue(calls.contains("reloadTab"), calls::toString);
         assertTrue(calls.stream().noneMatch(call -> call.startsWith("offer") || call.startsWith("launch")),
                 calls::toString);
@@ -631,7 +667,15 @@ class ReviewTabOpenerTest {
     private static ManagedAgentSession session() {
         return new ManagedAgentSession.Builder(ManagedSessionId.newId(), RepositoryId.newId(),
                 "Task", AgentBinding.unlaunched(AgentKind.PI, SessionMode.WRITES),
-                SessionWorkspace.inRepository(Path.of("/repo")), Instant.EPOCH).build();
+                SessionWorkspace.inRepository(Path.of("/repo").toAbsolutePath()), Instant.EPOCH).build();
+    }
+
+    /**
+     * The absolute form of a POSIX-style fixture path on this host, so the
+     * opener's checkout comparisons and printed paths agree on every OS.
+     */
+    private static String dir(String path) {
+        return Path.of(path).toAbsolutePath().toString();
     }
 
     /**
@@ -640,7 +684,8 @@ class ReviewTabOpenerTest {
      * carries the project user data the pending-target seam lives on,
      * recording every non-null put so the tests can see recording order.
      */
-    private Project project(String basePath) {
+    private Project project(String path) {
+        String basePath = dir(path);
         Map<Key<?>, Object> userData = new HashMap<>();
         return (Project) Proxy.newProxyInstance(
                 ReviewTabOpenerTest.class.getClassLoader(),
@@ -671,7 +716,8 @@ class ReviewTabOpenerTest {
      * pool threads touch the user data directly, so the recording list
      * must stay single-threaded.
      */
-    private static Project concurrentProject(String basePath) {
+    private static Project concurrentProject(String path) {
+        String basePath = dir(path);
         Map<Key<?>, Object> userData = Collections.synchronizedMap(new HashMap<>());
         return (Project) Proxy.newProxyInstance(
                 ReviewTabOpenerTest.class.getClassLoader(),
@@ -691,7 +737,8 @@ class ReviewTabOpenerTest {
                 });
     }
 
-    private static Project disposedProject(String basePath) {
+    private static Project disposedProject(String path) {
+        String basePath = dir(path);
         return (Project) Proxy.newProxyInstance(
                 ReviewTabOpenerTest.class.getClassLoader(),
                 new Class<?>[] {Project.class},
