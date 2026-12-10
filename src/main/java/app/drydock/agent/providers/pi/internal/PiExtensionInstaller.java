@@ -4,11 +4,13 @@ import app.drydock.process.OwnerOnlyFiles;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -105,7 +107,7 @@ public final class PiExtensionInstaller {
         try {
             Files.writeString(temp, content, StandardCharsets.UTF_8);
             try {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                moveReplacing(temp, target);
             } catch (AtomicMoveNotSupportedException atomicUnsupported) {
                 // temp and target are siblings in the same directory, hence the same filesystem,
                 // so ATOMIC_MOVE is supported on anything real and this fallback is unreachable
@@ -123,6 +125,42 @@ public final class PiExtensionInstaller {
                 writeOrMoveFailure.addSuppressed(cleanupFailure);
             }
             throw writeOrMoveFailure;
+        }
+    }
+
+    /** How many times an atomic replace refused as access denied is tried before the refusal stands. */
+    private static final int REPLACE_ATTEMPTS = 20;
+
+    /** Only Windows refuses a concurrent replace; elsewhere access denied is final at once. */
+    private static final boolean RETRY_DENIED_REPLACE =
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+
+    /**
+     * The atomic replace, tried again while Windows refuses it as access
+     * denied. POSIX {@code rename} replaces a target that another writer is
+     * replacing at the same moment; Windows' {@code MoveFileEx} refuses with
+     * {@code ERROR_ACCESS_DENIED} while the target is open or mid-replace, so
+     * eight concurrent launches failed most of their installs there. Every
+     * writer writes the same bytes, so waiting out the other writer's
+     * replace and then replacing again is correct. A refusal that outlasts
+     * the bounded retries is a real one (a read-only target) and propagates.
+     */
+    private static void moveReplacing(Path temp, Path target) throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                return;
+            } catch (AccessDeniedException denied) {
+                if (!RETRY_DENIED_REPLACE || attempt >= REPLACE_ATTEMPTS) {
+                    throw denied;
+                }
+                try {
+                    Thread.sleep(5L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw denied;
+                }
+            }
         }
     }
 }
