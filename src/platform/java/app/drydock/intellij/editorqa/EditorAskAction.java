@@ -16,6 +16,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
@@ -39,6 +40,8 @@ import app.drydock.state.json.JsonValue;
 
 /** Freezes a selection on the EDT, resolves its checkout in the background, then opens an inline draft. */
 public final class EditorAskAction extends AnAction implements DumbAware {
+    /** The label in the selection toolbar: no ellipsis, as toolbar buttons carry none. */
+    static final String TOOLBAR_TEXT = "Ask Agent";
 
     static final String PROGRESS_TITLE = "Ask Agent: checking the checkout…";
     private static final Key<Boolean> PREPARING = Key.create("drydock.editorAsk.preparing");
@@ -98,6 +101,11 @@ public final class EditorAskAction extends AnAction implements DumbAware {
         Optional<String> reason = diff ? ReviewAskSelection.refusal(request, editor).or(() -> unavailable(editor, installed))
                 : disabledReason(editor, installed);
         e.getPresentation().setVisible(true);
+        if (e.isFromActionToolbar()) {
+            // The selection toolbar shows icons only unless asked; labelled like Air's Ask AI beside it.
+            e.getPresentation().putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true);
+            e.getPresentation().setText(TOOLBAR_TEXT);
+        }
         e.getPresentation().setEnabled(reason.isEmpty());
         e.getPresentation().setDescription(reason.orElse("Ask the agent about the selected code"));
     }
