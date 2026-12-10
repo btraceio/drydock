@@ -302,8 +302,14 @@ public final class CodexEditorAskRolloutReader implements EditorAskTurnObserver 
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
             size = attrs.size();
-            if (!Objects.equals(f.fileKey, attrs.fileKey())
-                    || f.fileKey == null && !Arrays.equals(f.head, headOf(path, f.head.length))) {
+            if (!Objects.equals(f.fileKey, attrs.fileKey())) {
+                fault = "rollout rotated";
+                return;
+            }
+            // Without a file key the start of the file stands in for it. A file now shorter than
+            // what was read is reported as truncated below, as it is where keys exist: its start
+            // was rewritten too, so comparing it first would call every truncation a rotation.
+            if (f.fileKey == null && size >= f.offset && !Arrays.equals(f.head, headOf(path, f.head.length))) {
                 fault = "rollout rotated";
                 return;
             }
