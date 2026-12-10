@@ -50,7 +50,6 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
@@ -170,8 +169,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return new Dimension(size.width, Math.min(size.height, JBUI.scale(STEPS_MAX_HEIGHT)));
         }
     };
-    /** The steps block's tallest, in unscaled px: about six lines of narrative. */
-    static final int STEPS_MAX_HEIGHT = 140;
+    /** The steps block's tallest, in unscaled px: a title and about eight lines of narrative at reading leading. */
+    static final int STEPS_MAX_HEIGHT = 240;
     private final JBLabel placeholder = new JBLabel(LOADING, SwingConstants.CENTER);
     final JButton next = new JButton(NEXT);
     final JButton comment = new JButton(COMMENT, AllIcons.General.Balloon);
@@ -293,7 +292,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         south.add(composer, BorderLayout.NORTH);
         south.add(footer, BorderLayout.SOUTH);
 
-        steps.setBorder(JBUI.Borders.empty(8, 16));
+        steps.setBorder(JBUI.Borders.empty(ReviewTypography.L, ReviewTypography.XL, ReviewTypography.XL,
+                ReviewTypography.XL));
         stepsScroll.setBorder(JBUI.Borders.customLineBottom(JBColor.border()));
         stepsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         stepsScroll.setVisible(false);
@@ -461,15 +461,21 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     private void renderSteps(List<SectionsModel.Section> reaching) {
         steps.removeAll();
         for (SectionsModel.Section step : reaching) {
+            // The section's title is the centre's page title; its number sits before it, muted.
             SimpleColoredComponent heading = new SimpleColoredComponent();
             heading.setOpaque(false);
             heading.setIpad(JBUI.emptyInsets());
+            heading.setFont(ReviewTypography.font(ReviewTypography.Role.PAGE_NUMBER));
             heading.append("§" + step.number() + "  ", ReviewTypography.MUTED);
             heading.append(step.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-            JTextArea narrative = ReviewTypography.prose(ReviewTypography.Role.BODY);
-            narrative.setText(step.narrative());
-            steps.add(heading);
-            steps.add(ReviewTypography.measured(narrative));
+            heading.setToolTipText(step.title());
+            ReviewProse narrative = ReviewTypography.formatted(ReviewTypography.Role.READING);
+            narrative.setMarkdown(step.narrative());
+            JPanel block = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.M)));
+            block.setOpaque(false);
+            block.add(heading);
+            block.add(ReviewTypography.measured(narrative));
+            steps.add(block);
         }
         stepsScroll.setVisible(!reaching.isEmpty());
         stepsScroll.getVerticalScrollBar().setValue(0);
@@ -850,7 +856,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     /** A vertical stack that takes the viewport's width, so its prose wraps instead of running past the edge. */
     private static final class WidthTrackingPanel extends JPanel implements Scrollable {
         WidthTrackingPanel() {
-            super(new VerticalLayout(JBUI.scale(6)));
+            super(new VerticalLayout(JBUI.scale(ReviewTypography.XL)));
         }
 
         @Override public Dimension getPreferredScrollableViewportSize() {

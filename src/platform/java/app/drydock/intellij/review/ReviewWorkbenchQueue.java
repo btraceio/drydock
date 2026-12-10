@@ -15,6 +15,7 @@ import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.ui.ColoredListCellRenderer;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.ScrollingUtil;
+import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBList;
@@ -31,6 +32,7 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
+import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -47,7 +49,7 @@ import java.util.Set;
 /**
  * The flow review's queue (design A), the workbench's left pane: a
  * Sections | Files switch, the count still to see and a Hide Seen toggle,
- * the change's intent (Sections only), then the rows of {@link FlowModel.Queue#rows}:
+ * the change's intent (Sections only, formatted: {@link ReviewProse}), then the rows of {@link FlowModel.Queue#rows}:
  * each section's or file's header and its hunks, marked seen, flagged or
  * not seen. Picking a hunk shows it in the centre, which marks the hunk
  * left as seen. EDT.
@@ -72,9 +74,9 @@ final class ReviewWorkbenchQueue extends JPanel {
     /** The Sections tab's intro: the agent's intent, the PR description's first paragraph, the computed note. */
     private final JPanel intentBox = new JPanel(new BorderLayout());
     private final JPanel intentBlock;
-    private final JTextArea intentText;
+    private final ReviewProse intentText;
     private final JPanel prBlock;
-    private final JTextArea prText;
+    private final ReviewProse prText;
     private final JTextArea note;
     private final DefaultListModel<FlowModel.Row> model = new DefaultListModel<>();
     /** The rows {@link #model} holds, as last rendered. */
@@ -115,19 +117,20 @@ final class ReviewWorkbenchQueue extends JPanel {
         top.add(tabsRow, BorderLayout.NORTH);
         top.add(countRow, BorderLayout.SOUTH);
 
-        intentText = ReviewTypography.prose(ReviewTypography.Role.BODY);
-        prText = ReviewTypography.prose(ReviewTypography.Role.BODY);
+        intentText = ReviewTypography.formatted(ReviewTypography.Role.READING);
+        prText = ReviewTypography.formatted(ReviewTypography.Role.BODY_MUTED);
         note = ReviewTypography.prose(ReviewTypography.Role.META);
         note.setText(COMPUTED_NOTE);
         intentBlock = introBlock(INTENT, intentText);
         prBlock = introBlock(PR_DESCRIPTION, prText);
-        JPanel intro = new JPanel(new VerticalLayout(ReviewTypography.M));
+        JPanel intro = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.L)));
         intro.setOpaque(false);
         intro.add(intentBlock);
         intro.add(prBlock);
         intro.add(ReviewTypography.measured(note));
-        intentBox.setBorder(JBUI.Borders.compound(JBUI.Borders.empty(0, 10, 8, 10),
-                JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(8, 10))));
+        // No frame: in a pane this narrow a box costs the prose two margins. A rule under it is enough.
+        intentBox.setBorder(JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()),
+                JBUI.Borders.empty(ReviewTypography.S, ReviewTypography.L, ReviewTypography.L, ReviewTypography.L)));
         intentBox.setOpaque(false);
         intentBox.add(intro, BorderLayout.CENTER);
 
@@ -180,9 +183,9 @@ final class ReviewWorkbenchQueue extends JPanel {
         Optional<String> description = state == null ? Optional.empty()
                 : state.prDescription().map(text -> firstParagraph(text, DESCRIPTION_CHARS));
         boolean computed = state != null && state.sections().source() == SectionsModel.Source.COMPUTED;
-        intentText.setText(queue.intent().orElse(""));
+        intentText.setMarkdown(queue.intent().orElse(""));
         intentBlock.setVisible(queue.intent().isPresent());
-        prText.setText(description.orElse(""));
+        prText.setMarkdown(description.orElse(""));
         prBlock.setVisible(description.isPresent());
         note.setVisible(computed);
         // No intro in the Files tab, and none with nothing to say: an empty box reads as a bug.
@@ -214,8 +217,8 @@ final class ReviewWorkbenchQueue extends JPanel {
     }
 
     /** An intro block: the eyebrow label over its prose. */
-    private static JPanel introBlock(String eyebrow, JTextArea prose) {
-        JPanel block = new JPanel(new VerticalLayout(ReviewTypography.XS));
+    private static JPanel introBlock(String eyebrow, ReviewProse prose) {
+        JPanel block = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.S)));
         block.setOpaque(false);
         block.add(ReviewTypography.label(eyebrow, ReviewTypography.Role.EYEBROW));
         block.add(ReviewTypography.measured(prose));
@@ -297,8 +300,61 @@ final class ReviewWorkbenchQueue extends JPanel {
         }
     }
 
-    /** Renders a header (section: "§n title", meta line; file: icon, name, directory) or a hunk row. */
-    private static final class RowRenderer extends ColoredListCellRenderer<FlowModel.Row> {
+    /** A section's header is two lines ({@link SectionHeader}); every other row is one ({@link LineRenderer}). */
+    private static final class RowRenderer implements ListCellRenderer<FlowModel.Row> {
+        private final LineRenderer line = new LineRenderer();
+        private final SectionHeader section = new SectionHeader();
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends FlowModel.Row> list, FlowModel.Row row,
+                                                      int index, boolean selected, boolean hasFocus) {
+            if (row instanceof FlowModel.Header header && header.group().section()) {
+                return section.show(list, header, index);
+            }
+            return line.getListCellRendererComponent(list, row, index, selected, hasFocus);
+        }
+    }
+
+    /**
+     * A section's header row: "§n title" in bold, and under it the meta line
+     * ("1/2 seen · builds on §1") in the muted label type. One line held
+     * both before, the meta in small grey type that a narrow pane cut off.
+     * A header is not a pick, so it never paints as selected.
+     */
+    private static final class SectionHeader extends JPanel {
+        private final SimpleColoredComponent title = new SimpleColoredComponent();
+        private final SimpleColoredComponent meta = new SimpleColoredComponent();
+
+        SectionHeader() {
+            super(new BorderLayout(0, JBUI.scale(ReviewTypography.XS)));
+            title.setOpaque(false);
+            title.setIpad(JBUI.emptyInsets());
+            meta.setOpaque(false);
+            meta.setIpad(JBUI.emptyInsets());
+            add(title, BorderLayout.NORTH);
+            add(meta, BorderLayout.CENTER);
+        }
+
+        Component show(JList<?> list, FlowModel.Header header, int index) {
+            FlowModel.Group group = header.group();
+            setBackground(list.getBackground());
+            // Air over every section but the first: the groups read as groups.
+            setBorder(JBUI.Borders.empty(index == 0 ? ReviewTypography.M : ReviewTypography.XL, ReviewTypography.M,
+                    ReviewTypography.S, ReviewTypography.M));
+            title.clear();
+            title.setFont(list.getFont());
+            title.append("§" + group.number().orElseThrow() + "  ", SimpleTextAttributes.GRAYED_BOLD_ATTRIBUTES);
+            title.append(group.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+            meta.clear();
+            meta.setFont(list.getFont());
+            meta.append(header.meta(), ReviewTypography.MUTED);
+            setToolTipText(group.title() + " — " + header.meta());
+            return this;
+        }
+    }
+
+    /** Renders a file's header (icon, name, directory), a hunk row or a finding row. */
+    private static final class LineRenderer extends ColoredListCellRenderer<FlowModel.Row> {
         @Override
         protected void customizeCellRenderer(@NotNull JList<? extends FlowModel.Row> list, FlowModel.Row row,
                                              int index, boolean selected, boolean hasFocus) {
@@ -322,22 +378,15 @@ final class ReviewWorkbenchQueue extends JPanel {
         private void header(FlowModel.Header header) {
             FlowModel.Group group = header.group();
             setIpad(JBUI.insets(8, 4, 2, 4));
-            if (group.section()) {
-                append("§" + group.number().orElseThrow() + "  ", SimpleTextAttributes.GRAYED_BOLD_ATTRIBUTES);
-                append(group.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-                append("   " + header.meta(), SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
-                setToolTipText(group.title() + " — " + header.meta());
-            } else {
-                String path = group.title();
-                int slash = path.lastIndexOf('/');
-                String name = path.substring(slash + 1);
-                setIcon(FileTypeManager.getInstance().getFileTypeByFileName(name).getIcon());
-                append(name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-                if (slash >= 0) {
-                    append("  " + path.substring(0, slash), SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
-                }
-                setToolTipText(path);
+            String path = group.title();
+            int slash = path.lastIndexOf('/');
+            String name = path.substring(slash + 1);
+            setIcon(FileTypeManager.getInstance().getFileTypeByFileName(name).getIcon());
+            append(name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+            if (slash >= 0) {
+                append("  " + path.substring(0, slash), SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
             }
+            setToolTipText(path);
         }
 
         private void item(FlowModel.Item item) {
