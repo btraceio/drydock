@@ -1,6 +1,7 @@
 package app.drydock.babysit;
 
-import java.io.File;
+import app.drydock.process.ProcessRunner;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -25,7 +26,7 @@ import java.util.UUID;
  * kill the watcher with the IDE by construction.
  *
  * <p>Every other rule still holds: an argument list, never a shell; no
- * pipes at all (stdin from {@code /dev/null}, stdout and stderr appended to
+ * pipes at all (stdin from the null device, stdout and stderr appended to
  * {@link #logFile}), so there is nothing for the dying IDE to drain and no
  * pipe whose closing kills the child; {@code /usr/bin/nohup} in front when
  * it exists, so the hangup of a terminal the IDE was started from does not
@@ -132,7 +133,7 @@ public final class BabysitWatcherProcess {
         Optional<Path> nohup = Files.isExecutable(NOHUP) ? Optional.of(NOHUP) : Optional.empty();
         ProcessBuilder builder = new ProcessBuilder(command(nohup, javaExecutable(), classPath(), baseDir, generation))
                 .directory(log.getParent().toFile())
-                .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")))
+                .redirectInput(ProcessBuilder.Redirect.from(ProcessRunner.NULL_DEVICE))
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
                 .redirectErrorStream(true);
         if (path != null && !path.isBlank()) {

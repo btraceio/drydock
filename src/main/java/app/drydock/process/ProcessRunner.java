@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -37,6 +38,17 @@ import java.util.regex.Pattern;
 public final class ProcessRunner {
 
     private static final Logger LOG = System.getLogger(ProcessRunner.class.getName());
+
+    /**
+     * The host's null device, for a child's stdin: {@code /dev/null} on Unix,
+     * {@code NUL} on Windows, which has no {@code /dev}. Reading it gives a
+     * child an immediate EOF on either.
+     */
+    public static final File NULL_DEVICE = nullDevice(System.getProperty("os.name", ""));
+
+    static File nullDevice(String osName) {
+        return new File(osName.toLowerCase(Locale.ROOT).startsWith("windows") ? "NUL" : "/dev/null");
+    }
 
     /** Excerpt length cap for stderr embedded in error messages (plan section 20). */
     private static final int EXCERPT_LIMIT = 2000;
@@ -64,7 +76,7 @@ public final class ProcessRunner {
     /**
      * How to spawn a child: {@code workingDirectory} may be {@code null} to
      * inherit this process's cwd; {@code discardInput} redirects stdin from
-     * {@code /dev/null} so a child that would prompt (e.g. {@code git fetch}
+     * the null device so a child that would prompt (e.g. {@code git fetch}
      * asking for credentials) sees EOF instead of hanging until
      * {@code timeout}; {@code environment} entries are added to the child's
      * inherited environment.
@@ -113,7 +125,7 @@ public final class ProcessRunner {
             builder.directory(options.workingDirectory().toFile());
         }
         if (options.discardInput()) {
-            builder.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+            builder.redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE));
         }
         // The login shell's PATH, not the JVM's: a Finder-launched IDE inherits launchd's bare PATH, and a
         // child's own children (git's hooks running git-lfs, say) need the user's tools. A caller's PATH wins.
@@ -189,7 +201,7 @@ public final class ProcessRunner {
     /**
      * Starts an independently owned forwarding {@code ssh -N} child and returns its lifecycle handle. The
      * child has no overall lifetime: it lives until it exits (connect refusal, keepalive loss) or the handle
-     * is closed. Argument list only, pipes only, stdin from /dev/null. Rejects any argv that is not an
+     * is closed. Argument list only, pipes only, stdin from the null device. Rejects any argv that is not an
      * {@code ssh} no-command forward.
      */
     public static ManagedForward startSshForward(List<String> argv, ForwardOptions options) throws IOException {
@@ -208,7 +220,7 @@ public final class ProcessRunner {
 
     private static Process spawnForward(List<String> argv, ForwardOptions options) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(argv).redirectErrorStream(false)
-                .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+                .redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE));
         if (options.workingDirectory() != null) {
             builder.directory(options.workingDirectory().toFile());
         }
