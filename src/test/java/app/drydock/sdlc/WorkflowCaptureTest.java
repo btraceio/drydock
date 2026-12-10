@@ -83,7 +83,11 @@ class WorkflowCaptureTest {
         write("s/f.bin", new byte[(int) WorkflowLimits.FILE_BYTES + 1]);
         assertEquals(ProblemCategory.LIMIT_EXCEEDED, refused(plan("s"), null).category());
         // Sparse 64 GiB file: the counted read must stop at the ceiling instead of materializing it.
-        try (var ch = Files.newByteChannel(write("huge/h.bin", new byte[0]), StandardOpenOption.WRITE)) {
+        // SPARSE takes effect only with CREATE_NEW, and NTFS needs it: without it Windows writes 64 GiB of zeros.
+        Path huge = repo.resolve("huge/h.bin");
+        Files.createDirectories(huge.getParent());
+        try (var ch = Files.newByteChannel(huge,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SPARSE)) {
             ch.position(64L << 30);
             ch.write(ByteBuffer.wrap(new byte[]{1}));
         }
