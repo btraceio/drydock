@@ -8,6 +8,7 @@ import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import app.drydock.review.DiffSelection;
 import app.drydock.review.HunkDigest;
 import app.drydock.review.HunkIds;
+import app.drydock.review.Severity;
 import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.tools.fragmented.UnifiedDiffTool;
 import com.intellij.ide.util.PropertiesComponent;
@@ -201,6 +202,31 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         ReviewFlowMarks marks = new ReviewFlowMarks(PropertiesComponent.getInstance(getProject()));
         marks.storeSeen("scope-1", Set.of("live", "gone"), List.of("live"));
         assertEquals(Set.of("live"), marks.seen("scope-1"));
+    }
+
+    public void testAFindingAskedForFromTheQueueShowsItsHunkScrolledToItsLine() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        ReviewWorkbenchQueue queue = new ReviewWorkbenchQueue(flow, null);
+        FlowModel.Hunk b = flow.queue().hunk(B_0).orElseThrow();
+        FlowModel.Finding finding = new FlowModel.Finding("f1", "Claude",
+                Severity.BLOCKING, "Title", "n5");
+
+        queue.showFinding(new FlowModel.FindingLine(b, finding)); // what a double click on its row does
+        assertEquals(B_0, current(flow));
+        assertEquals(Optional.of("n5"), flow.revealKey());
+        assertTrue("the hunk left is seen, as on any move", flow.seen().contains(HunkDigest.of("src/A.java", A0)));
+
+        int asked = flow.reveals();
+        queue.showFinding(new FlowModel.FindingLine(b, finding));
+        assertEquals("asking again scrolls again", asked + 1, flow.reveals());
+        assertEquals(B_0, current(flow));
+
+        queue.showFinding(queue.list.getModel().getElementAt(0)); // a header is not a finding
+        assertEquals(asked + 1, flow.reveals());
+
+        flow.back();
+        assertEquals("the line belonged to the hunk that was left", Optional.empty(), flow.revealKey());
     }
 
     public void testPreviousHunkSitsBesideNextHunk() {

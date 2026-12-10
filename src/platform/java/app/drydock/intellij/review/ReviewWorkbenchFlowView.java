@@ -529,7 +529,10 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
      * review's reload brings one), never on a mere re-render.
      */
     private void showPanel(FlowModel.Hunk hunk) {
-        String identity = hunk == null ? null : hunk.key() + "|" + hunk.digest();
+        // A finding asked for from the queue scrolls the hunk to its line: a new ask is a new load.
+        Optional<String> reveal = hunk == null ? Optional.empty() : flow.revealKey();
+        String identity = hunk == null ? null : hunk.key() + "|" + hunk.digest()
+                + reveal.map(key -> "|" + key + "#" + flow.reveals()).orElse("");
         WorkbenchState state = flow.state();
         if (Objects.equals(identity, shownHunk) && (failedIn == null || failedIn == state)) {
             return;
@@ -542,7 +545,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return;
         }
         placeholder.setText(LOADING);
-        actions.hunkContext(hunk.file(), hunk.index(), hunk.scrollKey())
+        actions.hunkContext(hunk.file(), hunk.index(), reveal.orElse(hunk.scrollKey()))
                 .whenComplete((context, error) -> onEdt(() -> create(identity, hunk, state, context, error)));
     }
 

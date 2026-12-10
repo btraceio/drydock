@@ -138,11 +138,13 @@ public final class FlowModel {
 
     /**
      * An open finding as the queue lists it under its hunk: who found it (a reviewer's name,
-     * "Sphinx" for one copied from a Sphinx report, "You"), how severe, and its title.
+     * "Sphinx" for one copied from a Sphinx report, "You"), how severe, its title, and the key of
+     * the diff line it starts on, which is where the centre scrolls to show it.
      */
-    public record Finding(String id, String author, Severity severity, String title) {
+    public record Finding(String id, String author, Severity severity, String title, String startKey) {
         public Finding {
             Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(startKey, "startKey");
             Objects.requireNonNull(author, "author");
             Objects.requireNonNull(severity, "severity");
             Objects.requireNonNull(title, "title");
@@ -310,7 +312,7 @@ public final class FlowModel {
             List<Finding> open = findingsByFile.getOrDefault(source.file(), List.of()).stream()
                     .filter(finding -> source.rowKeys().contains(finding.startKey()))
                     .map(finding -> new Finding(finding.id(), finding.annotation().author(), finding.severity(),
-                            finding.title()))
+                            finding.title(), finding.startKey()))
                     .toList();
             hunks.put(source.hunkId(), new Hunk(source.hunkId(), source.file(), source.index(), source.digest(),
                     source.lines(), source.scrollKey(), source.removed(), source.added(), source.rowKeys(),

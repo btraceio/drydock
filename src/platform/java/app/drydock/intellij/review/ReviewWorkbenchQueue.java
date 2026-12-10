@@ -40,6 +40,8 @@ import java.awt.EventQueue;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -154,6 +156,17 @@ final class ReviewWorkbenchQueue extends JPanel {
                 render(); // a header is not a pick: the selection goes back to the current hunk
             }
         });
+        // A click on a finding shows its hunk; a double click also scrolls the hunk to the finding.
+        list.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int index = list.locationToIndex(e.getPoint());
+                if (e.getClickCount() == 2 && e.getButton() == MouseEvent.BUTTON1 && index >= 0
+                        && list.getCellBounds(index, index).contains(e.getPoint())) {
+                    showFinding(model.get(index));
+                }
+            }
+        });
         ScrollingUtil.installActions(list);
 
         JBLabel footer = new JBLabel(FOOTER);
@@ -214,6 +227,13 @@ final class ReviewWorkbenchQueue extends JPanel {
             syncing = false;
         }
         toolbar.updateActionsAsync();
+    }
+
+    /** Shows {@code row}'s finding in the centre, at its line; nothing for a row that is not a finding. */
+    void showFinding(FlowModel.Row row) {
+        if (row instanceof FlowModel.FindingLine line) {
+            flow.showFinding(line.hunk().key(), line.finding().startKey());
+        }
     }
 
     /** An intro block: the eyebrow label over its prose. */
@@ -372,7 +392,7 @@ final class ReviewWorkbenchQueue extends JPanel {
             append(finding.author() + "  ", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
             append(finding.title(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
             setToolTipText(finding.author() + " · " + finding.severity().name().toLowerCase(Locale.ROOT) + " · "
-                    + finding.title());
+                    + finding.title() + " — double-click to show it in the diff");
         }
 
         private void header(FlowModel.Header header) {
