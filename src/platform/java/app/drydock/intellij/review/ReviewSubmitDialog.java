@@ -53,6 +53,8 @@ final class ReviewSubmitDialog extends DialogWrapper {
     static final String SUBMIT = "Submit Review";
     static final String POSTING = "Posting…";
     static final String SUMMARY_NEEDED = "A Comment or Request changes review needs a summary.";
+    static final String OWN_PULL_REQUEST = "This is your own pull request: GitHub accepts only a Comment review "
+            + "from its author, so Approve and Request changes are off.";
 
     /**
      * Posts the review; completes with the error to show, empty when it was
@@ -75,19 +77,24 @@ final class ReviewSubmitDialog extends DialogWrapper {
     /** Each refusal's "post it in the body" box, in the plan's refusal order. */
     final Map<ReviewAnnotation.Key, JBCheckBox> overrides = new LinkedHashMap<>();
     final JBTextArea summary = new JBTextArea(4, 60);
-    final JBLabel error = new JBLabel();
+    /** The post's failure (gh's message can be long), wrapped to the dialog's width; empty when there is none. */
+    final JBTextArea error = text("", false);
     private final String note;
     private final long untriaged;
+    /** Whether the gh user authored the PR: only COMMENT can be posted. */
+    private final boolean ownPullRequest;
     private boolean posting;
 
     /**
      * @param unavailable why gh cannot post, when it cannot (Submit stays off)
      * @param note        the fresh-head note, empty when there is nothing to say
      * @param untriaged   the findings still to triage, which the review leaves out
+     * @param ownPullRequest whether the gh user authored the PR, so only a Comment review can post
      */
     ReviewSubmitDialog(Project project, int pr, SubmitPlan plan, Optional<String> unavailable, String note,
-                       long untriaged, Post post) {
+                       long untriaged, boolean ownPullRequest, Post post) {
         super(project, true);
+        this.ownPullRequest = ownPullRequest;
         this.plan = Objects.requireNonNull(plan, "plan");
         this.post = Objects.requireNonNull(post, "post");
         this.unavailable = Objects.requireNonNull(unavailable, "unavailable");
@@ -107,6 +114,9 @@ final class ReviewSubmitDialog extends DialogWrapper {
         unavailable.ifPresent(reason -> content.add(muted("gh cannot post: " + reason)));
         if (!note.isEmpty()) {
             content.add(muted(note));
+        }
+        if (ownPullRequest) {
+            content.add(muted(OWN_PULL_REQUEST));
         }
         if (untriaged > 0) {
             content.add(muted(untriaged + (untriaged == 1 ? " finding is" : " findings are")
@@ -151,11 +161,15 @@ final class ReviewSubmitDialog extends DialogWrapper {
         for (Event event : Event.values()) {
             JRadioButton button = new JRadioButton(label(event));
             button.addActionListener(e -> updateOk());
+            if (ownPullRequest && event != Event.COMMENT) {
+                button.setEnabled(false);
+                button.setToolTipText(OWN_PULL_REQUEST);
+            }
             group.add(button);
             events.put(event, button);
             eventRow.add(button);
         }
-        events.get(plan.preselected()).setSelected(true);
+        events.get(preselected(plan.preselected(), ownPullRequest)).setSelected(true);
         content.add(heading("Event"));
         content.add(eventRow);
         content.add(heading("Summary"));
@@ -171,6 +185,7 @@ final class ReviewSubmitDialog extends DialogWrapper {
         summaryScroll.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         content.add(summaryScroll);
         error.setForeground(UIUtil.getErrorForeground());
+        error.setOpaque(false);
         error.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         content.add(error);
         JBScrollPane scroll = new JBScrollPane(content);
@@ -178,6 +193,11 @@ final class ReviewSubmitDialog extends DialogWrapper {
         JPanel root = new JPanel(new BorderLayout());
         root.add(scroll, BorderLayout.CENTER);
         return root;
+    }
+
+    /** The event selected when the dialog opens (pure): the plan's, but only COMMENT on the author's own PR. */
+    static Event preselected(Event planned, boolean ownPullRequest) {
+        return ownPullRequest ? Event.COMMENT : planned;
     }
 
     /** The event's label (pure). */
@@ -219,7 +239,7 @@ final class ReviewSubmitDialog extends DialogWrapper {
 
     /** Whether Submit can post now (EDT). */
     boolean canSubmit() {
-        return !posting && unavailable.isEmpty()
+        return !posting && unavailable.isEmpty() && !(ownPullRequest && selectedEvent() != Event.COMMENT)
                 && !(SubmitPlan.needsSummary(selectedEvent()) && summary.getText().isBlank());
     }
 
@@ -241,6 +261,8 @@ final class ReviewSubmitDialog extends DialogWrapper {
         }
         posting = true;
         setOKButtonText(POSTING);
+        // The post cannot be called back: a cancel now would close the dialog its outcome is shown in.
+        getCancelAction().setEnabled(false);
         updateOk();
         error.setText("");
         post.post(plan, editedBodies(), overridden(), selectedEvent(), summary.getText().strip())
@@ -248,6 +270,7 @@ final class ReviewSubmitDialog extends DialogWrapper {
                 EventQueue.invokeLater(() -> {
                     posting = false;
                     setOKButtonText(SUBMIT);
+                    getCancelAction().setEnabled(true);
                     if (thrown == null && failure != null && failure.isEmpty()) {
                         close(OK_EXIT_CODE);
                         return;
@@ -256,6 +279,20 @@ final class ReviewSubmitDialog extends DialogWrapper {
                             : failure == null ? "" : failure.orElse(""));
                     updateOk();
                 }));
+    }
+
+    /** Whether Cancel is offered now: not while a post runs (EDT). */
+    boolean cancelEnabled() {
+        return getCancelAction().isEnabled();
+    }
+
+    /** Esc and the window's close stay inert while posting, like Cancel: the outcome is shown here. */
+    @Override
+    public void doCancelAction() {
+        if (posting) {
+            return;
+        }
+        super.doCancelAction();
     }
 
     private static JBLabel heading(String text) {

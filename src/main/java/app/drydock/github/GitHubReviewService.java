@@ -246,6 +246,71 @@ public final class GitHubReviewService implements AutoCloseable {
         return Optional.empty();
     }
 
+    /**
+     * Whether the gh user is the PR's author: GitHub accepts only a Comment
+     * review from a pull request's author, and refuses Approve and Request
+     * changes with a 422. Empty when gh cannot tell either login.
+     */
+    public CompletableFuture<Optional<Boolean>> authoredByViewer(Path root, int pr, Optional<PullRequestTarget> target) {
+        return CompletableFuture.supplyAsync(() -> {
+            Optional<String> author = runGh(root, "view", flags(List.of("--json", "author"), target), pr)
+                    .flatMap(GitHubReviewService::parseAuthorLogin);
+            if (author.isEmpty()) {
+                return Optional.<Boolean>empty();
+            }
+            return viewerLogin(root).map(viewer -> viewer.equalsIgnoreCase(author.get()));
+        }, executor);
+    }
+
+    /** {@code {"author":{"login":"…"}}} to that login; empty on anything else. */
+    static Optional<String> parseAuthorLogin(String stdout) {
+        try {
+            if (JsonParser.parse(stdout) instanceof JsonObject obj && obj.get("author") instanceof JsonObject author
+                    && author.get("login") instanceof JsonString login && !login.value().isBlank()) {
+                return Optional.of(login.value());
+            }
+        } catch (JsonParseException e) {
+            LOG.log(Level.DEBUG, "Unparseable gh pr view author answer: " + stdout, e);
+        }
+        return Optional.empty();
+    }
+
+    /** {@code {"login":"…", …}} (gh api user) to that login; empty on anything else. */
+    static Optional<String> parseViewerLogin(String stdout) {
+        try {
+            if (JsonParser.parse(stdout) instanceof JsonObject obj && obj.get("login") instanceof JsonString login
+                    && !login.value().isBlank()) {
+                return Optional.of(login.value());
+            }
+        } catch (JsonParseException e) {
+            LOG.log(Level.DEBUG, "Unparseable gh api user answer", e);
+        }
+        return Optional.empty();
+    }
+
+    /** The authenticated gh user's login, or empty when gh cannot answer. Blocking. */
+    private Optional<String> viewerLogin(Path root) {
+        Path gh = locate().orElse(null);
+        if (gh == null) {
+            return Optional.empty();
+        }
+        try {
+            ProcessResult result = ProcessRunner.run(List.of(gh.toString(), "api", "user"), root, PROCESS_TIMEOUT);
+            if (result.exitCode() != 0) {
+                LOG.log(Level.INFO, () -> "gh api user exited " + result.exitCode() + ": "
+                        + ProcessRunner.excerpt(result.stderr()));
+                return Optional.empty();
+            }
+            return parseViewerLogin(result.stdout());
+        } catch (IOException | ProcessTimeoutException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            LOG.log(Level.INFO, () -> "gh api user could not run: " + e.getMessage(), e);
+            return Optional.empty();
+        }
+    }
+
     /** The PR's current unified diff, or empty when gh cannot answer. */
     public CompletableFuture<Optional<String>> pullRequestDiff(Path root, int pr) {
         return pullRequestDiff(root, pr, Optional.empty());

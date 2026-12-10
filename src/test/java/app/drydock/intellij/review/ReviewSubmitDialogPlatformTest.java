@@ -37,7 +37,7 @@ public class ReviewSubmitDialogPlatformTest extends BasePlatformTestCase {
     }
 
     private ReviewSubmitDialog dialog(Optional<String> unavailable) {
-        return new ReviewSubmitDialog(getProject(), 7, plan(), unavailable, "", 0, (plan, edited, overridden, event, summary) -> {
+        return new ReviewSubmitDialog(getProject(), 7, plan(), unavailable, "", 0, false, (plan, edited, overridden, event, summary) -> {
             posts.add(event + " " + summary + " " + edited.values() + (overridden.isEmpty() ? "" : " in body " + overridden.size()));
             return answer;
         });
@@ -51,7 +51,7 @@ public class ReviewSubmitDialogPlatformTest extends BasePlatformTestCase {
                 "the PR's current head"));
         assertEquals("the fixture's finding is refused", 1, refusing.refusals().size());
         List<Set<ReviewAnnotation.Key>> sent = new ArrayList<>();
-        ReviewSubmitDialog dialog = new ReviewSubmitDialog(getProject(), 7, refusing, Optional.empty(), "", 0,
+        ReviewSubmitDialog dialog = new ReviewSubmitDialog(getProject(), 7, refusing, Optional.empty(), "", 0, false,
                 (plan, edited, overridden, event, summary) -> {
                     sent.add(overridden);
                     return answer;
@@ -97,11 +97,30 @@ public class ReviewSubmitDialogPlatformTest extends BasePlatformTestCase {
             assertEquals(List.of("COMMENT Two notes. []"), posts);
             assertFalse("busy while posting", dialog.canSubmit());
 
+            assertFalse("no cancel while the post runs: its outcome is shown here", dialog.cancelEnabled());
+            dialog.doCancelAction();
+            assertFalse("Esc is inert while posting", dialog.isDisposed());
+
             answer.complete(Optional.of("Validation Failed"));
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
             assertEquals("Validation Failed", dialog.error.getText());
+            assertTrue(dialog.cancelEnabled());
             assertTrue(dialog.canSubmit());
             assertFalse(dialog.isDisposed());
+        } finally {
+            Disposer.dispose(dialog.getDisposable());
+        }
+    }
+
+    public void testOnTheAuthorsOwnPullRequestOnlyACommentReviewCanBeSubmitted() {
+        assertEquals(Event.COMMENT, ReviewSubmitDialog.preselected(Event.APPROVE, true));
+        assertEquals(Event.APPROVE, ReviewSubmitDialog.preselected(Event.APPROVE, false));
+        ReviewSubmitDialog dialog = new ReviewSubmitDialog(getProject(), 7, plan(), Optional.empty(), "", 0, true,
+                (plan, edited, overridden, event, summary) -> answer);
+        try {
+            assertEquals(Event.COMMENT, dialog.selectedEvent());
+            dialog.summary.setText("Notes for myself.");
+            assertTrue(dialog.canSubmit());
         } finally {
             Disposer.dispose(dialog.getDisposable());
         }

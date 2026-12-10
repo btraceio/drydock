@@ -1104,17 +1104,21 @@ final class ReviewTabProvider {
     /** The notification group a posted review is reported in. */
     static final String REVIEW_NOTIFICATIONS = "Drydock review";
 
-    /** What the pre-submit checks found: why gh cannot post, the fresh-head note, the PR's diff when its head moved. */
-    private record SubmitChecks(Optional<String> unavailable, String note, UnifiedDiff freshDiff) {
+    /** What the pre-submit checks found: why gh cannot post, the fresh-head note, GitHub's diff of the PR (null when unread). */
+    private record SubmitChecks(Optional<String> unavailable, String note, UnifiedDiff freshDiff,
+                                boolean ownPullRequest) {
     }
 
     /**
-     * The PR lane's Submit Review (EDT): the gh check and the fresh-head
-     * check off the EDT, then the submit dialog over the plan -- built
-     * against the reviewed diff, or against the PR's current diff when its
-     * head moved, so a comment a newer push displaced is refused rather than
-     * posted onto other code. Completes with the message to show when no
-     * dialog opens, empty when it did.
+     * The PR lane's Submit Review (EDT): the gh check, the fresh-head check
+     * and GitHub's own diff of the PR, off the EDT, then the submit dialog
+     * over the plan -- built against GitHub's diff, so a comment GitHub
+     * would refuse (a context line outside its 3-line hunks, a range across
+     * two of its hunks, a line a newer push displaced) is listed as not
+     * posting instead of failing the whole review; only when that diff
+     * cannot be read is it built against the reviewed diff, with a note.
+     * Completes with the message to show when no dialog opens, empty when
+     * it did.
      */
     CompletableFuture<Optional<String>> openSubmit() {
         ReviewScope current = scope;
@@ -1134,21 +1138,25 @@ final class ReviewTabProvider {
         UnifiedDiff reviewed = new UnifiedDiff(rows.files().stream().map(ReviewTabModel.FileRow::diff).toList());
         CompletableFuture<SubmitChecks> checks = reviews.unavailableReason(root).thenCompose(reason -> {
             if (reason.isPresent()) {
-                return CompletableFuture.completedFuture(new SubmitChecks(reason, "", null));
+                return CompletableFuture.completedFuture(new SubmitChecks(reason, "", null, false));
             }
             return CompletableFuture.supplyAsync(() -> {
                 Optional<String> remote = reviews.currentHeadSha(root, number, current.explicitPullRequest()).join();
                 Optional<String> local = gitStatus.commitForRefBlocking(current.worktree().orElse(root), "HEAD");
                 PrSubmission.FreshHead head = PrSubmission.classify(remote, local);
-                if (head.state() != PrSubmission.FreshHead.State.MOVED) {
-                    return new SubmitChecks(Optional.empty(), head.note(), null);
-                }
+                boolean own = reviews.authoredByViewer(root, number, current.explicitPullRequest()).join()
+                        .orElse(false);
+                // GitHub takes an inline comment only on a line of its own diff of the PR, whose
+                // context (3 lines) and hunk boundaries differ from the diff as reviewed (12 lines of
+                // context), and refuses the whole review over one comment outside it. So anchors are
+                // always checked against GitHub's diff, whether or not the head moved.
                 Optional<String> diffText = reviews.pullRequestDiff(root, number, current.explicitPullRequest()).join();
-                return diffText.isEmpty()
-                        ? new SubmitChecks(Optional.empty(),
-                                PrSubmission.FreshHead.uncertain("the pull request's current diff could not be read").note(),
-                                null)
-                        : new SubmitChecks(Optional.empty(), head.note(), DiffService.parseUnified(diffText.get()));
+                if (diffText.isEmpty()) {
+                    return new SubmitChecks(Optional.empty(),
+                            PrSubmission.FreshHead.uncertain("the pull request's diff could not be read").note(), null,
+                            own);
+                }
+                return new SubmitChecks(Optional.empty(), head.note(), DiffService.parseUnified(diffText.get()), own);
             }, plugin.executor());
         });
         return checks.thenApply(found -> {
@@ -1158,13 +1166,13 @@ final class ReviewTabProvider {
                     ? SubmitPlan.of(findings, decisions, PrSubmission.diffIndex(reviewed, "this diff"),
                             PrSubmission.lineText(reviewed))
                     : SubmitPlan.of(findings, decisions, PrSubmission.diffIndex(found.freshDiff(),
-                            "the PR's current head"));
+                            "the pull request's diff on GitHub"));
             onEdt(() -> {
                 if (disposed.get() || project.isDisposed()) {
                     return;
                 }
                 new ReviewSubmitDialog(project, number, plan, found.unavailable(), found.note(),
-                        SubmitPlan.untriagedCount(findings),
+                        SubmitPlan.untriagedCount(findings), found.ownPullRequest(),
                         (finalPlan, edited, overridden, event, summary) -> post(current, number,
                                 finalPlan.withBodies(edited).withBodyFallback(PrSubmission.overriddenNotes(overridden,
                                         annotations.forScope(current.id()), PrSubmission.lineText(reviewed))),
