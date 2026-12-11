@@ -33,6 +33,9 @@ final class StartMenu {
         }
     }
 
+    /** The popup's title: a click on a row's link opens a list of choices, and the title says of what. */
+    static final String TITLE = "Start a Session in This Worktree";
+
     private StartMenu() {
     }
 
@@ -58,7 +61,7 @@ final class StartMenu {
 
     /** Shows the menu at {@code where}; {@code chosen} gets the picked item. EDT. */
     static void show(RelativePoint where, List<Item> items, Consumer<Item> chosen) {
-        JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(null, items) {
+        JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(TITLE, items) {
             @Override
             public @NotNull String getTextFor(Item item) {
                 return item.secondary().map(line -> item.text() + "  —  " + line).orElse(item.text());

@@ -20,9 +20,9 @@ final class BacklogActions {
     private BacklogActions() { }
 
     static Map<TaskMenu.Item, AnAction> actions() {
-        return Map.of(TaskMenu.Item.PROCESS_BACKLOG, new BacklogAction("Process backlog…",
+        return Map.of(TaskMenu.Item.PROCESS_BACKLOG, new BacklogAction("Process Backlog…",
                         "Implement triaged issues in parallel", AllIcons.Actions.Execute, false),
-                TaskMenu.Item.CANCEL_BACKLOG, new BacklogAction("Cancel backlog processing",
+                TaskMenu.Item.CANCEL_BACKLOG, new BacklogAction("Cancel Backlog Processing",
                         "Stop launching queued issues without stopping existing sessions", AllIcons.Actions.Suspend, true));
     }
 

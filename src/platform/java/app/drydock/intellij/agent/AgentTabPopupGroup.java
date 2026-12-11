@@ -46,15 +46,19 @@ public final class AgentTabPopupGroup extends ActionGroup implements DumbAware {
     private static final String BABYSIT = "Drydock.AgentTab.Babysit";
 
     /**
-     * The sections, in popup order. A separator stands only between two
+     * The sections, in popup order — the tree's session-row order
+     * ({@code TaskMenu}), so one session reads the same from its row and
+     * from its tab: the agent's work first (the lifecycle is what a tab's
+     * right-click is most often for), then the session's name, then where
+     * it leads, and Done last. A separator stands only between two
      * sections that both carry a visible member; a section with no visible
      * member contributes nothing — separator included — so the popup never
      * shows an empty section or a doubled separator.
      */
     private static final String[][] SECTIONS = {
-            {OWN_PROJECT, MAIN_PROJECT, CHANGES, BABYSIT},
-            {LIFECYCLE, TRANSFER},
+            {LIFECYCLE, CHANGES, TRANSFER},
             {RENAME},
+            {BABYSIT, OWN_PROJECT, MAIN_PROJECT},
             {DONE},
     };
 

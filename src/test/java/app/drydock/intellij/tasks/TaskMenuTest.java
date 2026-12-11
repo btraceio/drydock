@@ -137,9 +137,10 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.OPEN_GITHUB_TICKETS,
-                        TaskMenu.Item.OPEN_JIRA_TICKETS),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.OPEN_GITHUB_TICKETS, TaskMenu.Item.OPEN_JIRA_TICKETS),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(false, new TaskPlacement.Idle(true)), List.of(), SESSION_LINKS));
         // Every list empty: only the project window remains, never an empty
@@ -147,8 +148,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(false, new TaskPlacement.Idle(true))));
     }
@@ -160,8 +162,10 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.OPEN_PULL_REQUEST),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.OPEN_PULL_REQUEST),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(false, new TaskPlacement.Idle(true)), List.of(), facts));
     }
@@ -171,8 +175,10 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.OPEN_JIRA_TICKETS),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.OPEN_JIRA_TICKETS),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DEACTIVATE_AND_CLOSE, TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(true, new TaskPlacement.ThisWindow()), List.of(),
                         new TaskMenu.MenuFacts(false, false, false, false,
@@ -232,8 +238,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES, TaskMenu.Item.TRANSFER_TO),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DEACTIVATE_AND_CLOSE, TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(true, new TaskPlacement.OwnWindow()), List.of(), TRANSFER));
     }
@@ -243,8 +250,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(true, new TaskPlacement.OtherWindow("profiling-rt"))));
     }
@@ -256,8 +264,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(true, new TaskPlacement.Here())));
     }
@@ -267,8 +276,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DEACTIVATE_AND_CLOSE, TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(true, new TaskPlacement.ThisWindow())));
     }
@@ -278,8 +288,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(true, new TaskPlacement.NotShown())));
     }
@@ -298,8 +309,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME, TaskMenu.Item.RESUME_IN_OWN_WINDOW),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(false, new TaskPlacement.Idle(false))));
     }
@@ -310,8 +322,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(task(false, new TaskPlacement.Idle(true))));
     }
@@ -326,8 +339,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.RESUME, TaskMenu.Item.RESUME_IN_OWN_WINDOW),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(false, new TaskPlacement.Idle(false)), List.of(), REMOTE_STOP));
         // This window's own worktree keeps its plain Resume line; the Stop
@@ -335,8 +349,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(false, new TaskPlacement.Idle(true)), List.of(), REMOTE_STOP));
     }
@@ -349,8 +364,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(true, new TaskPlacement.Here()), List.of(), REMOTE_STOP));
         List<TaskNode> rows = List.of(
@@ -379,8 +395,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME, TaskMenu.Item.RESUME_IN_OWN_WINDOW),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(false, new TaskPlacement.Idle(false)), List.of(), NO_TRANSFER));
         assertFalse(TaskMenu.sections(task(false, new TaskPlacement.Idle(false)), List.of(), NO_TRANSFER)
@@ -427,7 +444,8 @@ class TaskMenuTest {
     void issueRowOffersImplementTriageThenGitHubSettings() {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
-                List.of(TaskMenu.Item.OPEN_IN_GITHUB, TaskMenu.Item.REPOSITORY_SETTINGS)),
+                List.of(TaskMenu.Item.OPEN_IN_GITHUB),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 sectionsOf(issue(Optional.of("https://github.com/DataDog/profiling-backend/issues/42"))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
@@ -439,7 +457,8 @@ class TaskMenuTest {
     void jiraRowOffersImplementTriageThenOpenInJiraAndSettings() {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
-                List.of(TaskMenu.Item.OPEN_IN_JIRA, TaskMenu.Item.REPOSITORY_SETTINGS)),
+                List.of(TaskMenu.Item.OPEN_IN_JIRA),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 sectionsOf(jiraIssue()));
     }
 
@@ -449,8 +468,9 @@ class TaskMenuTest {
                 new JiraGroup("g-1", "Sprint", "project = DRY"), List.of(jiraIssue()));
         List<TaskMenu.Item> backlog = List.of(TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG);
         assertEquals(List.of(backlog,
-                List.of(TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP),
-                List.of(TaskMenu.Item.REFRESH)), sectionsOf(group));
+                List.of(TaskMenu.Item.EDIT_JIRA_GROUP),
+                List.of(TaskMenu.Item.REFRESH),
+                List.of(TaskMenu.Item.DELETE_JIRA_GROUP)), sectionsOf(group));
         assertTrue(sectionsOf(new GitHubNode(ROOT, List.of(issue(Optional.empty())))).contains(backlog));
         assertFalse(sectionsOf(new JiraNode(ROOT, List.of(group))).contains(backlog));
     }
@@ -469,10 +489,8 @@ class TaskMenuTest {
                 sectionsOf(issues));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
-                List.of(TaskMenu.Item.REPOSITORY_SETTINGS,
-                        TaskMenu.Item.ADD_JIRA_GROUP),
-                List.of(TaskMenu.Item.REFRESH),
+                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
+                List.of(TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.REPOSITORY_SETTINGS),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 TaskMenu.sections(project(), List.of(), JIRA));
     }
@@ -529,23 +547,20 @@ class TaskMenuTest {
     void projectRowOffersInactiveRemovalOnlyWhenOneApplies() {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
+                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
-                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_INACTIVE_WORKTREES, TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(false, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
+                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
-                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(true, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT),
+                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
-                List.of(TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project()));
     }
@@ -622,13 +637,13 @@ class TaskMenuTest {
     void aMirroredIssueOffersItsTaskFirstAndAPlainOneDoesNot() {
         TaskMenu.MenuFacts mirrored = new TaskMenu.MenuFacts(false, false, true);
         assertEquals(List.of(
-                List.of(TaskMenu.Item.OPEN_MIRRORED_TASK),
                 List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
-                List.of(TaskMenu.Item.OPEN_IN_JIRA, TaskMenu.Item.REPOSITORY_SETTINGS)),
+                List.of(TaskMenu.Item.OPEN_MIRRORED_TASK, TaskMenu.Item.OPEN_IN_JIRA),
+                List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 TaskMenu.sections(jiraIssue(), List.of(jiraIssue()), mirrored));
         IssueRow github = issue(Optional.of("https://github.com/DataDog/profiling-backend/issues/42"));
-        assertEquals(TaskMenu.Item.OPEN_MIRRORED_TASK,
-                TaskMenu.sections(github, List.of(github), mirrored).get(0).get(0));
+        assertEquals(List.of(TaskMenu.Item.OPEN_MIRRORED_TASK, TaskMenu.Item.OPEN_IN_GITHUB),
+                TaskMenu.sections(github, List.of(github), mirrored).get(1));
         assertFalse(TaskMenu.sections(github, List.of(github), NO_TRANSFER).stream()
                 .anyMatch(section -> section.contains(TaskMenu.Item.OPEN_MIRRORED_TASK)));
     }
@@ -665,23 +680,26 @@ class TaskMenuTest {
         TaskMenu.MenuFacts facts = jumps(newDelayedTaskRow(), pullRequest(Optional.empty()),
                 task(false, new TaskPlacement.Here()));
         assertEquals(List.of(
-                List.of(TaskMenu.Item.SHOW_TASK, TaskMenu.Item.SHOW_SESSION),
                 List.of(TaskMenu.Item.OPEN_IN_WORKBENCH),
-                List.of(TaskMenu.Item.NEW_TASK)),
+                List.of(TaskMenu.Item.NEW_TASK),
+                List.of(TaskMenu.Item.SHOW_TASK, TaskMenu.Item.SHOW_SESSION)),
                 TaskMenu.sections(pullRequest(Optional.empty()), List.of(), facts));
     }
 
     @Test
     void aTaskRowLeadsWithItsPullRequestAndTaskJumpsWhenTheyResolved() {
         TaskMenu.MenuFacts facts = jumps(newDelayedTaskRow(), pullRequest(Optional.empty()), null);
-        assertTrue(TaskMenu.sections(task(true, new TaskPlacement.Here()), List.of(), facts)
-                .get(0).equals(List.of(TaskMenu.Item.SHOW_PULL_REQUEST, TaskMenu.Item.SHOW_TASK)));
+        List<List<TaskMenu.Item>> withJumps = TaskMenu.sections(task(true, new TaskPlacement.Here()), List.of(), facts);
+        assertEquals(List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW), withJumps.get(0),
+                "the row's own primary action leads, never a reveal of another row");
+        assertEquals(List.of(TaskMenu.Item.SHOW_PULL_REQUEST, TaskMenu.Item.SHOW_TASK), withJumps.get(4));
         // No resolved target, no jump section: today's menu shape, unchanged.
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.DEACTIVATE, TaskMenu.Item.REVIEW_CHANGES),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 TaskMenu.sections(task(true, new TaskPlacement.Here()), List.of(), NO_TRANSFER));
     }
@@ -690,15 +708,15 @@ class TaskMenuTest {
     void anIdleTaskRowLeadsWithItsJumpsToo() {
         TaskMenu.MenuFacts facts = jumps(null, pullRequest(Optional.empty()), null);
         assertEquals(List.of(TaskMenu.Item.SHOW_PULL_REQUEST),
-                TaskMenu.sections(task(false, new TaskPlacement.Here()), List.of(), facts).get(0));
+                TaskMenu.sections(task(false, new TaskPlacement.Here()), List.of(), facts).get(4));
     }
 
     @Test
     void anIssueRowAddsTheShowTaskJumpBesideTheMirroredTaskOpen() {
         TaskMenu.MenuFacts facts = new TaskMenu.MenuFacts(false, false, true, false, newDelayedTaskRow(), null, null);
         IssueRow github = issue(Optional.of("https://github.com/DataDog/profiling-backend/issues/42"));
-        assertEquals(List.of(TaskMenu.Item.SHOW_TASK, TaskMenu.Item.OPEN_MIRRORED_TASK),
-                TaskMenu.sections(github, List.of(), facts).get(0));
+        assertEquals(List.of(TaskMenu.Item.SHOW_TASK, TaskMenu.Item.OPEN_MIRRORED_TASK, TaskMenu.Item.OPEN_IN_GITHUB),
+                TaskMenu.sections(github, List.of(), facts).get(1));
     }
 
     /** A minimal delayed-task row for the facts' showTask target; its fields are never read here. */
@@ -732,9 +750,9 @@ class TaskMenuTest {
         assertEquals(List.of(
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.BABYSIT_PR),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(open));
         assertEquals("Babysit PR #9", BabysitActions.startText(open));
@@ -774,12 +792,12 @@ class TaskMenuTest {
                 BabysitState.ESCALATED)), List.of());
 
         assertEquals(List.of(
-                List.of(TaskMenu.Item.SHOW_BABYSITTER),
                 List.of(TaskMenu.Item.SWITCH_TO_TASK, TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 List.of(TaskMenu.Item.RESUME),
-                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.ASSOCIATE_PR, TaskMenu.Item.FLAG, TaskMenu.Item.NEW_TASK),
-                List.of(TaskMenu.Item.STOP_BABYSITTING),
-                List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT),
+                List.of(TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.ASSOCIATE_PR),
+                List.of(TaskMenu.Item.RENAME, TaskMenu.Item.FLAG),
+                List.of(TaskMenu.Item.SHOW_BABYSITTER),
+                List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.OPEN_MAIN_CHECKOUT),
                 List.of(TaskMenu.Item.DONE_WITH_TASK)),
                 sectionsOf(withBabysit(watched, parts.get(watched.session().id()))));
         // An active engagement's babysitter is nested beneath its watched
@@ -787,14 +805,14 @@ class TaskMenuTest {
         List<List<TaskMenu.Item>> babysitterMenu = sectionsOf(withBabysit(babysitter,
                 parts.get(babysitter.session().id())));
         assertTrue(babysitterMenu.stream().noneMatch(section -> section.contains(TaskMenu.Item.SHOW_WATCHED)));
-        assertTrue(babysitterMenu.contains(List.of(TaskMenu.Item.STOP_BABYSITTING)));
+        assertTrue(babysitterMenu.contains(List.of(TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.ASSOCIATE_PR)));
 
         // A stopped engagement: the babysitter keeps its way back, nothing stops twice.
         SessionBabysit stopped = SessionBabysit.join(List.of(new BabysitPairing(babysitter.session().id(),
                 watched.session().id(), watched.session().repositoryId(), 9, BabysitState.STOPPED)), List.of())
                 .get(babysitter.session().id());
         List<List<TaskMenu.Item>> afterStop = sectionsOf(withBabysit(babysitter, stopped));
-        assertEquals(List.of(TaskMenu.Item.SHOW_WATCHED), afterStop.get(0));
+        assertTrue(afterStop.contains(List.of(TaskMenu.Item.SHOW_WATCHED)), "the way back, in the related section");
         assertTrue(afterStop.stream().noneMatch(section -> section.contains(TaskMenu.Item.STOP_BABYSITTING)
                 || section.contains(TaskMenu.Item.BABYSIT_PR)
                 || section.contains(TaskMenu.Item.BABYSIT_ASSIGNED_PR)));
@@ -806,9 +824,10 @@ class TaskMenuTest {
         TaskRow assignedOnly = rowWithTarget(base, "https://github.com/DataDog/profiling-backend/pull/9");
         assertTrue(BabysitActions.offersAssignedStart(assignedOnly), "an assigned PR is a babysittable PR");
         assertTrue(sectionsOf(assignedOnly).stream().anyMatch(
-                section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+                section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
+                        TaskMenu.Item.ASSOCIATE_PR))));
         assertTrue(sectionsOf(assignedOnly).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
-        assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
+        assertEquals("Babysit Assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
 
         // The row's badge -- the target's own PR, or any other -- never adds
         // the branch start back: the assigned entry alone, on the target.
@@ -816,9 +835,10 @@ class TaskMenuTest {
                 rowWithBranchPr(assignedOnly, 9, "https://github.com/DataDog/profiling-backend/pull/9"),
                 rowWithBranchPr(assignedOnly, 12, "https://github.com/DataDog/profiling-backend/pull/12"))) {
             assertTrue(sectionsOf(badged).stream().anyMatch(
-                    section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
+                    section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
+                        TaskMenu.Item.ASSOCIATE_PR))));
             assertTrue(sectionsOf(badged).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
-            assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(badged));
+            assertEquals("Babysit Assigned PR #9", BabysitActions.assignedStartText(badged));
         }
     }
 
@@ -890,8 +910,9 @@ class TaskMenuTest {
                 .noneMatch(section -> section.contains(TaskMenu.Item.ADD_PR_GROUP)));
 
         assertEquals(List.of(
-                List.of(TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP),
-                List.of(TaskMenu.Item.REFRESH)),
+                List.of(TaskMenu.Item.EDIT_PR_GROUP),
+                List.of(TaskMenu.Item.REFRESH),
+                List.of(TaskMenu.Item.DELETE_PR_GROUP)),
                 TaskMenu.sections(prGroup, List.of(prGroup), NO_TRANSFER));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),

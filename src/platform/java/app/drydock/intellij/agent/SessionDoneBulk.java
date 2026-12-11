@@ -44,7 +44,7 @@ import java.util.function.Predicate;
 
 /**
  * "Clean up done sessions", from the Drydock tool window's Sessions node:
- * the per-session Done ("Done with This Task…") run over every done
+ * the per-session Done ("Done with This Session…") run over every done
  * session of the selected project at once. A session is done when its
  * worktree's work has landed -- the branch merged (ancestry, or its pull
  * request recorded as merged), or the worktree prunable or detached -- the

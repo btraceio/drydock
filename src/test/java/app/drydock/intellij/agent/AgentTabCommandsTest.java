@@ -169,7 +169,7 @@ class AgentTabCommandsTest {
                 AgentTabCommands.changes(Optional.of(false), false, running, NAME, true);
         assertTrue(healthy.visible());
         assertTrue(healthy.enabled());
-        assertEquals("Changes", healthy.text());
+        assertEquals("Show Changes", healthy.text());
         AgentTabCommands.Shown gone =
                 AgentTabCommands.changes(Optional.of(true), false, running, NAME, true);
         assertTrue(gone.visible());
@@ -179,7 +179,7 @@ class AgentTabCommandsTest {
                 "a move in flight disables Changes");
         AgentTabCommands.Shown hosted =
                 AgentTabCommands.changes(Optional.of(false), true, running, NAME, true);
-        assertEquals("Changes ↗", hosted.text());
+        assertEquals("Show Changes in Own Project Window", hosted.text());
         assertEquals(SessionCommands.Command.CHANGES.icon(), hosted.icon());
     }
 
@@ -231,7 +231,7 @@ class AgentTabCommandsTest {
     void transferKeepsTheStripRules() {
         SessionCommands.State running = idle(true, false);
         assertTrue(AgentTabCommands.transfer(true, running, NAME, true).visible());
-        assertEquals("Transfer…", AgentTabCommands.transfer(true, running, NAME, true).text());
+        assertEquals("Transfer to Another Agent…", AgentTabCommands.transfer(true, running, NAME, true).text());
         assertEquals(SessionCommands.Command.TRANSFER.icon(), AgentTabCommands.transfer(true, running, NAME, true).icon());
         assertFalse(AgentTabCommands.transfer(false, running, NAME, true).visible(),
                 "no transfer available: nothing to offer");
@@ -248,10 +248,12 @@ class AgentTabCommandsTest {
         AgentTabCommands.Shown rename = AgentTabCommands.rename(idle(true, false), NAME, true);
         assertTrue(rename.visible());
         assertTrue(rename.enabled());
-        assertEquals("Rename…", rename.text());
+        assertEquals("Rename Session…", rename.text());
         assertNull(rename.icon(), "Rename has no agreed icon; the popup shows text only");
         AgentTabCommands.Shown done = AgentTabCommands.done(idle(true, false), NAME, false);
         assertEquals("Done…", done.text());
+        assertEquals("Done with This Session…", AgentTabCommands.done(idle(true, false), NAME, true).text(),
+                "among a tab's stock entries the popup label names its object");
         assertEquals(SessionCommands.Command.DONE.icon(), done.icon());
     }
 
