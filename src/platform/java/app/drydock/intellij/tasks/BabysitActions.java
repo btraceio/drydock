@@ -149,9 +149,9 @@ final class BabysitActions {
         return startablePullRequest(row).map(pr -> "Babysit PR #" + pr.number()).orElse("Babysit This PR");
     }
 
-    /** Pure. The assigned start's label: {@code Babysit assigned PR #12}, or the plain label when none applies. */
+    /** Pure. The assigned start's label: {@code Babysit Assigned PR #12}, or the plain label when none applies. */
     static String assignedStartText(TaskRow row) {
-        return assignedTarget(row).map(target -> "Babysit assigned PR #" + target.number())
+        return assignedTarget(row).map(target -> "Babysit Assigned PR #" + target.number())
                 .orElse("Babysit Assigned PR");
     }
 

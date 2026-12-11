@@ -647,8 +647,10 @@ final class TaskMenu {
      * built from the facts for a session-link item naming several pages —
      * one child per page, each opening its own, where a single combined
      * action would open a tab per link at once. One page keeps the direct
-     * entry, whose own update names it (PR #9, GitHub Issue #12, Jira
-     * PROJ-123). Pure over the given facts; the children are throwaway
+     * entry, whose own update names it and where it opens ({@link
+     * #openLabel}: Open PR #9 in GitHub, Open PROJ-123 in Jira); the
+     * submenu's title carries the same verb and destination, so its
+     * children need only name the page. Pure over the given facts; the children are throwaway
      * actions a popup's lifetime owns.
      */
     private static AnAction entryFor(Item item, Map<Item, AnAction> actions, MenuFacts facts) {
@@ -657,11 +659,11 @@ final class TaskMenu {
             return null;
         }
         return switch (item) {
-            case OPEN_PULL_REQUEST -> submenu(facts.prUrls(), "Pull Requests",
+            case OPEN_PULL_REQUEST -> submenu(facts.prUrls(), "Open Pull Request in GitHub",
                     TaskMenu::pullRequestLabel, AllIcons.Vcs.Vendors.Github, action);
-            case OPEN_GITHUB_TICKETS -> submenu(facts.githubUrls(), "GitHub Issues",
+            case OPEN_GITHUB_TICKETS -> submenu(facts.githubUrls(), "Open Issue in GitHub",
                     TaskMenu::githubIssueLabel, AllIcons.Vcs.Vendors.Github, action);
-            case OPEN_JIRA_TICKETS -> submenu(facts.jiraUrls(), "Jira Tickets",
+            case OPEN_JIRA_TICKETS -> submenu(facts.jiraUrls(), "Open Ticket in Jira",
                     TaskMenu::jiraTicketLabel, TaskTreeRenderer.JIRA_ICON, action);
             default -> action;
         };
@@ -685,6 +687,15 @@ final class TaskMenu {
             });
         }
         return group;
+    }
+
+    /**
+     * The direct entry's label for one page: {@code Open PR #9 in GitHub}.
+     * A bare noun ("Pull Request") reads as a heading, not a command, and
+     * says nothing of leaving the IDE; the verb and the destination do.
+     */
+    static String openLabel(String what, String where) {
+        return "Open " + what + " in " + where;
     }
 
     /** {@code PR #9} for a pull-request page address; the address itself when it parses no number. */

@@ -44,6 +44,7 @@ import app.drydock.intellij.tasks.TaskNode.WorktreeGroup;
 
 import app.drydock.tasks.DelayedTaskRows;
 import app.drydock.tasks.TaskGraph;
+import app.drydock.tasks.TaskMirror;
 import app.drydock.tasks.TaskNode.DelayedTaskRow;
 import app.drydock.tasks.TaskNode.TasksSection;
 import app.drydock.tasks.TaskState;
@@ -509,8 +510,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         cards.add(treeCard, "projects");
         setContent(cards);
 
-        AnAction newTask = new DumbAwareAction("New Task…",
-                "Start a task for this project or worktree", AllIcons.General.Add) {
+        AnAction newTask = new DumbAwareAction("New Session…",
+                "Start a session for this project or worktree", AllIcons.General.Add) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskNode node = e.getData(SELECTED_NODE);
@@ -518,8 +519,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                         || node instanceof PullRequestRow);
                 boolean pr = node instanceof PullRequestRow;
                 e.getPresentation().setDescription(pr
-                        ? "Check the pull request out into its worktree and start a task on its branch"
-                        : "Start a task for this project or worktree");
+                        ? "Check the pull request out into its worktree and start a session on its branch"
+                        : "Start a session for this project or worktree");
             }
 
             @Override
@@ -539,7 +540,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                         TaskLauncher.open(project, Optional.of(target.mainRoot()), target.fixedWorktree()));
             }
         };
-        AnAction newTaskInMain = new DumbAwareAction("New Task in Main Checkout…",
+        AnAction newTaskInMain = new DumbAwareAction("New Session in Main Checkout…",
                 "Start an agent in this project's main checkout without creating a branch or worktree",
                 AllIcons.General.Add) {
             @Override
@@ -591,19 +592,19 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
         };
         // The session row's split link entries, one per kind. A single page
-        // is the direct entry, whose label names it (PR #9, GitHub Issue #12,
-        // Jira PROJ-123); several pages become a submenu with one child per
+        // is the direct entry, whose label names it and where it opens (Open PR #9 in GitHub, Open
+        // PROJ-123 in Jira); several pages become a submenu with one child per
         // page, built per popup from the menu facts. The update recomputes
         // the same list the facts carry, from the selected node and the
         // task service's cached snapshot — memory only.
-        AnAction openPullRequest = new DumbAwareAction("Pull Request",
+        AnAction openPullRequest = new DumbAwareAction("Open Pull Request in GitHub",
                 "Open the session's pull request page in the browser", AllIcons.Vcs.Vendors.Github) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskNode node = e.getData(SELECTED_NODE);
                 List<String> urls = node instanceof TaskRow row ? TaskMenu.prUrlsOf(row) : List.of();
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.pullRequestLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel(TaskMenu.pullRequestLabel(urls.get(0)), "GitHub"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }
@@ -620,14 +621,14 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 }
             }
         };
-        AnAction openGithubTickets = new DumbAwareAction("GitHub Issue",
+        AnAction openGithubTickets = new DumbAwareAction("Open Issue in GitHub",
                 "Open the GitHub issue this session's task mirrors in the browser",
                 AllIcons.Vcs.Vendors.Github) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 List<String> urls = TaskTreeMapping.selectedGithubTickets(e);
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.githubIssueLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel("Issue " + TaskMirror.label(urls.get(0)), "GitHub"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }
@@ -642,14 +643,14 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 TaskTreeMapping.selectedGithubTickets(e).forEach(BrowserUtil::browse);
             }
         };
-        AnAction openJiraTickets = new DumbAwareAction("Jira Ticket",
+        AnAction openJiraTickets = new DumbAwareAction("Open Ticket in Jira",
                 "Open the Jira ticket this session's task mirrors in the browser",
                 TaskTreeRenderer.JIRA_ICON) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 List<String> urls = TaskTreeMapping.selectedJiraTickets(e);
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.jiraTicketLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel(TaskMirror.label(urls.get(0)), "Jira"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }

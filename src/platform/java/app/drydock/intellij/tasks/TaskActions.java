@@ -220,7 +220,7 @@ final class TaskActions {
                 TaskActions::resumesInOwnWindow,
                 (project, row) -> TaskNavigator.openOwnWindow(row.session(),
                         target -> AgentConsoles.resumeOrStart(target, row.session())));
-        AnAction transfer = task("Transfer to…", "Continue this live task with another installed agent",
+        AnAction transfer = task("Transfer to Another Agent…", "Continue this live session with another installed agent",
                 AllIcons.Actions.Refresh, row -> SessionTransfer.available(row.session(), row.activity()),
                 TaskActions::notBusy,
                 (project, row) -> SessionTransfer.show(project, row.session()));
@@ -230,7 +230,7 @@ final class TaskActions {
                 AllIcons.Nodes.Bookmark, row -> true, row -> true,
                 (presentation, row) -> presentation.setText(flagText(row.session().flagged())),
                 TaskActions::toggleFlag);
-        AnAction done = task("Done with This Task…", "Forget the task, and optionally remove its worktree",
+        AnAction done = task("Done with This Session…", "Forget the session, and optionally remove its worktree",
                 AllIcons.Actions.Checked, row -> true, TaskActions::notBusy,
                 (project, row) -> SessionCommandHandlers.done(project, row.session()));
         AnAction removeWorktrees = removeWorktrees();
@@ -245,8 +245,8 @@ final class TaskActions {
                 "Bring the task's agent console to this window — the window showing it loses its tab; an idle agent is never started",
                 AllIcons.Actions.Forward, row -> true,
                 (project, row) -> TaskNavigator.showHere(project, row.session())));
-        actions.put(TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW, task("Switch to Task in Its Own Window",
-                "Raise the task's own worktree window — opening it when closed — and show its agent there",
+        actions.put(TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW, task("Show Session in Its Own Window",
+                "Raise the session's own worktree window — opening it when closed — and show its agent there",
                 AllIcons.Actions.MoveTo2, row -> true,
                 (project, row) -> AgentConsoles.jumpToOwnWindow(project, row.session().id(), false)));
         actions.put(TaskMenu.Item.REVIEW_CHANGES, askReview);

@@ -76,7 +76,7 @@ public final class TaskNavigator {
             return Optional.empty();
         }
         return Optional.of("The folder of \"" + taskName + "\" is gone: " + directory
-                + ". Use Done with This Task… to forget it.");
+                + ". Use Done with This Session… to forget it.");
     }
 
     /**

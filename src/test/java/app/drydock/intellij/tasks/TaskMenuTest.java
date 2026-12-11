@@ -808,7 +808,7 @@ class TaskMenuTest {
         assertTrue(sectionsOf(assignedOnly).stream().anyMatch(
                 section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
         assertTrue(sectionsOf(assignedOnly).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
-        assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
+        assertEquals("Babysit Assigned PR #9", BabysitActions.assignedStartText(assignedOnly));
 
         // The row's badge -- the target's own PR, or any other -- never adds
         // the branch start back: the assigned entry alone, on the target.
@@ -818,7 +818,7 @@ class TaskMenuTest {
             assertTrue(sectionsOf(badged).stream().anyMatch(
                     section -> section.equals(List.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_ASSIGNED_PR))));
             assertTrue(sectionsOf(badged).stream().noneMatch(section -> section.contains(TaskMenu.Item.BABYSIT_PR)));
-            assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(badged));
+            assertEquals("Babysit Assigned PR #9", BabysitActions.assignedStartText(badged));
         }
     }
 

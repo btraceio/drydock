@@ -15,7 +15,7 @@ import java.nio.file.Path;
 
 /**
  * "Clean Up Done Sessions…" on the tree's Sessions node: the per-session
- * Done ("Done with This Task…") run over every done session of the
+ * Done ("Done with This Session…") run over every done session of the
  * selected project at once -- one scan, one dialog, one report. Which
  * sessions are done, what stopping and forgetting them does, and what the
  * removal keeps are {@link SessionDoneBulk}'s answers; this action only
