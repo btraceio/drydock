@@ -1,6 +1,8 @@
 package app.drydock.intellij.tasks;
 
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import app.drydock.domain.SessionActivity;
 import org.junit.jupiter.api.Test;
@@ -38,5 +40,38 @@ class SphinxFindingsRelayTest {
         assertTrue(prompt.contains("review_finding"), prompt);
         assertTrue(prompt.contains("source \"sphinx\""), prompt);
         assertTrue(prompt.contains("blocking, deviation, question or nit"), prompt);
+    }
+
+    @Test
+    void theScopeWaitAnswersTheResolvedScope() {
+        assertEquals(Optional.of("rs_1"), SphinxFindingsRelay.awaitScope("s",
+                () -> Optional.of(CompletableFuture.completedFuture("rs_1")), 1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void theScopeWaitAnswersEmptyForEveryFailureAndNeverThrows() {
+        assertEquals(Optional.empty(), SphinxFindingsRelay.<String>awaitScope("s", Optional::empty, 1,
+                TimeUnit.SECONDS), "the review service is not ready");
+        assertEquals(Optional.empty(), SphinxFindingsRelay.<String>awaitScope("s", () -> {
+            throw new IllegalStateException("the plugin service is gone");
+        }, 1, TimeUnit.SECONDS), "the lookup itself throws, as at shutdown");
+        assertEquals(Optional.empty(), SphinxFindingsRelay.awaitScope("s",
+                () -> Optional.of(CompletableFuture.<String>failedFuture(new IllegalStateException("not a worktree"))),
+                1, TimeUnit.SECONDS), "the resolution fails");
+        assertEquals(Optional.empty(), SphinxFindingsRelay.awaitScope("s",
+                () -> Optional.of(new CompletableFuture<String>()), 10, TimeUnit.MILLISECONDS),
+                "the resolution outlasts the wait");
+    }
+
+    @Test
+    void anInterruptedScopeWaitAnswersEmptyAndKeepsTheInterrupt() {
+        Thread.currentThread().interrupt();
+        try {
+            assertEquals(Optional.empty(), SphinxFindingsRelay.awaitScope("s",
+                    () -> Optional.of(new CompletableFuture<String>()), 1, TimeUnit.SECONDS));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
     }
 }

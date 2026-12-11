@@ -815,10 +815,19 @@ public final class WorktreeReview {
                     // instruction names, or for a sphinx review the one its findings are relayed into
                     // (SphinxFindingsRelay.scopeFor) -- the worktree's, even when this window is the
                     // main checkout's, and in a reused window whose workbench may still show an earlier
-                    // scope, such as a PR-pinned one an earlier review's session holds. When the sphinx
-                    // scope does not resolve, the opener mints the session's own checkout's scope.
-                    Optional<ReviewScope> shown = sphinxPrompt.isPresent()
-                            ? SphinxFindingsRelay.scopeFor(started) : prompt.resolvedScope();
+                    // scope, such as a PR-pinned one an earlier review's session holds.
+                    Optional<Optional<ReviewScope>> opened = workbenchScope(sphinxPrompt.isPresent(),
+                            () -> SphinxFindingsRelay.scopeFor(started), prompt.resolvedScope());
+                    if (opened.isEmpty()) {
+                        // Left to resolve its own scope, the workbench could pick that PR-pinned one and
+                        // show none of Sphinx's findings: better no workbench than a misleading one.
+                        ApplicationManager.getApplication().invokeLater(
+                                () -> Messages.showWarningDialog(host, SPHINX_SCOPE_UNRESOLVED.formatted(displayName),
+                                        "Drydock"),
+                                ModalityState.nonModal(), host.getDisposed());
+                        return;
+                    }
+                    Optional<ReviewScope> shown = opened.get();
                     ApplicationManager.getApplication().invokeLater(
                             () -> ReviewTabOpener.openWithoutOffer(host, Optional.of(started), shown),
                             ModalityState.nonModal(), host.getDisposed());
@@ -833,6 +842,25 @@ public final class WorktreeReview {
      */
     static <W> boolean openedNow(boolean windowed, Optional<W> scanned, W host) {
         return windowed && scanned.filter(found -> found == host).isEmpty();
+    }
+
+    /** What a sphinx review whose scope did not resolve says instead of opening its workbench. */
+    static final String SPHINX_SCOPE_UNRESOLVED = "The Sphinx review \"%s\" is running, but Drydock could not "
+            + "resolve its review scope, so the workbench is not opened and Sphinx's findings may not be brought "
+            + "into it. The details are in the IDE log.";
+
+    /**
+     * The scope the launch's workbench opens on (pure): outer empty means open none. A sphinx review
+     * opens on the scope its findings are relayed into ({@code sphinxScope}, asked only for a sphinx
+     * review), and on none when that did not resolve; Drydock's review opens on the scope its
+     * instruction named, inner empty letting the opener mint the checkout's scope.
+     */
+    static <S> Optional<Optional<S>> workbenchScope(boolean sphinx, Supplier<Optional<S>> sphinxScope,
+                                                    Optional<S> drydockScope) {
+        if (!sphinx) {
+            return Optional.of(drydockScope);
+        }
+        return sphinxScope.get().map(Optional::of);
     }
 
     /** The task-tree label of a worktree review: the branch it reviews, never a PR number. */
