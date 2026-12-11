@@ -6,7 +6,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
@@ -24,6 +26,12 @@ import app.drydock.review.ReviewScope;
  * arguments; so once that turn ends, this sends the session one more prompt: post every finding
  * of the report through {@code review_finding} with {@code source: "sphinx"}, against the
  * session's review scope. The workbench then shows them inline and in its queue, as Sphinx's.
+ *
+ * <p>That scope is the session's own checkout scope ({@link #scopeFor}), the one scope the
+ * session is bound to and so may post into. A launch opens the workbench on exactly this scope:
+ * left to its own resolution, a window that records a pull request intent prefers that PR's
+ * pinned scope, which an earlier review's session holds, and the findings would land where the
+ * workbench does not look.</p>
  *
  * <p>Armed per session by {@link #arm} when the Sphinx command is sent. The follow-up goes out on
  * the first IDLE after the session was seen BUSY, so a session still starting up, which reports
@@ -97,6 +105,37 @@ public final class SphinxFindingsRelay implements SessionActivityListener {
                 + " is not finished yet, say so and stop.";
     }
 
+    /**
+     * The scope {@code session}'s Sphinx findings are posted into: its checkout's scope, bound to
+     * it. Blocks for at most {@link #SCOPE_WAIT_SECONDS}; empty, with a warning, when the review
+     * service is not ready or the scope does not resolve. Background thread.
+     */
+    public static Optional<ReviewScope> scopeFor(ManagedAgentSession session) {
+        Objects.requireNonNull(session, "session");
+        Optional<ReviewBackend> backend = DrydockPluginService.getInstance().reviewBackend()
+                .filter(ReviewBackend::ready);
+        if (backend.isEmpty()) {
+            LOG.log(Level.WARNING, "No review scope for the Sphinx review of {0}: the review service is not ready",
+                    session.id());
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(scopeOf(backend.get(), session));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+            LOG.log(Level.WARNING, "No review scope for the Sphinx review of " + session.id(), e);
+            return Optional.empty();
+        }
+    }
+
+    /** The one resolution both the follow-up and the launch's workbench use. Blocking. */
+    private static ReviewScope scopeOf(ReviewBackend backend, ManagedAgentSession session)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        return backend.scopeResolver().resolve(session).get(SCOPE_WAIT_SECONDS, TimeUnit.SECONDS);
+    }
+
     @Override
     public void activityChanged(ManagedSessionId sessionId, Optional<SessionActivity> activity) {
         Boolean seenBusy = ARMED.get(sessionId);
@@ -127,8 +166,7 @@ public final class SphinxFindingsRelay implements SessionActivityListener {
                         session.isEmpty() ? "the session is gone" : "the review service is not ready");
                 return;
             }
-            ReviewScope scope = backend.get().scopeResolver().resolve(session.get())
-                    .get(SCOPE_WAIT_SECONDS, TimeUnit.SECONDS);
+            ReviewScope scope = scopeOf(backend.get(), session.get());
             PromptOutcome outcome = AgentExecutionRegistry.getInstance().submitPrompt(sessionId, followUp(scope.id()));
             if (outcome != PromptOutcome.DELIVERED) {
                 LOG.log(Level.WARNING, "Sphinx findings were not requested from {0}: {1}", sessionId, outcome);
