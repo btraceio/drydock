@@ -238,7 +238,8 @@ public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
                 .add(DelayedTaskActions.SELECTED_TASK, delayedRow()));
         AnAction[] withGraph = offEdt(() -> menu.getChildren(graphTask));
         assertSame(startGraph, withGraph[0]);
-        assertEquals(delayed.length + 1, withGraph.length);
+        assertTrue("the graph's start stands apart from the task's own", withGraph[1] instanceof Separator);
+        assertEquals(delayed.length + 2, withGraph.length);
 
         // A delayed-task row carries its own layer's actions.
         AnActionEvent delayedRow = event(SimpleDataContext.builder()

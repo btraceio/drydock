@@ -60,6 +60,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataKey;
 import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -319,7 +320,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * last: they are the panel's own (they reveal rows in this tree), and
      * a task node's menu has no other way to reach them.
      */
-    private final AnAction[] delayedTaskActions = withTaskJumps(taskNodeMenu());
+    private final AnAction[] delayedTaskActions = taskNodeMenu();
     /**
      * The Tasks node's New Task (T20a, P5): the T18a creation form; a
      * confirmed OK saves through the production saveTask core, a cancel
@@ -1513,28 +1514,40 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * when their ids resolve, the locally built ones otherwise -- an
      * unregistered id degrades the menu, never the tree.
      */
-    private static AnAction[] taskNodeMenu() {
-        ActionManager manager = ActionManager.getInstance();
-        return Arrays.stream(DelayedTaskActions.menu()).map(entry -> {
-            AnAction registered = manager.getAction(entry.id());
-            return registered != null ? registered : entry.local();
-        }).toArray(AnAction[]::new);
-    }
-
     /**
-     * The task node's menu with the panel's jump actions appended: a task
-     * row reveals its pull request or its session. Their targets resolve at
-     * update/click time over the tree's current nodes, so nothing here
-     * captures a stale answer.
+     * The task node's menu, in {@link DelayedTaskActions#menuSections}'
+     * order with a separator between sections, and the panel's own reveals
+     * — the task's pull request, its session — in the section's jump slot,
+     * beside Go to Blocker Session. Each action hides itself when it does
+     * not apply, and the platform drops a separator left leading, trailing
+     * or doubled by that, so a section with nothing to show leaves no gap.
+     * The reveals' targets resolve at update/click time over the tree's
+     * current nodes, so nothing here captures a stale answer.
      */
-    private AnAction[] withTaskJumps(AnAction[] menu) {
-        AnAction[] withJumps = new AnAction[menu.length + 2];
-        System.arraycopy(menu, 0, withJumps, 0, menu.length);
-        withJumps[menu.length] = showLinkedAction(ShowKind.PULL_REQUEST, "Show Pull Request",
-                "Reveal the pull request this task works");
-        withJumps[menu.length + 1] = showLinkedAction(ShowKind.SESSION, "Show Session",
-                "Reveal the session row this task names");
-        return withJumps;
+    private AnAction[] taskNodeMenu() {
+        ActionManager manager = ActionManager.getInstance();
+        Map<String, AnAction> byId = new HashMap<>();
+        for (DelayedTaskActions.Entry entry : DelayedTaskActions.menu()) {
+            AnAction registered = manager.getAction(entry.id());
+            byId.put(entry.id(), registered != null ? registered : entry.local());
+        }
+        List<AnAction> menu = new ArrayList<>();
+        for (List<String> section : DelayedTaskActions.menuSections()) {
+            if (!menu.isEmpty()) {
+                menu.add(Separator.getInstance());
+            }
+            for (String id : section) {
+                if (DelayedTaskActions.JUMPS.equals(id)) {
+                    menu.add(showLinkedAction(ShowKind.PULL_REQUEST, "Show Pull Request",
+                            "Reveal the pull request this task works"));
+                    menu.add(showLinkedAction(ShowKind.SESSION, "Show Session",
+                            "Reveal the session row this task names"));
+                } else {
+                    menu.add(byId.get(id));
+                }
+            }
+        }
+        return menu.toArray(AnAction.EMPTY_ARRAY);
     }
 
     /**
