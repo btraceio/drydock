@@ -30,7 +30,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.System.Logger.Level;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,6 +52,22 @@ class WorktreeReviewTest {
     @Test
     void namedAfterTheBranch() {
         assertEquals("Review feat/balloon", WorktreeReview.displayName("feat/balloon"));
+    }
+
+    /** A sphinx review's workbench opens on its relay's scope or not at all; Drydock's on its instruction's scope. */
+    @Test
+    void theWorkbenchOpensOnTheScopeTheAgentPostsInto() {
+        AtomicInteger asked = new AtomicInteger();
+        assertEquals(Optional.of(Optional.of("rs_relay")), WorktreeReview.workbenchScope(true,
+                () -> { asked.incrementAndGet(); return Optional.of("rs_relay"); }, Optional.of("rs_ignored")));
+        assertEquals(Optional.empty(), WorktreeReview.workbenchScope(true, Optional::empty, Optional.of("rs_pinned")),
+                "an unresolved sphinx scope opens no workbench, never one resolving its own scope");
+        assertEquals(Optional.of(Optional.of("rs_named")), WorktreeReview.workbenchScope(false,
+                () -> { asked.incrementAndGet(); return Optional.of("rs_relay"); }, Optional.of("rs_named")));
+        assertEquals(Optional.of(Optional.empty()), WorktreeReview.<String>workbenchScope(false, Optional::empty,
+                Optional.empty()), "Drydock's review without a named scope lets the opener mint one");
+        assertEquals(1, asked.get(), "the relay's scope is resolved for a sphinx review only");
+        assertTrue(WorktreeReview.SPHINX_SCOPE_UNRESOLVED.formatted("Review pr-7").contains("\"Review pr-7\""));
     }
 
     /** The README guard follows what the open did: a scanned window that was closed meanwhile is opened afresh. */
