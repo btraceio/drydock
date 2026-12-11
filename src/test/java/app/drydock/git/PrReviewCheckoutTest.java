@@ -11,9 +11,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -182,6 +184,94 @@ class PrReviewCheckoutTest {
     }
 
     @Test
+    void aLeftoverDirectoryThatIsNotACheckoutIsRefusedByNameAndKept() throws Exception {
+        Path repo = init(temp.resolve("checkout"));
+        String base = git(repo, "rev-parse", "HEAD");
+        String head = commit(repo, "PR change");
+        ReviewPullRequest pr = new ReviewPullRequest(TARGET, "PR", base, head);
+        Path worktree = temp.resolve("worktrees/repo-pr-17");
+        Path leftover = Files.createDirectories(worktree.resolve(".idea")).resolve("workspace.xml");
+        Files.writeString(leftover, "<project/>");
+        PrReviewCheckout checkout = new PrReviewCheckout();
+
+        String message = assertThrows(IllegalStateException.class,
+                () -> checkout.prepare(repo, worktree, pr, NOT_CANCELED)).getMessage();
+
+        assertLeftoverRefusal(message, worktree);
+        assertEquals(message, assertThrows(IllegalStateException.class,
+                () -> checkout.verify(repo, worktree, pr)).getMessage());
+        assertEquals("<project/>", Files.readString(leftover));
+        assertFalse(branchExists(repo, "pr-17"), "a refused preparation creates no branch");
+        deleteTree(worktree);
+        assertTrue(checkout.prepare(repo, worktree, pr, NOT_CANCELED));
+        assertEquals(head, git(worktree, "rev-parse", "HEAD"));
+    }
+
+    @Test
+    void aRegistrationWhoseDirectoryLostItsGitFileIsPrunedOnceTheLeftoverIsGone() throws Exception {
+        Path repo = init(temp.resolve("checkout"));
+        String base = git(repo, "rev-parse", "HEAD");
+        String head = commit(repo, "PR change");
+        ReviewPullRequest pr = new ReviewPullRequest(TARGET, "PR", base, head);
+        Path worktree = temp.resolve("worktrees/repo-pr-17");
+        git(repo, "worktree", "add", "-b", "pr-17", worktree.toString(), head);
+        Files.delete(worktree.resolve(".git"));
+        Path leftover = Files.createDirectories(worktree.resolve(".idea")).resolve("workspace.xml");
+        Files.writeString(leftover, "<project/>");
+        PrReviewCheckout checkout = new PrReviewCheckout();
+        assertTrue(Files.isSameFile(worktree, checkout.worktreeOnBranch(repo, "pr-17").orElseThrow()),
+                "Git still lists the stale registration, so this is the directory the review is sent to");
+
+        assertLeftoverRefusal(assertThrows(IllegalStateException.class,
+                () -> checkout.prepare(repo, worktree, pr, NOT_CANCELED)).getMessage(), worktree);
+        assertEquals("<project/>", Files.readString(leftover));
+        assertTrue(git(repo, "worktree", "list", "--porcelain").contains("prunable"),
+                "a refusal leaves Git's worktree registrations alone");
+
+        deleteTree(worktree);
+        assertTrue(checkout.prepare(repo, worktree, pr, NOT_CANCELED));
+        assertEquals("pr-17", git(worktree, "branch", "--show-current"));
+        assertEquals(head, git(worktree, "rev-parse", "HEAD"));
+        assertFalse(git(repo, "worktree", "list", "--porcelain").contains("prunable"));
+    }
+
+    @Test
+    void anEmptyDirectoryIsCreatedInto() throws Exception {
+        Path repo = init(temp.resolve("checkout"));
+        String base = git(repo, "rev-parse", "HEAD");
+        String head = commit(repo, "PR change");
+        Path worktree = Files.createDirectories(temp.resolve("worktrees/repo-pr-17"));
+
+        assertTrue(new PrReviewCheckout().prepare(repo, worktree, new ReviewPullRequest(TARGET, "PR", base, head),
+                NOT_CANCELED));
+        assertEquals("pr-17", git(worktree, "branch", "--show-current"));
+        assertEquals(head, git(worktree, "rev-parse", "HEAD"));
+    }
+
+    @Test
+    void aBranchLeftByARemovedWorktreeIsReusedOnlyAtThePrHead() throws Exception {
+        Path repo = init(temp.resolve("checkout"));
+        String base = git(repo, "rev-parse", "HEAD");
+        String head = commit(repo, "PR change");
+        Path worktree = temp.resolve("pr");
+        git(repo, "worktree", "add", "-b", "pr-17", worktree.toString(), head);
+        git(repo, "worktree", "remove", worktree.toString());
+        git(repo, "tag", "pr-17", base); // a same-named tag must not be what gets checked out
+        PrReviewCheckout checkout = new PrReviewCheckout();
+
+        String moved = commit(repo, "the PR moved on");
+        String message = assertThrows(IllegalStateException.class, () -> checkout.prepare(repo, worktree,
+                new ReviewPullRequest(TARGET, "PR", base, moved), NOT_CANCELED)).getMessage();
+        assertTrue(message.contains("pr-17") && message.contains("not at the PR head"), message);
+        assertFalse(Files.exists(worktree));
+        assertEquals(head, git(repo, "rev-parse", "refs/heads/pr-17"));
+
+        assertTrue(checkout.prepare(repo, worktree, new ReviewPullRequest(TARGET, "PR", base, head), NOT_CANCELED));
+        assertEquals("refs/heads/pr-17", git(worktree, "symbolic-ref", "HEAD"));
+        assertEquals(head, git(worktree, "rev-parse", "HEAD"));
+    }
+
+    @Test
     void sphinxRequiresAllItsGithubCandidatesToNameTheSelectedRepository() throws Exception {
         Path repo = init(temp.resolve("checkout"));
         git(repo, "remote", "add", "origin", "git@github.com:Owner/Base.git");
@@ -192,6 +282,24 @@ class PrReviewCheckoutTest {
         git(repo, "remote", "add", "another-fork", "https://github.com/other/base.git");
         assertFalse(checkout.canUseSphinx(repo, TARGET));
         assertEquals(Optional.empty(), PrReviewCheckout.remoteRepository("https://notgithub.com/owner/base.git"));
+    }
+
+    private static void assertLeftoverRefusal(String message, Path worktree) {
+        assertTrue(message.contains(worktree.toString()) && message.contains("not a Git worktree")
+                && message.contains("Remove the directory"), message);
+    }
+
+    private static boolean branchExists(Path repo, String branch) throws Exception {
+        return ProcessRunner.run(List.of("git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch), repo,
+                Duration.ofSeconds(30)).exitCode() == 0;
+    }
+
+    private static void deleteTree(Path directory) throws Exception {
+        try (Stream<Path> paths = Files.walk(directory)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        }
     }
 
     private static Path init(Path path) throws Exception {
