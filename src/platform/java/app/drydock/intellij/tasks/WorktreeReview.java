@@ -540,7 +540,9 @@ public final class WorktreeReview {
                 return false;
             }
             Optional<String> command = sphinxSupport.map(support -> support.reviewPullRequestPrompt(current.target().number()));
-            Optional<RaiseOrOpenWindow.Scan> window = sphinx ? Optional.empty() : Optional.of(RaiseOrOpenWindow.scan(worktree));
+            // The PR is reviewed in its worktree's own window, whatever the method: the session's
+            // console is hosted there, beside the workbench, never in the window the gesture came from.
+            Optional<RaiseOrOpenWindow.Scan> window = Optional.of(RaiseOrOpenWindow.scan(worktree));
             ApplicationManager.getApplication().invokeLater(() -> openAndLaunch(from, mainRoot, worktree,
                     branch, picked, model, promptTiers, recordedTiers, command, tourKind,
                     Optional.of(current.target()), Optional.of(current), window, intent, settled), ModalityState.nonModal());
@@ -697,9 +699,14 @@ public final class WorktreeReview {
     }
 
     /**
-     * EDT: hosts the review console as a tab in this window, then starts the
-     * session with the Drydock review instruction riding the launch. There is
-     * nothing to clean up if the window closed meanwhile: the worktree
+     * EDT: picks the window that hosts the review -- {@code from}, or with
+     * {@code window} the worktree's own window, raised or opened FIRST --
+     * hosts the review console as a tab there, then starts the session with
+     * the review prompt riding the launch, and opens that window's workbench
+     * once armed. The console and the workbench share one window: a PR
+     * review's workbench lives in its worktree's window, and a console left
+     * behind in the window the gesture came from has to be hunted for. There
+     * is nothing to clean up if the window closed meanwhile: the worktree
      * predates the gesture and outlives it.
      */
     private void openAndLaunch(Project from, Path mainRoot, Path worktree, String branch,
@@ -715,9 +722,19 @@ public final class WorktreeReview {
             return;
         }
         String displayName = displayName(branch);
+        Optional<Project> hosting = window.isEmpty() ? Optional.of(from)
+                : RaiseOrOpenWindow.raiseOrOpen(from, worktree, displayName, window.get());
+        if (hosting.isEmpty()) {
+            settled.complete(null); // raiseOrOpen said why in from: the folder is gone or no window opened
+            return;
+        }
+        Project host = hosting.get();
+        // A window Drydock just opened still has the IDE's README-on-first-open to come.
+        boolean freshWindow = window.filter(scan -> scan.openWindow().isEmpty()).isPresent();
+        // The explicit PR rides with the window to its workbench's Review menu, as the PR row's open does.
+        intent.ifPresent(value -> ReviewTabOpener.recordIntent(host, value));
         // The sphinx command takes the fixed-prompt channel: a fixed prompt
-        // needs no review backend and opens no Review tab, which is exactly
-        // what a harness-run review loop wants.
+        // needs no review backend; the harness runs its own review loop.
         PullRequestReview.ReviewPrompt prompt = sphinxPrompt
                 .map(PullRequestReview.ReviewPrompt::fixed)
                 .orElseGet(() -> PullRequestReview.ReviewPrompt.drydockReview(agent, promptTiers, model)
@@ -727,13 +744,13 @@ public final class WorktreeReview {
         }
         CompletableFuture<ManagedAgentSession> launch;
         try {
-            launch = SessionDialogs.launchSession(from, worktree, mainRoot, agent, displayName,
-                    SessionMode.WRITES, prompt::resolve, false, model, recordedTiers,
+            launch = SessionDialogs.launchSession(host, worktree, mainRoot, agent, displayName,
+                    SessionMode.WRITES, prompt::resolve, freshWindow, model, recordedTiers,
                     new SessionDialogs.PreparedSessionCallback() { }, List.of(), Optional.empty(), targetPullRequest,
                     false, true);
         } catch (RuntimeException e) {
             settled.complete(null);
-            SessionDialogs.reportLaunchFailure(from, "start the review session", e);
+            SessionDialogs.reportLaunchFailure(host, "start the review session", e);
             return;
         }
         launch.whenComplete((started, error) -> {
@@ -745,7 +762,7 @@ public final class WorktreeReview {
             }
             settled.complete(null);
         });
-        ProgressManager.getInstance().run(new Task.Backgroundable(from,
+        ProgressManager.getInstance().run(new Task.Backgroundable(host,
                 "Starting review of " + branch + "…", false) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
@@ -756,43 +773,36 @@ public final class WorktreeReview {
                     Thread.currentThread().interrupt();
                     return;
                 } catch (ExecutionException e) {
-                    SessionDialogs.reportLaunchFailure(from, "start the review session", e);
+                    SessionDialogs.reportLaunchFailure(host, "start the review session", e);
                     return;
                 } catch (TimeoutException e) {
                     LOG.log(Level.WARNING, "The review session did not start within {0}s", START_TIMEOUT_SECONDS);
                     return;
                 }
-                AgentConsoles.focusConsoleLater(from, started.id());
+                AgentConsoles.focusConsoleLater(host, started.id());
                 // The prompt rode on the launch; only its absence needs a word.
                 Optional<String> absence = prompt.userMessage(displayName, holdsAccess(started));
                 absence.ifPresent(message ->
                         ApplicationManager.getApplication().invokeLater(
-                                () -> Messages.showWarningDialog(from, message, "Drydock"),
-                                ModalityState.nonModal(), from.getDisposed()));
-                if (absence.isEmpty() && (sphinxPrompt.isEmpty() || exactPr.isEmpty())) {
-                    // The review is armed: the Drydock instruction rode the
-                    // launch and the session holds the review tools. Its
-                    // console's window's Review tab is where the human watches
-                    // it, through the sanctioned opener the Changes link uses,
-                    // without its empty-review offer: this session is preparing
-                    // that review, and accepting the offer would start a second.
+                                () -> Messages.showWarningDialog(host, message, "Drydock"),
+                                ModalityState.nonModal(), host.getDisposed()));
+                if (absence.isEmpty()) {
+                    // The review is armed: the prompt rode the launch and,
+                    // for Drydock's instruction, the session holds the review
+                    // tools. The console's window's Review tab is where the
+                    // human watches it -- a sphinx review's findings are
+                    // relayed into it too (SphinxFindingsRelay) -- through the
+                    // sanctioned opener the Changes link uses, without its
+                    // empty-review offer: this session is preparing that
+                    // review, and accepting the offer would start a second.
                     // The workbench shows the exact scope the agent's instruction names: the worktree's,
                     // even when this window is the main checkout's, and in a reused window whose workbench
                     // may still show an earlier scope. A fixed (sphinx) prompt resolved none; the opener
                     // then mints the session's own checkout's scope.
                     Optional<ReviewScope> shown = prompt.resolvedScope();
                     ApplicationManager.getApplication().invokeLater(
-                            () -> {
-                                if (window.isEmpty()) {
-                                    ReviewTabOpener.openWithoutOffer(from, Optional.of(started), shown);
-                                } else {
-                                    RaiseOrOpenWindow.raiseOrOpen(from, worktree, displayName, window.get())
-                                            .ifPresent(project -> {
-                                                intent.ifPresent(value -> ReviewTabOpener.recordIntent(project, value));
-                                                ReviewTabOpener.openWithoutOffer(project, Optional.of(started), shown);
-                                            });
-                                }
-                            }, ModalityState.nonModal(), from.getDisposed());
+                            () -> ReviewTabOpener.openWithoutOffer(host, Optional.of(started), shown),
+                            ModalityState.nonModal(), host.getDisposed());
                 }
             }
         });
