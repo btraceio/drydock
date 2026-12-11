@@ -175,6 +175,7 @@ public final class WorktreeReview {
     private final Background background;
     private final Messenger messenger;
     private Runnable handOff = () -> { };
+    private boolean workbenchRun;
 
     public WorktreeReview() {
         this((from, title, body) -> ProgressManager.getInstance().run(new Task.Backgroundable(from, title, true) {
@@ -210,6 +211,17 @@ public final class WorktreeReview {
         return this;
     }
 
+    /**
+     * Marks this review as started from the workbench, an explicit Run or Sphinx rerun
+     * ({@link #existingAction}, {@link #aheadOfUrlGuard}), whatever its intent's origin says. The origin cannot carry it for a URL review: a rerun of one keeps
+     * {@code PULL_REQUEST_URL} so a fresh launch still prepares and re-verifies the selected PR.
+     * Call before starting the review.
+     */
+    public WorktreeReview asWorkbenchRun(boolean workbenchRun) {
+        this.workbenchRun = workbenchRun;
+        return this;
+    }
+
     private void handOff() {
         try {
             handOff.run();
@@ -219,16 +231,35 @@ public final class WorktreeReview {
     }
 
     /**
-     * Only an explicit workbench Run on a RUNNING session is a new invocation; the idle tree's
-     * Quick Review race, which carries no workbench origin, only joins. Sphinx always sends its
-     * own command. Pure.
+     * Only an explicit workbench Run on a RUNNING session is a new invocation: an intent with a
+     * workbench origin, or any intent the workbench started ({@code workbenchRun}, a URL review's
+     * rerun). The idle tree's Quick Review race, which carries no workbench origin, only joins.
+     * Sphinx always sends its own command. Pure.
      */
-    static ExistingAction existingAction(Optional<ReviewIntent> intent, boolean sphinx) {
+    static ExistingAction existingAction(Optional<ReviewIntent> intent, boolean workbenchRun, boolean sphinx) {
         if (sphinx) {
             return ExistingAction.SUBMIT_SPHINX;
         }
-        return intent.filter(i -> i.origin() == ReviewIntent.Origin.WORKBENCH).isPresent()
+        return intent.filter(i -> workbenchRun || i.origin() == ReviewIntent.Origin.WORKBENCH).isPresent()
                 ? ExistingAction.RUN : ExistingAction.FOCUS_ONLY;
+    }
+
+    /**
+     * What the workbench's rerun does to a session already running in the checkout before the
+     * pasted-URL guard gets a say: {@code RUN} for an explicit Run ({@link #existingAction}), and
+     * {@code SUBMIT_SPHINX} for a workbench Sphinx rerun of a URL review, which the guard would
+     * otherwise only focus or refuse. Empty leaves it to the guard and the rest of the launch,
+     * which is all the Review PR by URL action itself ever gets. Pure.
+     */
+    static Optional<ExistingAction> aheadOfUrlGuard(Optional<ReviewIntent> intent, boolean workbenchRun,
+                                                    boolean sphinx) {
+        ExistingAction action = existingAction(intent, workbenchRun, sphinx);
+        if (action == ExistingAction.RUN) {
+            return Optional.of(action);
+        }
+        boolean urlRerun = workbenchRun && intent.filter(i -> i.origin() == ReviewIntent.Origin.PULL_REQUEST_URL)
+                .flatMap(ReviewIntent::pullRequestTarget).isPresent();
+        return action == ExistingAction.SUBMIT_SPHINX && urlRerun ? Optional.of(action) : Optional.empty();
     }
 
     /** The selected source as the progress title and result text show it. */
@@ -466,17 +497,25 @@ public final class WorktreeReview {
         }
         Optional<PullRequestTarget> selectedUrl = intent.filter(i -> i.origin() == ReviewIntent.Origin.PULL_REQUEST_URL)
                 .flatMap(ReviewIntent::pullRequestTarget);
-        if (selectedUrl.isPresent() && focusOrRefuse(from, worktree, selectedUrl.get())) {
-            return false;
-        }
-        if (existingAction(intent, sphinx) == ExistingAction.RUN) {
+        // The workbench's rerun comes before the pasted-URL guard: a URL review rerun from its
+        // workbench goes to the session running in that checkout, which the guard would only
+        // focus, or refuse as occupied once this IDE no longer remembers launching it.
+        Optional<ExistingAction> ahead = aheadOfUrlGuard(intent, workbenchRun, sphinx);
+        if (ahead.isPresent()) {
             Optional<ManagedAgentSession> owner = PullRequestReview.runningSessionFor(
                     plugin.stateStore().state().sessions(), worktree);
             if (owner.isPresent()) {
-                handOff();
-                runExplicit(from, plugin, mainRoot, branch, owner.get(), intent.get());
+                if (ahead.get() == ExistingAction.RUN) {
+                    handOff();
+                    runExplicit(from, plugin, mainRoot, branch, owner.get(), intent.get());
+                } else {
+                    sphinxRerun(from, plugin, worktree, branch, owner.get(), selectedUrl.orElseThrow());
+                }
                 return false;
             }
+        }
+        if (selectedUrl.isPresent() && focusOrRefuse(from, worktree, selectedUrl.get())) {
+            return false;
         }
         if (agent.isEmpty()) {
             report(from, "No agent CLI is available, so " + branch + " cannot be reviewed.");
@@ -670,6 +709,37 @@ public final class WorktreeReview {
                                 id -> executions.execution(id).isPresent(), 1L, () -> 1L, Optional.empty())),
                 intent, running, branch);
         messenger.show(from, result.text(), result.level());
+    }
+
+    /**
+     * Background: a workbench Sphinx rerun of a URL review, sent to the session already running in
+     * its checkout as Sphinx's PR command. The checkout is neither fetched nor re-verified under the
+     * running agent; the command still goes only to a harness that has the sphinx plugin, and only
+     * when the checkout's GitHub remotes name the PR's repository unambiguously, since the command
+     * carries just the number. Either refusal is reported before the hand-off, so nothing is dropped.
+     */
+    private void sphinxRerun(Project from, DrydockPluginService plugin, Path worktree, String branch,
+                             ManagedAgentSession running, PullRequestTarget pr) {
+        Optional<SphinxReviewSupport> support = plugin.registry().sphinxReview(running.agentKind());
+        if (support.isEmpty()) {
+            report(from, "The " + AgentLabels.displayName(plugin.registry(), running.agentKind())
+                    + " harness running " + branch + " has no sphinx plugin installed, so it cannot run the Sphinx review.");
+            return;
+        }
+        boolean unambiguous;
+        try {
+            unambiguous = new PrReviewCheckout().canUseSphinx(worktree, pr);
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "Could not check the GitHub remotes of " + worktree, e);
+            report(from, "Drydock could not check the GitHub remotes of " + branch + ": " + e.getMessage());
+            return;
+        }
+        if (!unambiguous) {
+            report(from, "Sphinx cannot safely identify this PR from the checkout's GitHub remotes.");
+            return;
+        }
+        handOff();
+        PullRequestReview.submitSphinxPrompt(from, running, support.get().reviewPullRequestPrompt(pr.number()));
     }
 
     /** Shows the model dialog on the EDT and waits for its answer; empty means do not review. */

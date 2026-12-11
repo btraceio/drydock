@@ -133,7 +133,7 @@ class TaskActionsReviewTest {
         ReviewIntent intent = TaskActions.quickReviewIntent(row, Optional.empty());
 
         assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY,
-                WorktreeReview.existingAction(Optional.of(intent), false),
+                WorktreeReview.existingAction(Optional.of(intent), false, false),
                 "a Quick Review origin is never an explicit workbench Run");
         assertEquals("Focused existing session; no new review sent", WorktreeReview.FOCUSED_NOTICE);
         assertInstanceOf(ReviewIntent.LocalChanges.class, intent.target());
