@@ -189,6 +189,38 @@ public class ReviewWorkbenchOutboxPlatformTest extends BasePlatformTestCase {
                                 || ReviewWorkbenchOutbox.TO_SESSION.equals(candidate.getText())));
     }
 
+    public void testAMoveAndASendNeverOverlapAndAFailedMoveSaysWhy() {
+        CompletableFuture<Optional<String>> moved = new CompletableFuture<>();
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { sent.add("send"); return next; }
+            @Override public CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+                return moved;
+            }
+        });
+        ReviewAnnotation toFix = comment("n7", "Fix it.").withTriage(Triage.CONFIRMED).withPostToPr(false);
+        outbox.render(OutboxModel.snapshot(List.of(toFix), true, true));
+        outbox.setOpen(true);
+
+        ActionLink toPr = link(outbox, ReviewWorkbenchOutbox.TO_PR);
+        toPr.doClick();
+        assertFalse("a move in flight holds the send back", outbox.send.isEnabled());
+        outbox.send.doClick();
+        assertEquals("no send while the lane is changing", List.of(), sent);
+
+        moved.completeExceptionally(new IllegalStateException("store closed"));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(toPr.isEnabled());
+        assertTrue(outbox.send.isEnabled());
+        assertEquals("Could not move it: store closed", outbox.notice.getText());
+
+        outbox.send.doClick();
+        assertEquals(List.of("send"), sent);
+        assertFalse("no move while a send reads the lanes", toPr.isEnabled());
+        next.complete(Optional.empty());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(toPr.isEnabled());
+    }
+
     /** The one link labelled {@code text} in the dock's rows. */
     private static ActionLink link(ReviewWorkbenchOutbox outbox, String text) {
         List<ActionLink> found = UIUtil.findComponentsOfType(outbox, ActionLink.class).stream()
