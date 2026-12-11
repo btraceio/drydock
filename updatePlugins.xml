@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugins>
+  <plugin id="io.btrace.drydock" url="https://github.com/btraceio/drydock/releases/download/v0.5.0/drydock-intellij-0.5.0.zip" version="0.5.0">
+    <idea-version since-build="263"/>
+  </plugin>
+</plugins>
