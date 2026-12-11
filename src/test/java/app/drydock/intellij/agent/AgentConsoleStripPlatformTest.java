@@ -284,6 +284,22 @@ public class AgentConsoleStripPlatformTest extends BasePlatformTestCase {
 
     // ---- the one-row strip (A4, A5) -----------------------------------------
 
+    /**
+     * The review workbench is an editor tab; with the Commit tool window's
+     * review gone, a stopped session's strip had no Changes and a closed
+     * workbench could not be opened again.
+     */
+    public void testAStoppedSessionKeepsChangesAsTheWayBackToItsReview() {
+        ManagedAgentSession session = session("stopped", Optional.empty(), SessionStatus.INACTIVE);
+        strip.update(session, Optional.empty(), false, false, "Pi agent", Duration.ZERO,
+                Optional.of(3), Optional.empty(), true, Optional.empty(),
+                false, false, commands(false, false, false));
+
+        JButton changes = button(SessionCommands.Command.CHANGES);
+        assertTrue("a stopped session's strip shows Changes", changes.isVisible());
+        assertTrue(changes.isEnabled());
+    }
+
     public void testANarrowStripCollapsesLabelsToIconsAndKeepsDoneInside() {
         ManagedAgentSession session = session(
                 "A session whose name is long enough to need the whole first row",

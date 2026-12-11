@@ -84,11 +84,11 @@ cp "$SRC/build/sandbox-projects/projects.json" "$DST/build/sandbox-projects/"
 - Double-click the title bar to maximize: width matters for anything that
   wraps.
 - **Opening the review workbench.** Expand the session's group in the
-  Drydock tool window. With the session's console tab open, press **Start**
-  on its strip: **Changes** appears there only while the agent runs, and
-  opens the workbench. The agent CLI may stop at its own "trust this
-  folder?" prompt; leave it unanswered -- the review does not need the
-  agent, and the answer is the user's to give.
+  Drydock tool window and open the session: **Changes** on its console
+  tab's strip opens the workbench, whether or not the agent runs. There is
+  no need to start the agent; if you do, its CLI may stop at its own "trust
+  this folder?" prompt -- leave that unanswered, the answer is the user's
+  to give.
 - Hide the Drydock tool window (its stripe button on the right edge) to give
   the workbench the full width.
 - In the diff: drag to select, right-click, **Comment on Selection** opens

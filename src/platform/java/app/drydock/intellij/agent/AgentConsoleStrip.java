@@ -476,10 +476,11 @@ final class AgentConsoleStrip extends JPanel {
 
         secondary.setText(AgentStripText.secondary(agentName, age, changedFiles, running, indexing));
 
-        // The handoff puts Changes on the running strip only; a stopped
-        // session's review is reached from the Commit tool window instead.
-        changes.setVisible(running);
-        separator.setVisible(running);
+        // Changes is on every strip, running or not: the review workbench
+        // is an editor tab, and once it is closed this is the way back to
+        // it. A stopped session's changes are as reviewable as a running one's.
+        changes.setVisible(true);
+        separator.setVisible(true);
         // A hosted tab's Changes opens in the agent's own window (F2/F3).
         changes.setText(hostedFrom.isPresent() ? "Changes ↗" : "Changes");
         // A checkout that is gone (a deleted worktree, or a directory that

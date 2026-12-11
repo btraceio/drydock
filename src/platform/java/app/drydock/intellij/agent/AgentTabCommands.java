@@ -280,15 +280,16 @@ final class AgentTabCommands {
 
     /**
      * Changes, in the tab popup only, with the strip's own semantics
-     * (AgentConsoleStrip's Changes link): a running session whose checkout
-     * fact is known; a move in flight or a gone checkout disables it; an
+     * (AgentConsoleStrip's Changes link): a session, running or stopped,
+     * whose checkout fact is known -- it is the way back to a closed review
+     * workbench; a move in flight or a gone checkout disables it; an
      * unknown fact (no resolved editor) hides it rather than offering a
      * click that could resolve nothing. A hosted session's changes open in
      * its own project window.
      */
     static Shown changes(Optional<Boolean> checkoutGone, boolean hosted,
                          SessionCommands.State state, String name, boolean popup) {
-        if (!popup || !state.running() || checkoutGone.isEmpty()) {
+        if (!popup || checkoutGone.isEmpty()) {
             return Shown.HIDDEN;
         }
         return new Shown(true, !state.moving() && !checkoutGone.get(),

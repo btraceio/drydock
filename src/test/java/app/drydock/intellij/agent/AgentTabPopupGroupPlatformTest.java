@@ -143,12 +143,12 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
                 children[5] instanceof Separator);
 
         // The sections whose facts do not apply contribute nothing — not even
-        // their separator: unhosted means no OwnProject (A8); a stopped
-        // session means no Changes and no Transfer (their running and
-        // checkout-known cases are T12's pure table).
+        // their separator: unhosted means no OwnProject (A8); an unknown
+        // checkout fact means no Changes, a stopped session no Transfer
+        // (their checkout-known and running cases are T12's pure table).
         for (AnAction child : children) {
             assertNotSame("unhosted: no OwnProject", registered("OwnProject"), child);
-            assertNotSame("stopped: no Changes", registered("Changes"), child);
+            assertNotSame("no checkout fact yet: no Changes", registered("Changes"), child);
             assertNotSame("stopped: no Transfer", registered("Transfer"), child);
         }
     }
@@ -162,7 +162,10 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
         AnAction[] children = popupGroup().getChildren(popupEvent(fileA, getProject()));
         assertSame("hosted by the controller's facts, with no file-keyed seeding: OwnProject leads",
                 registered("OwnProject"), children[0]);
-        assertEquals("OwnProject, Lifecycle, Rename and Done, each section separated", 8, children.length);
+        assertSame("the checkout fact is known, so the stopped session keeps Changes beside it",
+                registered("Changes"), children[1]);
+        assertEquals("OwnProject and Changes, Lifecycle, Rename and Done, each section separated",
+                9, children.length);
         assertEquals("B has no hosted facts, so no OwnProject",
                 6, popupGroup().getChildren(popupEvent(fileB, getProject())).length);
     }
@@ -178,7 +181,10 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
         AnAction[] children = popupGroup().getChildren(popupEvent(fileA, getProject()));
         assertSame("the main checkout is another window: MainProject leads the popup",
                 registered("MainProject"), children[0]);
-        assertEquals("MainProject, Lifecycle, Rename and Done, each section separated", 8, children.length);
+        assertSame("the checkout fact is known, so the stopped session keeps Changes beside it",
+                registered("Changes"), children[1]);
+        assertEquals("MainProject and Changes, Lifecycle, Rename and Done, each section separated",
+                9, children.length);
         Presentation presentation = new Presentation();
         children[0].update(AnActionEvent.createEvent(context(fileA, getProject()),
                 presentation, ActionPlaces.EDITOR_TAB_POPUP, ActionUiKind.POPUP, null));

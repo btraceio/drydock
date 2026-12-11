@@ -160,8 +160,8 @@ class AgentTabCommandsTest {
     @Test
     void changesKeepsTheStripSemantics() {
         SessionCommands.State stopped = idle(false, true);
-        assertFalse(AgentTabCommands.changes(Optional.of(false), false, stopped, NAME, true).visible(),
-                "a stopped session has no Changes in the popup");
+        assertTrue(AgentTabCommands.changes(Optional.of(false), false, stopped, NAME, true).enabled(),
+                "a stopped session keeps Changes: it is the way back to a closed review workbench");
         SessionCommands.State running = idle(true, false);
         assertFalse(AgentTabCommands.changes(Optional.empty(), false, running, NAME, true).visible(),
                 "an unknown checkout fact hides Changes rather than offering a blind click");
