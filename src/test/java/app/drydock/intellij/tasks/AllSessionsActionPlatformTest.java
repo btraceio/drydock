@@ -53,6 +53,7 @@ public class AllSessionsActionPlatformTest extends HeavyPlatformTestCase {
 
     private static final String ID = "Drydock.AllSessions";
     private static final int COUNT = 20;
+    private static final long TOOLBAR_UPDATE_TIMEOUT_MS = 30_000;
 
     private final List<ManagedSessionId> seeded = new ArrayList<>();
     private Supplier<List<ManagedAgentSession>> productionCatalog;
@@ -147,8 +148,10 @@ public class AllSessionsActionPlatformTest extends HeavyPlatformTestCase {
             assertEquals(1, opened.length);
             ActionToolbar toolbar = UIUtil.findComponentOfType(opened[0].getComponent(), ActionToolbarImpl.class);
             assertNotNull(toolbar);
-            toolbar.updateActionsImmediately();
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            // The update is a coroutine that expands the group off the EDT and applies the result
+            // back on it: getActions() is empty until that job completes, and draining the event
+            // queue once only runs what happens to be queued already. Wait on the job itself.
+            PlatformTestUtil.waitForFuture(toolbar.updateActionsAsync(), TOOLBAR_UPDATE_TIMEOUT_MS);
             assertTrue(toolbar.getActions().contains(ActionManager.getInstance().getAction(ID)));
         } finally {
             FileEditorManager.getInstance(getProject()).closeFile(file);
