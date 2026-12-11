@@ -686,7 +686,8 @@ public final class ReviewTabOpener {
      * over recorded context: a workbench Run in a PR row's window must stay a workbench Run, or
      * {@link WorktreeReview} only focuses the review session already running there instead of
      * sending it the new review. The one exception is a recorded {@code PULL_REQUEST_URL}, kept
-     * because the launch re-verifies the URL's pull request from that origin.</p>
+     * because the launch re-verifies the URL's pull request from that origin; the workbench's Run
+     * of such a review is told apart by {@link WorktreeReview#asWorkbenchRun} instead.</p>
      */
     static ReviewIntent resolveIntent(Optional<ReviewIntent> recorded, Path checkout, ReviewStart start,
                                       ReviewIntent.Origin origin,
@@ -854,7 +855,7 @@ public final class ReviewTabOpener {
             Messages.showErrorDialog(project, e.getMessage(), "Drydock Review");
             return;
         }
-        startReview(project, checkout, scope, start, intent, handOff);
+        startReview(project, checkout, scope, start, intent, origin == ReviewIntent.Origin.WORKBENCH, handOff);
     }
 
     /**
@@ -864,12 +865,17 @@ public final class ReviewTabOpener {
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
                             ReviewIntent intent) {
-        startReview(project, checkout, scope, start, intent, () -> { });
+        startReview(project, checkout, scope, start, intent, intent.origin() == ReviewIntent.Origin.WORKBENCH,
+                () -> { });
     }
 
-    /** As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent)}, with the hand-off hook. */
+    /**
+     * As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent)}, with the hand-off hook;
+     * {@code workbenchRun} says the workbench asked, even when the intent keeps a URL review's origin
+     * ({@link WorktreeReview#asWorkbenchRun}).
+     */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
-                            ReviewIntent intent, Runnable handOff) {
+                            ReviewIntent intent, boolean workbenchRun, Runnable handOff) {
         Objects.requireNonNull(intent, "intent");
         Objects.requireNonNull(handOff, "handOff");
         if (remoteContext(project).isPresent()) {
@@ -900,7 +906,7 @@ public final class ReviewTabOpener {
                     }
                     Path mainRoot = Path.of(rootAndBranch[0]);
                     Path worktree = Path.of(rootAndBranch[1]);
-                    WorktreeReview review = new WorktreeReview().onHandOff(handOff);
+                    WorktreeReview review = new WorktreeReview().onHandOff(handOff).asWorkbenchRun(workbenchRun);
                     switch (start) {
                         case SECTIONS, TOUR -> review.reviewWithModelDialog(project, mainRoot, worktree,
                                 rootAndBranch[2], intent);

@@ -175,6 +175,7 @@ public final class WorktreeReview {
     private final Background background;
     private final Messenger messenger;
     private Runnable handOff = () -> { };
+    private boolean workbenchRun;
 
     public WorktreeReview() {
         this((from, title, body) -> ProgressManager.getInstance().run(new Task.Backgroundable(from, title, true) {
@@ -210,6 +211,17 @@ public final class WorktreeReview {
         return this;
     }
 
+    /**
+     * Marks this review as the workbench's explicit Run ({@link #existingAction}), whatever its
+     * intent's origin says. The origin cannot carry it for a URL review: a rerun of one keeps
+     * {@code PULL_REQUEST_URL} so a fresh launch still prepares and re-verifies the selected PR.
+     * Call before starting the review.
+     */
+    public WorktreeReview asWorkbenchRun(boolean workbenchRun) {
+        this.workbenchRun = workbenchRun;
+        return this;
+    }
+
     private void handOff() {
         try {
             handOff.run();
@@ -219,15 +231,16 @@ public final class WorktreeReview {
     }
 
     /**
-     * Only an explicit workbench Run on a RUNNING session is a new invocation; the idle tree's
-     * Quick Review race, which carries no workbench origin, only joins. Sphinx always sends its
-     * own command. Pure.
+     * Only an explicit workbench Run on a RUNNING session is a new invocation: an intent with a
+     * workbench origin, or any intent the workbench started ({@code workbenchRun}, a URL review's
+     * rerun). The idle tree's Quick Review race, which carries no workbench origin, only joins.
+     * Sphinx always sends its own command. Pure.
      */
-    static ExistingAction existingAction(Optional<ReviewIntent> intent, boolean sphinx) {
+    static ExistingAction existingAction(Optional<ReviewIntent> intent, boolean workbenchRun, boolean sphinx) {
         if (sphinx) {
             return ExistingAction.SUBMIT_SPHINX;
         }
-        return intent.filter(i -> i.origin() == ReviewIntent.Origin.WORKBENCH).isPresent()
+        return intent.filter(i -> workbenchRun || i.origin() == ReviewIntent.Origin.WORKBENCH).isPresent()
                 ? ExistingAction.RUN : ExistingAction.FOCUS_ONLY;
     }
 
@@ -464,12 +477,10 @@ public final class WorktreeReview {
             report(from, "Drydock could not prepare the review of " + branch + ": " + e.getMessage());
             return false;
         }
-        Optional<PullRequestTarget> selectedUrl = intent.filter(i -> i.origin() == ReviewIntent.Origin.PULL_REQUEST_URL)
-                .flatMap(ReviewIntent::pullRequestTarget);
-        if (selectedUrl.isPresent() && focusOrRefuse(from, worktree, selectedUrl.get())) {
-            return false;
-        }
-        if (existingAction(intent, sphinx) == ExistingAction.RUN) {
+        // The explicit Run comes before the pasted-URL guard: a URL review rerun from its workbench
+        // goes to the session running in that checkout, which the guard would only focus, or
+        // refuse as occupied once this IDE no longer remembers launching it.
+        if (existingAction(intent, workbenchRun, sphinx) == ExistingAction.RUN) {
             Optional<ManagedAgentSession> owner = PullRequestReview.runningSessionFor(
                     plugin.stateStore().state().sessions(), worktree);
             if (owner.isPresent()) {
@@ -477,6 +488,11 @@ public final class WorktreeReview {
                 runExplicit(from, plugin, mainRoot, branch, owner.get(), intent.get());
                 return false;
             }
+        }
+        Optional<PullRequestTarget> selectedUrl = intent.filter(i -> i.origin() == ReviewIntent.Origin.PULL_REQUEST_URL)
+                .flatMap(ReviewIntent::pullRequestTarget);
+        if (selectedUrl.isPresent() && focusOrRefuse(from, worktree, selectedUrl.get())) {
+            return false;
         }
         if (agent.isEmpty()) {
             report(from, "No agent CLI is available, so " + branch + " cannot be reviewed.");

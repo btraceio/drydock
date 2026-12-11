@@ -285,13 +285,33 @@ class WorktreeReviewTest {
     @Test
     void originDecidesWhetherARunningSessionIsInvokedOrOnlyFocused() {
         assertEquals(WorktreeReview.ExistingAction.RUN,
-                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.WORKBENCH)), false));
+                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.WORKBENCH)), false, false));
         assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY,
-                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.LOCAL_TREE)), false));
-        assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY, WorktreeReview.existingAction(Optional.empty(), false));
+                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.LOCAL_TREE)), false, false));
+        assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY,
+                WorktreeReview.existingAction(Optional.empty(), false, false));
         assertEquals(WorktreeReview.ExistingAction.SUBMIT_SPHINX,
-                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.WORKBENCH)), true));
+                WorktreeReview.existingAction(Optional.of(intent(ReviewIntent.Origin.WORKBENCH)), false, true));
         assertEquals("Focused existing session; no new review sent", WorktreeReview.FOCUSED_NOTICE);
+    }
+
+    /**
+     * A URL review rerun from its workbench keeps PULL_REQUEST_URL, so only the workbench flag makes
+     * it a Run; the URL action itself, without the flag, still only joins or is refused.
+     */
+    @Test
+    void aWorkbenchRunOfAUrlReviewInvokesTheRunningSession() {
+        ReviewIntent url = intent(ReviewIntent.Origin.PULL_REQUEST_URL).withTarget(new ReviewIntent.PullRequest(
+                PullRequestTarget.fromUrl("https://github.com/example/project/pull/123")));
+
+        assertEquals(WorktreeReview.ExistingAction.RUN,
+                WorktreeReview.existingAction(Optional.of(url), true, false));
+        assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY,
+                WorktreeReview.existingAction(Optional.of(url), false, false));
+        assertEquals(WorktreeReview.ExistingAction.SUBMIT_SPHINX,
+                WorktreeReview.existingAction(Optional.of(url), true, true));
+        assertEquals(WorktreeReview.ExistingAction.FOCUS_ONLY,
+                WorktreeReview.existingAction(Optional.empty(), true, false), "no intent is the idle tree, never a Run");
     }
 
     @Test
