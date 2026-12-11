@@ -360,14 +360,14 @@ public class AgentTabActionsPlatformTest extends BasePlatformTestCase {
             new AgentTabActions.Done().update(headerEvent(tabA, doneHeader));
             assertEquals("Done with A…", doneHeader.getText());
 
-            // The popup labels stay the short command names, description named.
+            // The popup labels name their verb and object, description named.
             Presentation ownPopup = new Presentation();
             new AgentTabActions.OwnProject().update(popupEvent(fileA, ownPopup));
             assertEquals("Open in Own Project Window", ownPopup.getText());
             assertEquals("Open A in its own project window", ownPopup.getDescription());
             Presentation donePopup = new Presentation();
             new AgentTabActions.Done().update(popupEvent(fileA, donePopup));
-            assertEquals("Done…", donePopup.getText());
+            assertEquals("Done with This Session…", donePopup.getText());
             assertEquals("Done with A…", donePopup.getDescription());
         }
     }

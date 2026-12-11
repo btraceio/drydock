@@ -31,7 +31,7 @@ public final class AgentStripText {
     public static final String OPEN_IN_PROJECT_WINDOW = "Open in Project Window";
 
     /** The overflow item that moves the live session to another agent provider. */
-    public static final String TRANSFER_TO_PROVIDER = "Transfer to Another Provider…";
+    public static final String TRANSFER_TO_PROVIDER = "Transfer to Another Agent…";
 
     /**
      * The status to <em>display</em> for a session, given whether this window
