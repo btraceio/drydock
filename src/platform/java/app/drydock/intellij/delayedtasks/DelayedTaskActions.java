@@ -116,6 +116,29 @@ public final class DelayedTaskActions {
                 new Entry(Refresh.ID, new Refresh()) };
     }
 
+    /**
+     * The task node's menu as the popup lays it out: the ids of {@link #menu}'s entries in
+     * sections, a separator between any two that show something. {@link #menu} stays the
+     * catalog (every entry once, in {@code Item} order); this is the reading order — the
+     * plan's start and stop first, then the verdict on an agent's done, the edits, the jump
+     * to what blocks the task ({@link #JUMPS} is where the tree adds its own reveals), the
+     * mirror, the view's refresh, and Drop alone at the end: the one destructive entry never
+     * sits between Edit and Confirm Done, a slip of the pointer away from either.
+     */
+    public static List<List<String>> menuSections() {
+        return List.of(
+                List.of(Start.ID, Claim.ID, Cancel.ID),
+                List.of(Confirm.ID, Reopen.ID),
+                List.of(EditDialog.ID, Edit.ID),
+                List.of(GotoBlockerSession.ID, JUMPS),
+                List.of(MirrorToGitHub.ID, MirrorToJira.ID, OpenMirrors.ID, TriageMirror.ID),
+                List.of(Refresh.ID),
+                List.of(Drop.ID));
+    }
+
+    /** The slot in {@link #menuSections} where the tree's own row reveals go; never an action id. */
+    public static final String JUMPS = "<jumps>";
+
     /** Pure: which menu items apply, read off the presentation {@link TaskState}
      * CARRIED onto the row (never recomputed): Edit… and Edit Source always; Drop for anything
      * not terminal; Confirm only while an agent's done awaits the human (REVIEW,

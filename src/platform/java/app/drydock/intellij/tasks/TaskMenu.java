@@ -44,10 +44,14 @@ import java.util.regex.Pattern;
 
 /**
  * The Drydock tree's context menu, as pure layout: which actions apply to
- * the selected rows, in which sections, and in which order — navigation
- * first, work on the task next, its management after, destructive cleanup
- * last, and nothing that would only go to the destination the user is
- * already in (A10).
+ * the selected rows, in which sections, and in which order. Every row's
+ * menu follows the same reading order, so a position learned on one row
+ * holds on the next: the row's primary action first (what a double-click
+ * or its inline link does), then the work on it, then its properties, then
+ * the related rows and pages it leads to, then its surroundings, and
+ * destructive cleanup last (A10). Actions on one object stay in one section
+ * — everything about a session's pull request sits together — and a
+ * reveal of another row never precedes what the row itself does.
  *
  * <p>Only applicability is decided here, never presentation: each
  * {@link Item} is one action instance the panel owns, whose own
@@ -71,6 +75,8 @@ final class TaskMenu {
         DEACTIVATE,
         /** Ask the task's agent to review its changes, not the user viewing them. */
         REVIEW_CHANGES,
+        /** Reveal a remote (workspace-box) session's changes in the review workbench; nothing is sent to the agent. */
+        OPEN_REMOTE_WORKBENCH,
         TRANSFER_TO,
         RENAME,
         ASSOCIATE_PR,
@@ -257,32 +263,42 @@ final class TaskMenu {
         return switch (node) {
             case null -> List.of();
             case TaskRow row -> row.running() ? running(row, facts) : idle(row, facts);
+            // The workbench is the row's inline link, so it leads; the
+            // session start on the PR's branch follows (its checkout, then
+            // the New Session dialog fixed to that worktree); the rows and
+            // the page the PR leads to close the menu.
             case PullRequestRow pullRequest -> nonEmpty(List.of(
-                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
-                            facts.showSession() != null ? Item.SHOW_SESSION : null),
                     section(Item.OPEN_IN_WORKBENCH,
                             pullRequest.pullRequest().conflicting() ? Item.RESOLVE_CONFLICTS : null),
-                    // Start a task on the PR's branch: its checkout, then the
-                    // New task dialog fixed to that worktree.
                     List.of(Item.NEW_TASK),
-                    section(urlOf(node).isPresent() ? Item.OPEN_IN_GITHUB : null)));
+                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
+                            facts.showSession() != null ? Item.SHOW_SESSION : null,
+                            urlOf(node).isPresent() ? Item.OPEN_IN_GITHUB : null)));
+            // An issue: the work on it, then where it leads (its task, its
+            // page), then the project's settings, apart from the row's own.
             case IssueRow ignored -> nonEmpty(List.of(
-                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
-                            facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null),
                     List.of(Item.IMPLEMENT, Item.TRIAGE),
-                    section(urlOf(node).isPresent() ? Item.OPEN_IN_GITHUB : null, Item.REPOSITORY_SETTINGS)));
+                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
+                            facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null,
+                            urlOf(node).isPresent() ? Item.OPEN_IN_GITHUB : null),
+                    List.of(Item.REPOSITORY_SETTINGS)));
             case JiraIssueRow ignored -> nonEmpty(List.of(
-                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
-                            facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null),
                     List.of(Item.IMPLEMENT, Item.TRIAGE),
-                    List.of(Item.OPEN_IN_JIRA, Item.REPOSITORY_SETTINGS)));
+                    section(facts.showTask() != null ? Item.SHOW_TASK : null,
+                            facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null,
+                            Item.OPEN_IN_JIRA),
+                    List.of(Item.REPOSITORY_SETTINGS)));
+            // A group's Delete never sits beside its Edit: the destructive
+            // entry closes the menu, a separator and Refresh away.
             case JiraGroupRow ignored -> nonEmpty(List.of(
                     List.of(Item.PROCESS_BACKLOG, Item.CANCEL_BACKLOG),
-                    List.of(Item.EDIT_JIRA_GROUP, Item.DELETE_JIRA_GROUP),
-                    List.of(Item.REFRESH)));
+                    List.of(Item.EDIT_JIRA_GROUP),
+                    List.of(Item.REFRESH),
+                    List.of(Item.DELETE_JIRA_GROUP)));
             case PrGroupRow ignored -> nonEmpty(List.of(
-                    List.of(Item.EDIT_PR_GROUP, Item.DELETE_PR_GROUP),
-                    List.of(Item.REFRESH)));
+                    List.of(Item.EDIT_PR_GROUP),
+                    List.of(Item.REFRESH),
+                    List.of(Item.DELETE_PR_GROUP)));
             case AllPullRequestsRow ignored -> List.of(
                     List.of(Item.REPOSITORY_SETTINGS),
                     List.of(Item.REFRESH));
@@ -334,90 +350,97 @@ final class TaskMenu {
     }
 
     /**
-     * The session links section's items: the project's main-checkout window
-     * (its action hides itself when the project is remote or its folder is
-     * gone), then the session's pull requests, GitHub issues and Jira
-     * tickets, each present only when the facts name at least one page.
+     * The pull-request section: everything a session does with its pull
+     * request, in one place — review it, start babysitting it (the branch's
+     * PR, or the assigned one for a targeted session) or stop the engagement
+     * the row takes part in, and last the association that decides which
+     * pull request that is. Pure over the carried row.
      */
-    private static List<Item> sessionLinks(MenuFacts facts) {
-        return section(Item.OPEN_MAIN_CHECKOUT,
+    private static List<Item> pullRequest(TaskRow row) {
+        return section(TaskActions.reviewablePullRequest(row).isPresent() ? Item.REVIEW_PULL_REQUEST : null,
+                BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
+                BabysitActions.offersAssignedStart(row) ? Item.BABYSIT_ASSIGNED_PR : null,
+                BabysitActions.stoppable(row) ? Item.STOP_BABYSITTING : null,
+                Item.ASSOCIATE_PR);
+    }
+
+    /**
+     * The related section: where the session leads. The tree's reveals
+     * first, then the other side of a babysitting engagement, then the
+     * pages in the browser — its pull requests, the GitHub issues and Jira
+     * tickets its tasks mirror — each present only when there is a target.
+     */
+    private static List<Item> related(TaskRow row, MenuFacts facts) {
+        return section(facts.showPullRequest() != null ? Item.SHOW_PULL_REQUEST : null,
+                facts.showTask() != null ? Item.SHOW_TASK : null,
+                BabysitActions.showsWatched(row) ? Item.SHOW_WATCHED : null,
+                BabysitActions.showsBabysitter(row) ? Item.SHOW_BABYSITTER : null,
                 facts.prUrls().isEmpty() ? null : Item.OPEN_PULL_REQUEST,
                 facts.githubUrls().isEmpty() ? null : Item.OPEN_GITHUB_TICKETS,
                 facts.jiraUrls().isEmpty() ? null : Item.OPEN_JIRA_TICKETS);
     }
 
     /**
-     * The babysitting jumps, in the links section: the other side of the
-     * row's engagement. Pure over the carried row.
+     * The surroundings section: not the session but where it lives — another
+     * session in its worktree, and the project's main-checkout window (its
+     * action hides itself when the project is remote or its folder is gone).
      */
-    private static Item[] babysitJumps(TaskRow row) {
-        return new Item[] {
-                BabysitActions.showsWatched(row) ? Item.SHOW_WATCHED : null,
-                BabysitActions.showsBabysitter(row) ? Item.SHOW_BABYSITTER : null};
+    private static List<Item> surroundings() {
+        return List.of(Item.NEW_TASK, Item.OPEN_MAIN_CHECKOUT);
     }
 
     /**
-     * The pull-request section: review the session's PR, start babysitting
-     * it -- the branch's PR, or the assigned one for a targeted session -- or
-     * stop the engagement the row takes part in. Pure over the carried row.
+     * A running session: show it — here or in its own window — then the
+     * agent's work, its pull request, its properties, what it leads to, its
+     * surroundings, and cleanup last.
      */
-    private static List<Item> babysitting(TaskRow row) {
-        return section(TaskActions.reviewablePullRequest(row).isPresent() ? Item.REVIEW_PULL_REQUEST : null,
-                BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
-                BabysitActions.offersAssignedStart(row) ? Item.BABYSIT_ASSIGNED_PR : null,
-                BabysitActions.stoppable(row) ? Item.STOP_BABYSITTING : null);
-    }
-
-    /** The links section: the tree's reveals, then the babysitting jumps. */
-    private static List<Item> links(TaskRow row, MenuFacts facts) {
-        Item[] jumps = babysitJumps(row);
-        return section(facts.showPullRequest() != null ? Item.SHOW_PULL_REQUEST : null,
-                facts.showTask() != null ? Item.SHOW_TASK : null, jumps[0], jumps[1]);
-    }
-
-    /** A running task: its tree links, then switch — here or to its own window — work on it, manage it, clean up last. */
     private static List<List<Item>> running(TaskRow row, MenuFacts facts) {
         return nonEmpty(List.of(
-                links(row, facts),
                 section(Item.SWITCH_TO_TASK, Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 section(Item.DEACTIVATE,
                         TaskActions.reviewsChanges(row) ? Item.REVIEW_CHANGES : null,
+                        TaskActions.remoteSession(row) ? Item.OPEN_REMOTE_WORKBENCH : null,
                         facts.transferAvailable() ? Item.TRANSFER_TO : null),
-                List.of(Item.RENAME, Item.ASSOCIATE_PR, Item.FLAG, Item.NEW_TASK),
-                babysitting(row),
-                sessionLinks(facts),
+                pullRequest(row),
+                List.of(Item.RENAME, Item.FLAG),
+                related(row, facts),
+                surroundings(),
                 section(TaskActions.closesOwnWindow(row) ? Item.DEACTIVATE_AND_CLOSE : null,
                         Item.DONE_WITH_TASK)));
     }
 
     /**
-     * An idle task: the honest lifecycle variants — the remote Stop first
-     * when the facts say the row's box-bound agent is ALIVE somewhere no
-     * execution here runs, so a detached remote row never strands its
-     * live agent behind a Resume-only menu — then management, cleanup
-     * last.
+     * An idle session: the same order as a running one, with the honest
+     * lifecycle variants in the agent's section — the remote Stop first when
+     * the facts say the row's box-bound agent is ALIVE somewhere no
+     * execution here runs, so a detached remote row never strands its live
+     * agent behind a Resume-only menu.
      */
     private static List<List<Item>> idle(TaskRow row, MenuFacts facts) {
         return nonEmpty(List.of(
-                links(row, facts),
                 List.of(Item.SWITCH_TO_TASK, Item.SWITCH_TO_TASK_IN_OWN_WINDOW),
                 section(facts.remoteStop() ? Item.DEACTIVATE : null,
-                        Item.RESUME, TaskActions.resumesElsewhere(row) ? Item.RESUME_IN_OWN_WINDOW : null),
-                List.of(Item.RENAME, Item.ASSOCIATE_PR, Item.FLAG, Item.NEW_TASK),
-                babysitting(row),
-                sessionLinks(facts),
+                        Item.RESUME, TaskActions.resumesElsewhere(row) ? Item.RESUME_IN_OWN_WINDOW : null,
+                        TaskActions.remoteSession(row) ? Item.OPEN_REMOTE_WORKBENCH : null),
+                pullRequest(row),
+                List.of(Item.RENAME, Item.FLAG),
+                related(row, facts),
+                surroundings(),
                 List.of(Item.DONE_WITH_TASK)));
     }
 
-    /** A project: new tasks, its main checkout's window, settings, refresh, then cleanup. */
+    /**
+     * A project: new sessions, then its view (the main checkout's window,
+     * the focus, a refresh), then its configuration with the settings
+     * dialog closing it, then cleanup.
+     */
     private static List<List<Item>> project(ProjectRow row, MenuFacts facts) {
         return nonEmpty(List.of(
                 List.of(Item.NEW_TASK, Item.NEW_TASK_IN_MAIN),
-                List.of(Item.OPEN_MAIN_CHECKOUT, Item.FOCUS_PROJECT),
-                section(Item.REPOSITORY_SETTINGS,
-                        facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
-                        facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null),
-                List.of(Item.REFRESH),
+                List.of(Item.OPEN_MAIN_CHECKOUT, Item.FOCUS_PROJECT, Item.REFRESH),
+                section(facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
+                        facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null,
+                        Item.REPOSITORY_SETTINGS),
                 section(TaskActions.removable(row).isEmpty() ? null : Item.REMOVE_INACTIVE_WORKTREES,
                         Item.REMOVE_FROM_DRYDOCK)));
     }
@@ -647,8 +670,10 @@ final class TaskMenu {
      * built from the facts for a session-link item naming several pages —
      * one child per page, each opening its own, where a single combined
      * action would open a tab per link at once. One page keeps the direct
-     * entry, whose own update names it (PR #9, GitHub Issue #12, Jira
-     * PROJ-123). Pure over the given facts; the children are throwaway
+     * entry, whose own update names it and where it opens ({@link
+     * #openLabel}: Open PR #9 in GitHub, Open PROJ-123 in Jira); the
+     * submenu's title carries the same verb and destination, so its
+     * children need only name the page. Pure over the given facts; the children are throwaway
      * actions a popup's lifetime owns.
      */
     private static AnAction entryFor(Item item, Map<Item, AnAction> actions, MenuFacts facts) {
@@ -657,11 +682,11 @@ final class TaskMenu {
             return null;
         }
         return switch (item) {
-            case OPEN_PULL_REQUEST -> submenu(facts.prUrls(), "Pull Requests",
+            case OPEN_PULL_REQUEST -> submenu(facts.prUrls(), "Open Pull Request in GitHub",
                     TaskMenu::pullRequestLabel, AllIcons.Vcs.Vendors.Github, action);
-            case OPEN_GITHUB_TICKETS -> submenu(facts.githubUrls(), "GitHub Issues",
+            case OPEN_GITHUB_TICKETS -> submenu(facts.githubUrls(), "Open Issue in GitHub",
                     TaskMenu::githubIssueLabel, AllIcons.Vcs.Vendors.Github, action);
-            case OPEN_JIRA_TICKETS -> submenu(facts.jiraUrls(), "Jira Tickets",
+            case OPEN_JIRA_TICKETS -> submenu(facts.jiraUrls(), "Open Ticket in Jira",
                     TaskMenu::jiraTicketLabel, TaskTreeRenderer.JIRA_ICON, action);
             default -> action;
         };
@@ -685,6 +710,15 @@ final class TaskMenu {
             });
         }
         return group;
+    }
+
+    /**
+     * The direct entry's label for one page: {@code Open PR #9 in GitHub}.
+     * A bare noun ("Pull Request") reads as a heading, not a command, and
+     * says nothing of leaving the IDE; the verb and the destination do.
+     */
+    static String openLabel(String what, String where) {
+        return "Open " + what + " in " + where;
     }
 
     /** {@code PR #9} for a pull-request page address; the address itself when it parses no number. */

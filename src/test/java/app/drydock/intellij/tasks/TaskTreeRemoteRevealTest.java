@@ -10,8 +10,6 @@ import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.domain.WorkspaceBoxBinding;
 import app.drydock.intellij.review.ReviewTabOpener;
-import com.intellij.openapi.actionSystem.AnAction;
-import com.intellij.openapi.actionSystem.EmptyAction;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -24,7 +22,6 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The remote session row's reveal-only "Open in Review Workbench" entry (AC-43/AC-45 UI half). */
@@ -43,22 +40,30 @@ class TaskTreeRemoteRevealTest {
                 running ? new TaskPlacement.ThisWindow() : new TaskPlacement.Idle(true), false, false);
     }
 
-    @Test
-    void aRemoteRowGetsTheEntryAppendedAfterItsExistingMenu() {
-        AnAction existing = new EmptyAction();
-        AnAction[] menu = TaskActions.withRemoteReveal(row(true, true), new AnAction[] {existing});
+    private static final TaskMenu.MenuFacts FACTS = new TaskMenu.MenuFacts(false, false);
 
-        assertEquals(3, menu.length);
-        assertSame(existing, menu[0]);
-        assertEquals("Open in Review Workbench", menu[2].getTemplatePresentation().getText());
+    @Test
+    void aRemoteRowOffersTheWorkbenchBesideItsAgentsWorkNeverAfterDone() {
+        for (TaskNode.TaskRow row : List.of(row(true, true), row(true, false))) {
+            List<List<TaskMenu.Item>> menu = TaskMenu.sections(row, List.of(), FACTS);
+            assertTrue(menu.get(1).contains(TaskMenu.Item.OPEN_REMOTE_WORKBENCH),
+                    "the agent's section carries the remote workbench entry");
+            List<TaskMenu.Item> closing = menu.get(menu.size() - 1);
+            assertEquals(TaskMenu.Item.DONE_WITH_TASK, closing.get(closing.size() - 1),
+                    "destructive cleanup still closes the menu");
+        }
+        assertEquals("Open in Review Workbench", TaskActions.taskActions()
+                .get(TaskMenu.Item.OPEN_REMOTE_WORKBENCH).getTemplatePresentation().getText());
+        assertTrue(TaskActions.MENU_ONLY.contains(TaskMenu.Item.OPEN_REMOTE_WORKBENCH),
+                "a remote-only entry is no toolbar button");
     }
 
     @Test
-    void aLocalRowAndANonRowKeepTheirMenuUnchanged() {
-        AnAction[] menu = {new EmptyAction()};
-
-        assertSame(menu, TaskActions.withRemoteReveal(row(false, true), menu));
-        assertSame(menu, TaskActions.withRemoteReveal(null, menu));
+    void aLocalRowHasNoRemoteEntry() {
+        for (TaskNode.TaskRow row : List.of(row(false, true), row(false, false))) {
+            assertTrue(TaskMenu.sections(row, List.of(), FACTS).stream()
+                    .noneMatch(section -> section.contains(TaskMenu.Item.OPEN_REMOTE_WORKBENCH)));
+        }
         assertFalse(TaskActions.remoteSession(row(false, false)));
     }
 

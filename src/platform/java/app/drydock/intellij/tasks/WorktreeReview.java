@@ -2,7 +2,6 @@ package app.drydock.intellij.tasks;
 
 import app.drydock.agent.api.AgentKind;
 import app.drydock.agent.api.SphinxReviewSupport;
-import app.drydock.config.UserConfig;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PullRequestTarget;
@@ -17,15 +16,12 @@ import app.drydock.ui.AgentLabels;
 import app.drydock.intellij.actions.SessionDialogs;
 import app.drydock.intellij.agent.AgentConsoles;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
-import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.ReviewRequest;
 import app.drydock.review.ReviewIntent;
 import app.drydock.review.ReviewScope;
 import app.drydock.sdlc.Cancellation;
-import app.drydock.sdlc.LocalWorkflowMaterializer;
 import app.drydock.sdlc.MaterializedWorkflow;
 import app.drydock.sdlc.ProjectWorkflowResolver;
-import app.drydock.sdlc.SelectedWorkflow;
 import app.drydock.sdlc.WorkflowMaterializationRequest;
 import app.drydock.sdlc.WorkflowMaterializer;
 import app.drydock.sdlc.WorkflowResourceLease;
@@ -564,8 +560,7 @@ public final class WorktreeReview {
             }
             Optional<String> command = sphinxSupport.map(support -> support.reviewPullRequestPrompt(current.target().number()));
             // The PR is reviewed in its worktree's own window, whatever the method: the session's
-            // console is hosted there (beside the workbench, for Drydock's own review), never in
-            // the window the gesture came from.
+            // console is hosted there, beside the workbench, never in the window the gesture came from.
             Optional<RaiseOrOpenWindow.Scan> window = Optional.of(RaiseOrOpenWindow.scan(worktree));
             handOff();
             ApplicationManager.getApplication().invokeLater(() -> openAndLaunch(from, mainRoot, worktree,
@@ -730,8 +725,8 @@ public final class WorktreeReview {
      * {@code window} the worktree's own window, raised or opened FIRST --
      * hosts the review console as a tab there, then starts the session with
      * the review prompt riding the launch, and opens that window's workbench
-     * once armed (not for a sphinx review of a URL's PR; see below). The
-     * console and the workbench share one window: a PR
+     * once armed, on the scope the agent posts into. The console and the
+     * workbench share one window: a PR
      * review's workbench lives in its worktree's window, and a console left
      * behind in the window the gesture came from has to be hunted for. There
      * is nothing to clean up if the window closed meanwhile: the worktree
@@ -772,9 +767,9 @@ public final class WorktreeReview {
         boolean freshWindow = openedNow(window.isPresent(), window.flatMap(RaiseOrOpenWindow.Scan::openWindow),
                 host);
         // The explicit PR rides with the window to its workbench's Review menu, as the PR row's open
-        // does -- for Drydock's own review only. A sphinx review's findings are relayed into the
-        // checkout's unpinned scope, and a recorded PR would point the workbench at a PR-pinned one.
-        if (window.isPresent() && sphinxPrompt.isEmpty()) {
+        // does. The workbench below is opened on an explicit scope, so the recorded PR does not
+        // choose what it shows.
+        if (window.isPresent()) {
             intent.ifPresent(value -> ReviewTabOpener.recordIntent(host, value));
         }
         // The sphinx command takes the fixed-prompt channel: a fixed prompt
@@ -830,23 +825,31 @@ public final class WorktreeReview {
                         ApplicationManager.getApplication().invokeLater(
                                 () -> Messages.showWarningDialog(host, message, "Drydock"),
                                 ModalityState.nonModal(), host.getDisposed()));
-                if (absence.isEmpty() && (sphinxPrompt.isEmpty() || exactPr.isEmpty())) {
+                if (absence.isEmpty()) {
                     // The review is armed: the prompt rode the launch and,
                     // for Drydock's instruction, the session holds the review
                     // tools. The console's window's Review tab is where the
                     // human watches it, through the sanctioned opener the
                     // Changes link uses, without its empty-review offer: this
                     // session is preparing that review, and accepting the
-                    // offer would start a second. Not for a sphinx review of a
-                    // URL's PR: its findings are relayed into the checkout's
-                    // unpinned scope (SphinxFindingsRelay), while that PR's
-                    // window can hold a PR-pinned scope from an earlier
-                    // Drydock review, which its workbench would show instead.
-                    // The workbench shows the exact scope the agent's instruction names: the worktree's,
-                    // even when this window is the main checkout's, and in a reused window whose workbench
-                    // may still show an earlier scope. A fixed (sphinx) prompt resolved none; the opener
-                    // then mints the session's own checkout's scope.
-                    Optional<ReviewScope> shown = prompt.resolvedScope();
+                    // offer would start a second.
+                    // The workbench shows the exact scope the agent posts into: the one Drydock's
+                    // instruction names, or for a sphinx review the one its findings are relayed into
+                    // (SphinxFindingsRelay.scopeFor) -- the worktree's, even when this window is the
+                    // main checkout's, and in a reused window whose workbench may still show an earlier
+                    // scope, such as a PR-pinned one an earlier review's session holds.
+                    Optional<Optional<ReviewScope>> opened = workbenchScope(sphinxPrompt.isPresent(),
+                            () -> SphinxFindingsRelay.scopeFor(started), prompt.resolvedScope());
+                    if (opened.isEmpty()) {
+                        // Left to resolve its own scope, the workbench could pick that PR-pinned one and
+                        // show none of Sphinx's findings: better no workbench than a misleading one.
+                        ApplicationManager.getApplication().invokeLater(
+                                () -> Messages.showWarningDialog(host, SPHINX_SCOPE_UNRESOLVED.formatted(displayName),
+                                        "Drydock"),
+                                ModalityState.nonModal(), host.getDisposed());
+                        return;
+                    }
+                    Optional<ReviewScope> shown = opened.get();
                     ApplicationManager.getApplication().invokeLater(
                             () -> ReviewTabOpener.openWithoutOffer(host, Optional.of(started), shown),
                             ModalityState.nonModal(), host.getDisposed());
@@ -861,6 +864,25 @@ public final class WorktreeReview {
      */
     static <W> boolean openedNow(boolean windowed, Optional<W> scanned, W host) {
         return windowed && scanned.filter(found -> found == host).isEmpty();
+    }
+
+    /** What a sphinx review whose scope did not resolve says instead of opening its workbench. */
+    static final String SPHINX_SCOPE_UNRESOLVED = "The Sphinx review \"%s\" is running, but Drydock could not "
+            + "resolve its review scope, so the workbench is not opened and Sphinx's findings may not be brought "
+            + "into it. The details are in the IDE log.";
+
+    /**
+     * The scope the launch's workbench opens on (pure): outer empty means open none. A sphinx review
+     * opens on the scope its findings are relayed into ({@code sphinxScope}, asked only for a sphinx
+     * review), and on none when that did not resolve; Drydock's review opens on the scope its
+     * instruction named, inner empty letting the opener mint the checkout's scope.
+     */
+    static <S> Optional<Optional<S>> workbenchScope(boolean sphinx, Supplier<Optional<S>> sphinxScope,
+                                                    Optional<S> drydockScope) {
+        if (!sphinx) {
+            return Optional.of(drydockScope);
+        }
+        return sphinxScope.get().map(Optional::of);
     }
 
     /** The task-tree label of a worktree review: the branch it reviews, never a PR number. */

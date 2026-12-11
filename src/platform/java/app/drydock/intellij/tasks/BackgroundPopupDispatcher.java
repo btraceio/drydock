@@ -1,11 +1,13 @@
 package app.drydock.intellij.tasks;
 
+import com.intellij.icons.AllIcons;
 import com.intellij.ide.IdeEventQueue;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionGroup;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionPopupMenu;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
@@ -35,7 +37,7 @@ import java.util.function.Predicate;
 /**
  * Routes the task tool window's context-menu triggers (INV-22/23): a mouse
  * popup trigger over blank Inbox/Projects space, including exposed viewport
- * whitespace below the rows, shows only a generic {@code New Task…} for the
+ * whitespace below the rows, shows a generic {@code New Session…} for the
  * owning window's project; a trigger over an occupied row/header/toggle, and
  * every keyboard-invoked popup, shows the supplied existing row group with
  * the content component's data context. The row group's policy is never
@@ -46,7 +48,7 @@ import java.util.function.Predicate;
  * click, depending on the platform) wins and is consumed, so neither a later
  * phase nor another registered surface fires again. {@link #dispose()}
  * removes every listener this helper added and disables later dispatch,
- * including a retained {@code New Task…} action.
+ * including a retained {@code New Session…} action.
  */
 final class BackgroundPopupDispatcher implements Disposable {
 
@@ -72,10 +74,26 @@ final class BackgroundPopupDispatcher implements Disposable {
     private boolean gestureHandled;
 
     BackgroundPopupDispatcher(@Nullable Project project, ActionGroup rowGroup, String place) {
+        this(project, rowGroup, place, List.of());
+    }
+
+    /**
+     * As above, with {@code rowless} — the owner's gestures that belong to
+     * no row (registering a project, a refresh) — after the blank-space
+     * group's own {@code New Session…}, a separator between them. Blank
+     * space is where a user looks for what the list as a whole can do.
+     */
+    BackgroundPopupDispatcher(@Nullable Project project, ActionGroup rowGroup, String place,
+                              List<AnAction> rowless) {
         this(project, rowGroup, place, BackgroundPopupDispatcher::showActionPopup,
                 p -> TaskLauncher.open(p, Optional.empty(), Optional.empty()),
                 event -> keyboardInvoked(event)
                         || IdeEventQueue.getInstance().getTrueCurrentEvent() instanceof KeyEvent);
+        if (!rowless.isEmpty()) {
+            DefaultActionGroup group = (DefaultActionGroup) backgroundGroup;
+            group.addSeparator();
+            group.addAll(rowless);
+        }
     }
 
     /**
@@ -116,7 +134,7 @@ final class BackgroundPopupDispatcher implements Disposable {
         }
     }
 
-    /** The dedicated blank-space group: only {@code New Task…}. */
+    /** The dedicated blank-space group: {@code New Session…}, then the owner's rowless gestures when it gave any. */
     ActionGroup backgroundGroup() {
         return backgroundGroup;
     }
@@ -199,7 +217,7 @@ final class BackgroundPopupDispatcher implements Disposable {
     private final class NewTaskHere extends DumbAwareAction {
 
         NewTaskHere() {
-            super("New Task…", "Start an agent session in this window's project", null);
+            super("New Session…", "Start an agent session in this window's project", AllIcons.General.Add);
         }
 
         @Override

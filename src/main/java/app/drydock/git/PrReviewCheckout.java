@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** Materializes a verified PR without updating or resetting any existing worktree. Blocking. */
 public final class PrReviewCheckout {
@@ -92,6 +93,12 @@ public final class PrReviewCheckout {
      * {@code checkCanceled} throws to stop: it runs after every fetch and immediately before the
      * worktree is created, so a cancelled preparation creates no branch or worktree.
      *
+     * <p>A directory that exists is a checkout to verify only when it has a {@code .git} entry.
+     * Without one it is what a removed worktree left behind: an empty directory is created into,
+     * anything else is refused by name and left alone. A registration Git still holds for a
+     * worktree whose {@code .git} is gone is pruned before the worktree is added, and a branch
+     * the removed worktree left is checked out again only when it is already at the PR head.
+     *
      * @return whether this call created the worktree (a cancellation after that keeps it)
      */
     public boolean prepare(Path root, Path worktree, ReviewPullRequest pr, Runnable checkCanceled) {
@@ -99,7 +106,7 @@ public final class PrReviewCheckout {
         if (!samePath(root, topLevel(root))) {
             throw new IllegalStateException(root + " is not the root of the registered Git checkout.");
         }
-        boolean create = Files.notExists(worktree, LinkOption.NOFOLLOW_LINKS);
+        boolean create = Files.notExists(worktree, LinkOption.NOFOLLOW_LINKS) || isEmptyDirectory(worktree);
         if (!create) {
             verify(root, worktree, pr);
         }
@@ -121,16 +128,73 @@ public final class PrReviewCheckout {
                 "Could not determine the PR's merge base");
         if (create) {
             checkCanceled.run();
-            // -b (never -B) atomically refuses a pre-existing branch; no branch is reset or deleted.
-            checked(run(root, WORKTREE_TIMEOUT, "worktree", "add", "-b", branch(pr), "--",
-                    worktree.toString(), pr.headOid()), "Could not create the PR review worktree");
+            pruneStaleRegistrations(root);
+            addWorktree(root, worktree, pr);
         }
         verify(root, worktree, pr);
         return create;
     }
 
+    /**
+     * A removed worktree's registration outlives it when its directory was deleted by hand, or
+     * when {@code .git} went but other files stayed. Git then refuses both the path ("missing but
+     * already registered") and the branch it still counts as checked out there. Prune clears only
+     * registrations whose {@code .git} is gone and that are not locked, and touches no working
+     * file; it runs only when Git reports such a registration.
+     */
+    private void pruneStaleRegistrations(Path root) {
+        String registered = checked(query(root, "worktree", "list", "--porcelain"),
+                "Could not list the project's worktrees");
+        if (registered.lines().anyMatch(line -> line.startsWith("prunable"))) {
+            checked(run(root, WORKTREE_TIMEOUT, "worktree", "prune"), "Could not prune the project's stale worktrees");
+        }
+    }
+
+    /**
+     * No branch is ever reset or deleted. A new branch is made with -b (never -B), which
+     * atomically refuses a pre-existing one. A branch that already exists is checked out as it
+     * stands only when it is at the PR head, where that gives the same checkout -b would; Git
+     * itself still refuses one that another worktree has checked out.
+     */
+    private void addWorktree(Path root, Path worktree, ReviewPullRequest pr) {
+        String branch = branch(pr);
+        ProcessResult existing = query(root, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                "refs/heads/" + branch + "^{commit}");
+        if (existing.exitCode() != 0) {
+            checked(run(root, WORKTREE_TIMEOUT, "worktree", "add", "-b", branch, "--",
+                    worktree.toString(), pr.headOid()), "Could not create the PR review worktree");
+        } else if (pr.headOid().equals(existing.stdout().strip())) {
+            // The short name: worktree add resolves it to the branch first, whatever tag shares it.
+            checked(run(root, WORKTREE_TIMEOUT, "worktree", "add", "--", worktree.toString(), branch),
+                    "Could not create the PR review worktree");
+        } else {
+            throw new IllegalStateException("The branch " + branch + " already exists in " + root
+                    + " and is not at the PR head. Drydock does not move or delete it: rename or delete "
+                    + "the branch, then start the review again. No review started.");
+        }
+    }
+
+    private static boolean isEmptyDirectory(Path directory) {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try (Stream<Path> entries = Files.list(directory)) {
+            return entries.findAny().isEmpty();
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read " + directory + ": " + e.getMessage(), e);
+        }
+    }
+
     /** Recheck after any picker delay, without mutating the checkout or asking Git for a guessed target. */
     public void verify(Path root, Path worktree, ReviewPullRequest pr) {
+        // Every worktree has a .git entry at its top. Asking Git about a directory without one
+        // either fails with its raw "not a git repository" or answers for a surrounding repository.
+        if (Files.isDirectory(worktree, LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(worktree.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException(worktree + " exists but is not a Git worktree of the project; it "
+                    + "looks like what a removed checkout left behind. Remove the directory, then start the "
+                    + "review again. No review started.");
+        }
         if (Files.isSymbolicLink(worktree) || !Files.isDirectory(worktree) || samePath(root, worktree)
                 || !samePath(worktree, topLevel(worktree)) || !samePath(commonDir(root), commonDir(worktree))) {
             throw new IllegalStateException(worktree + " is not a worktree of the registered project.");

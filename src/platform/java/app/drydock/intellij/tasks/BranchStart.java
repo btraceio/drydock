@@ -141,8 +141,8 @@ final class BranchStart {
      * a worktree, so the tree can rescan. EDT construction.
      */
     static Map<TaskMenu.Item, AnAction> actions(Project project, Runnable onWorktreeCreated) {
-        AnAction onBranch = new DumbAwareAction("New Task on This Branch…",
-                "Create a worktree on this branch and start a task in it, shown here", AllIcons.General.Add) {
+        AnAction onBranch = new DumbAwareAction("New Session on This Branch…",
+                "Create a worktree on this branch and start a session in it, shown here", AllIcons.General.Add) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskActions.present(e, e.getData(TaskTreePanel.SELECTED_NODE)
@@ -162,8 +162,8 @@ final class BranchStart {
                 }
             }
         };
-        AnAction onBranchOwnWindow = new DumbAwareAction("New Task on This Branch, in Its Own Window…",
-                "Create a worktree on this branch and start a task in it, in its own window",
+        AnAction onBranchOwnWindow = new DumbAwareAction("New Session on This Branch, in Its Own Window…",
+                "Create a worktree on this branch and start a session in it, in its own window",
                 AllIcons.General.Add) {
             @Override
             public void update(@NotNull AnActionEvent e) {
@@ -184,8 +184,8 @@ final class BranchStart {
                 }
             }
         };
-        AnAction subBranch = new DumbAwareAction("Sub-branch in a New Worktree…",
-                "Cut a new branch from this one in a new worktree and start a task there", AllIcons.General.Add) {
+        AnAction subBranch = new DumbAwareAction("New Session on a Sub-branch…",
+                "Cut a new branch from this one in a new worktree and start a session there", AllIcons.General.Add) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskActions.present(e, e.getData(TaskTreePanel.SELECTED_NODE) instanceof TaskNode.BranchRow);
@@ -209,9 +209,12 @@ final class BranchStart {
                 TaskMenu.Item.START_SUB_BRANCH, subBranch);
     }
 
+    /** The popup's title, the branch row's counterpart of {@link StartMenu#TITLE}. */
+    static final String TITLE = "Start a Session on This Branch";
+
     /** Shows the menu at {@code where}; {@code chosen} gets the picked item. EDT. */
     static void show(RelativePoint where, List<Item> items, Consumer<Item> chosen) {
-        JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(null, items) {
+        JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(TITLE, items) {
             @Override
             public @NotNull String getTextFor(Item item) {
                 return item.secondary().map(line -> item.text() + "  —  " + line).orElse(item.text());

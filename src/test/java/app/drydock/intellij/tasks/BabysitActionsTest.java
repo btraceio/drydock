@@ -103,7 +103,7 @@ class BabysitActionsTest {
         assertEquals(Optional.of(TARGET), BabysitActions.assignedTarget(assigned));
         assertTrue(BabysitActions.offersAssignedStart(assigned));
         assertFalse(BabysitActions.offersStart(assigned));
-        assertEquals("Babysit assigned PR #9", BabysitActions.assignedStartText(assigned));
+        assertEquals("Babysit Assigned PR #9", BabysitActions.assignedStartText(assigned));
 
         // A targeted row's badge is the target's own PR: still the assigned
         // start alone, never a branch start the live join cannot confirm.

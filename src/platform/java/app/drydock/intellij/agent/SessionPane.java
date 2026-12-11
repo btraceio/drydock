@@ -4,7 +4,9 @@ import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionActivity;
 import app.drydock.intellij.DrydockPluginService;
+import app.drydock.intellij.tasks.BabysitEscalations;
 import app.drydock.intellij.tasks.SessionBabysit;
+import app.drydock.intellij.tasks.TaskNavigator;
 import app.drydock.ui.AgentLabels;
 
 import com.intellij.openapi.application.ApplicationManager;
@@ -475,6 +477,11 @@ final class SessionPane {
             case DONE -> SessionCommandHandlers.done(project, current);
             case SHOW_CHANGES -> SessionCommandHandlers.showChanges(project, current, facts.hostedFrom().isPresent());
             case OPEN_PROJECT_WINDOW -> SessionCommandHandlers.openOwnProject(project, current);
+            case SHOW_WATCHED, SHOW_BABYSITTER -> SessionBabysit
+                    .of(DrydockPluginService.getInstance().stateStore().state(), sessionId)
+                    .ifPresent(part -> TaskNavigator.switchTo(project, part.counterpart()));
+            case SEND_ESCALATION -> BabysitEscalations.sendNow(project, sessionId);
+            case DISMISS_ESCALATION -> BabysitEscalations.dismiss(project, sessionId);
         }
     }
 

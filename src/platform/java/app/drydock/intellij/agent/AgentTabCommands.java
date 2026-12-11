@@ -246,6 +246,12 @@ final class AgentTabCommands {
     }
 
     // ---- decisions --------------------------------------------------------------
+    //
+    // A popup label is read among the editor tab's stock entries (Close,
+    // Rename File…, Split Right), with no strip beside it to say what it
+    // belongs to, so it names its verb and its object in full: "Show
+    // Changes", "Rename Session…", "Done with This Session…". The header's
+    // icons keep the short command labels as their tooltips.
 
     /**
      * Own-project window: offered only where the session is hosted from
@@ -309,7 +315,7 @@ final class AgentTabCommands {
             return Shown.HIDDEN;
         }
         return new Shown(true, !state.moving() && !checkoutGone.get(),
-                hosted ? "Changes ↗" : SessionCommands.Command.CHANGES.label(),
+                hosted ? "Show Changes in Own Project Window" : "Show Changes",
                 "Show " + name + "'s changes"
                         + (hosted ? " in its own project window" : ""),
                 SessionCommands.Command.CHANGES.icon());
@@ -325,7 +331,7 @@ final class AgentTabCommands {
             return Shown.HIDDEN;
         }
         return new Shown(true, !state.moving(),
-                SessionCommands.Command.TRANSFER.label(), null,
+                "Transfer to Another Agent…", null,
                 SessionCommands.Command.TRANSFER.icon());
     }
 
@@ -334,7 +340,7 @@ final class AgentTabCommands {
         if (!popup) {
             return Shown.HIDDEN;
         }
-        return new Shown(true, true, "Rename…", null, null);
+        return new Shown(true, true, "Rename Session…", null, null);
     }
 
     /**
@@ -371,7 +377,7 @@ final class AgentTabCommands {
     /** Done: offered on every agent tab, header and popup, guarded by the busy rule. */
     static Shown done(SessionCommands.State state, String name, boolean popup) {
         return new Shown(true, SessionCommands.doneEnabled(state),
-                SessionCommands.Command.DONE.label(),
+                popup ? "Done with This Session…" : SessionCommands.Command.DONE.label(),
                 "Done with " + name + "…",
                 SessionCommands.Command.DONE.icon());
     }

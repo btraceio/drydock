@@ -194,6 +194,32 @@ public final class BabysitWaker {
     }
 
     /**
+     * The waker's other use: typing an escalation pointer into a WATCHED
+     * session's agent ({@link BabysitMonitorService}'s hand-off). The same
+     * policy and the same guards -- one write at a time per session, and the
+     * write's own IDLE is not trusted -- but the session passed to {@link
+     * #wake} is the watched one, it counts as engaged while a live pairing
+     * watches it, and it is never resumed: a watched agent that is not
+     * running was deactivated by the human (its engagement is suspended),
+     * so the resume path refuses as busy and the escalation waits. It must
+     * be an instance of its own: the woken marks are keyed by session.
+     */
+    public static BabysitWaker forWatched(DrydockPluginService plugin, AgentExecutionRegistry executions) {
+        LaunchClaims claims = executions.launchClaims();
+        return new BabysitWaker(plugin.initialization(),
+                id -> !BabysitStateTransforms.liveWatchedPairings(plugin.stateStore().state(), id).isEmpty(),
+                executions::isRunning,
+                id -> executions.isStarting(id) || claims.isClaimed(id),
+                id -> plugin.activityMonitor().current(id),
+                id -> Optional.ofNullable(DrydockSessionService.findIn(plugin.stateStore().state(), id)),
+                executions::submitPrompt,
+                (id, prompt) -> CompletableFuture.failedFuture(new DrydockSessionService.SessionBusyException(id)),
+                id -> { },
+                plugin.executor(),
+                System::nanoTime);
+    }
+
+    /**
      * Wakes {@code babysitterId} with {@code pointer}, which must be a
      * single-line pointer ({@link BabysitWakePolicy#isWakePointer}) such as
      * "Read /path/to/delta.md". Never completes exceptionally.
@@ -321,7 +347,7 @@ public final class BabysitWaker {
             // decision. The next attempt decides afresh (a resume, typically).
             case REFUSED -> new WakeOutcome.Skipped(Decision.SKIP_BUSY);
             case FAILED -> new WakeOutcome.Failed(Optional.of(Decision.WAKE_VIA_SUBMIT),
-                    "The pointer could not be written to the babysitter's agent, or it ended right after");
+                    "The pointer could not be written to the session's agent, or it ended right after");
         };
     }
 

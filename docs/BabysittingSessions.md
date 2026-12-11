@@ -20,7 +20,7 @@ implementation changes) back to the main session.
 |---|----------|
 | B1 | The babysitter is a real managed agent session, driven by drydock: a plugin-side monitor polls the PR and wakes the babysitter with a prompt whenever something needs attention. The agent never idles in a poll loop. |
 | B2 | The babysitter may push new commits to the PR branch AND rebase/force-push (`--force-with-lease`) it to resolve merge conflicts — only under the write guard (see Mechanics). |
-| B3 | Escalation/post-back goes through a NEW structured escalation record (own `ApplicationState` field — NOT `handoffBriefs`, which is replace-wholesale per session and would clobber the watched session's own brief), surfaced in the UI. |
+| B3 | Escalation/post-back goes through a NEW structured escalation record (own `ApplicationState` field — NOT `handoffBriefs`, which is replace-wholesale per session and would clobber the watched session's own brief), surfaced in the UI and handed to the watched session's agent when it is idle. |
 | B4 | The 3-retry cap for retriggering CI is per failed run; when the same failure survives 3 reruns, the babysitter escalates. The plugin enforces the cap (persisted counter); the agent judges flakiness. |
 | B5 | Babysitting stops when the PR merges or closes, when the watched main session is deleted, or on explicit stop. While the IDE is open, the engagement instead follows the watched session's life: deactivating the watched session (an explicit Deactivate, the Done flow's stop, a window close that stops it, or the agent ending on its own) suspends the engagement — its pairing is marked `SUSPENDED`, the babysitter's agent is stopped, and the monitor polls nothing. Resuming (or starting) the watched session resumes it: the pairing returns to `WATCHING` and the babysitter's agent is resumed in the background, unconditionally. An IDE quit does neither: the engagement detaches (see Detached mode) instead. |
 | B6 | The main-session ↔ babysitter pairing is persisted in `ApplicationState`; after restart the pairing restores and polling resumes. |
@@ -169,8 +169,33 @@ implementation changes) back to the main session.
   into its own `ApplicationState` field. The watched session's UI shows a
   badge/notification; the latest escalation is also visible where the
   handoff brief is shown so it is actionable when the human returns.
-  Injecting text into the WATCHED session's conversation is out of scope —
-  only the babysitter itself is nudged programmatically.
+- The escalation is also handed to the WATCHED session's agent. (The first
+  cut kept this out of scope and only nudged the babysitter; an escalation
+  then reached nobody who could act on it — the watched agent never heard
+  of it, the babysitter had stopped as instructed, and the pairing sat in
+  `ESCALATED` for good.) The monitor writes the engagement's open
+  escalations to a note file and types a one-line pointer to it into the
+  watched agent, under the babysitter wake's own rule: only into an agent
+  reported idle at its prompt, one write at a time per session, and never a
+  resume — a watched agent that is not running was deactivated by the
+  human, and its escalation waits for the engagement's resume. The pass
+  runs right after `babysit_escalate` records the escalation, at the top of
+  every monitor tick (before and independent of the PR read), and on the
+  human's Send Now. A delivered escalation is marked resolved and its
+  pairing returns from `ESCALATED` to `WATCHING`, which clears the chip,
+  the badge and the Needs-you placement (a tick also returns an
+  `ESCALATED` pairing with no open escalation to `WATCHING`, so the flag
+  never outlives what it stood for); escalations a detached
+  watcher queued are delivered the same way once the plugin has ingested
+  them.
+- The note frames the text as a report: it is babysitter-written and may
+  quote CI output or review comments by anyone, so it is quoted and the
+  watched agent is told to weigh it, not obey it. This is a deliberate
+  trade: review text the babysitter repeats can now reach the main agent
+  without a human reading it first.
+- The human's overrides, on the escalation balloon and in the watched
+  tab's `⋯` menu: Send Now (the same hand-off, at once, with its outcome
+  reported) and Dismiss (resolve without delivering).
 - An escalation call cap in the registry bounds loops. Refund the charge only
   when the context explicitly refuses the write or dispatch fails synchronously
   before returning a future. Once dispatched, a timeout, interruption,

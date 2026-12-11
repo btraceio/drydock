@@ -143,8 +143,8 @@ public final class BabysitTools {
                         "Babysitter only: records an escalation for the session you babysit -- something"
                                 + " you will not fix yourself (a design decision, a non-mechanical conflict,"
                                 + " a real test failure, a CI failure that survived its reruns). The human"
-                                + " sees it on the watched session; nothing is typed into that session's"
-                                + " conversation. Say what happened, what you already did, and what the"
+                                + " sees it on the watched session, and Drydock hands it to that session's"
+                                + " agent as soon as it is idle at its prompt. Say what happened, what you already did, and what the"
                                 + " main session needs to decide or do. At most "
                                 + McpSessionRegistry.MAX_ESCALATIONS_PER_SESSION + " per session.",
                         JsonObject.empty()

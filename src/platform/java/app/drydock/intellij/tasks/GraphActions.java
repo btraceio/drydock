@@ -10,6 +10,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataKey;
+import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.ToggleAction;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
@@ -62,9 +63,11 @@ final class GraphActions {
             return null;
         }
         if (event.getData(DelayedTaskActions.SELECTED_TASK) != null) {
-            AnAction[] withGraph = new AnAction[taskActions.length + 1];
+            // The graph's start stands apart from the task's own Start Session below it.
+            AnAction[] withGraph = new AnAction[taskActions.length + 2];
             withGraph[0] = startGraph;
-            System.arraycopy(taskActions, 0, withGraph, 1, taskActions.length);
+            withGraph[1] = Separator.getInstance();
+            System.arraycopy(taskActions, 0, withGraph, 2, taskActions.length);
             return withGraph;
         }
         return event.getData(TaskTreePanel.SELECTED_NODE) == null ? new AnAction[] {startGraph} : null;

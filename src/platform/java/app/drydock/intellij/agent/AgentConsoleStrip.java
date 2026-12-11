@@ -79,10 +79,13 @@ final class AgentConsoleStrip extends JPanel {
      * the detached tab's reconnect (A6) — the agent runs, just not in this
      * window, and the command reaches it without starting anything.
      * {@code SHOW_WATCHED} and {@code SHOW_BABYSITTER} are babysitting's
-     * jumps to the other side of the tab's engagement.
+     * jumps to the other side of the tab's engagement; {@code
+     * SEND_ESCALATION} and {@code DISMISS_ESCALATION} are the watched tab's
+     * overrides while an escalation is open -- hand it to this session's
+     * agent now, or resolve it undelivered.
      */
     enum StripAction { DEACTIVATE, RESUME, START, SHOW_AGENT, TRANSFER, SHOW_CHANGES, OPEN_PROJECT_WINDOW, DONE,
-        SHOW_WATCHED, SHOW_BABYSITTER }
+        SHOW_WATCHED, SHOW_BABYSITTER, SEND_ESCALATION, DISMISS_ESCALATION }
 
     private final JBLabel state = new JBLabel();
     private final JBLabel chip = new JBLabel();
@@ -126,6 +129,8 @@ final class AgentConsoleStrip extends JPanel {
     private final List<OverflowItem> overflow = new ArrayList<>();
     private final OverflowItem showWatched;
     private final OverflowItem showBabysitter;
+    private final OverflowItem sendEscalation;
+    private final OverflowItem dismissEscalation;
 
     /** Which action {@link #primary} currently performs; see {@link #update}. */
     private StripAction primaryAction = StripAction.START;
@@ -152,6 +157,12 @@ final class AgentConsoleStrip extends JPanel {
         showBabysitter = new OverflowItem(AgentTabCommands.BABYSIT_BABYSITTER_LABEL, AllIcons.Actions.Forward,
                 StripAction.SHOW_BABYSITTER, "Drydock.AgentTab.Babysit");
         overflow.add(showBabysitter);
+        sendEscalation = new OverflowItem(AgentStripText.SEND_ESCALATION, AllIcons.Actions.Execute,
+                StripAction.SEND_ESCALATION, null);
+        overflow.add(sendEscalation);
+        dismissEscalation = new OverflowItem(AgentStripText.DISMISS_ESCALATION, AllIcons.Actions.Cancel,
+                StripAction.DISMISS_ESCALATION, null);
+        overflow.add(dismissEscalation);
 
         // One row; a narrow editor drops labels to icons (see doLayout)
         // rather than wrapping or clipping the last command (A4, A5).
@@ -208,7 +219,8 @@ final class AgentConsoleStrip extends JPanel {
      * One entry of the {@code ⋯} menu. Visibility and enablement are the
      * strip's {@link #update} verdicts, so the menu never decides what a
      * command's rules are. The shortcut shown, if any, is the one registered
-     * for the tab action that performs the same command.
+     * for the tab action that performs the same command; {@code tabActionId}
+     * is null for a command no tab action performs.
      */
     private final class OverflowItem {
         final String text;
@@ -242,7 +254,7 @@ final class AgentConsoleStrip extends JPanel {
                     return ActionUpdateThread.EDT;
                 }
             };
-            AnAction registered = ActionManager.getInstance().getAction(tabActionId);
+            AnAction registered = tabActionId == null ? null : ActionManager.getInstance().getAction(tabActionId);
             if (registered != null) {
                 item.copyShortcutFrom(registered);
             }
@@ -262,7 +274,8 @@ final class AgentConsoleStrip extends JPanel {
     /**
      * Repaints the babysitting part of the strip for {@code part}, the tab's
      * session's side of an engagement as the editor last read it: the chip,
-     * and the overflow menu's jump to the other side. Empty hides both.
+     * the overflow menu's jump to the other side and, on a watched tab with
+     * an open escalation, the menu's Send Now and Dismiss. Empty hides all.
      * EDT only; the editor calls it after {@link #update} on every refresh.
      */
     void showBabysit(Optional<SessionBabysit> part) {
@@ -284,6 +297,12 @@ final class AgentConsoleStrip extends JPanel {
         showWatched.enabled = true;
         showBabysitter.visible = part.filter(found -> found.role() == SessionBabysit.Role.WATCHED).isPresent();
         showBabysitter.enabled = true;
+        boolean openEscalation = part.filter(found -> found.role() == SessionBabysit.Role.WATCHED
+                && found.escalation().isPresent()).isPresent();
+        sendEscalation.visible = openEscalation;
+        sendEscalation.enabled = true;
+        dismissEscalation.visible = openEscalation;
+        dismissEscalation.enabled = true;
         more.setVisible(anyOverflowVisible());
         revalidate();
         repaint();

@@ -30,8 +30,14 @@ public final class AgentStripText {
     /** The overflow item that opens the session in its own worktree's project window. */
     public static final String OPEN_IN_PROJECT_WINDOW = "Open in Project Window";
 
+    /** The watched tab's overflow item that hands the open escalation to this session's agent now. */
+    public static final String SEND_ESCALATION = "Send Escalation to Agent Now";
+
+    /** The watched tab's overflow item that resolves the open escalation undelivered. */
+    public static final String DISMISS_ESCALATION = "Dismiss Escalation";
+
     /** The overflow item that moves the live session to another agent provider. */
-    public static final String TRANSFER_TO_PROVIDER = "Transfer to Another Provider…";
+    public static final String TRANSFER_TO_PROVIDER = "Transfer to Another Agent…";
 
     /**
      * The status to <em>display</em> for a session, given whether this window

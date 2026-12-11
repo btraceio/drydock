@@ -32,7 +32,6 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataKey;
-import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -48,7 +47,6 @@ import javax.swing.Icon;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -117,7 +115,7 @@ final class TaskActions {
      */
     static final Set<TaskMenu.Item> MENU_ONLY = EnumSet.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_PR,
             TaskMenu.Item.BABYSIT_ASSIGNED_PR, TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER,
-            TaskMenu.Item.SHOW_WATCHED);
+            TaskMenu.Item.SHOW_WATCHED, TaskMenu.Item.OPEN_REMOTE_WORKBENCH);
 
     private TaskActions() {
     }
@@ -220,7 +218,7 @@ final class TaskActions {
                 TaskActions::resumesInOwnWindow,
                 (project, row) -> TaskNavigator.openOwnWindow(row.session(),
                         target -> AgentConsoles.resumeOrStart(target, row.session())));
-        AnAction transfer = task("Transfer to…", "Continue this live task with another installed agent",
+        AnAction transfer = task("Transfer to Another Agent…", "Continue this live session with another installed agent",
                 AllIcons.Actions.Refresh, row -> SessionTransfer.available(row.session(), row.activity()),
                 TaskActions::notBusy,
                 (project, row) -> SessionTransfer.show(project, row.session()));
@@ -230,7 +228,7 @@ final class TaskActions {
                 AllIcons.Nodes.Bookmark, row -> true, row -> true,
                 (presentation, row) -> presentation.setText(flagText(row.session().flagged())),
                 TaskActions::toggleFlag);
-        AnAction done = task("Done with This Task…", "Forget the task, and optionally remove its worktree",
+        AnAction done = task("Done with This Session…", "Forget the session, and optionally remove its worktree",
                 AllIcons.Actions.Checked, row -> true, TaskActions::notBusy,
                 (project, row) -> SessionCommandHandlers.done(project, row.session()));
         AnAction removeWorktrees = removeWorktrees();
@@ -245,11 +243,12 @@ final class TaskActions {
                 "Bring the task's agent console to this window — the window showing it loses its tab; an idle agent is never started",
                 AllIcons.Actions.Forward, row -> true,
                 (project, row) -> TaskNavigator.showHere(project, row.session())));
-        actions.put(TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW, task("Switch to Task in Its Own Window",
-                "Raise the task's own worktree window — opening it when closed — and show its agent there",
+        actions.put(TaskMenu.Item.SWITCH_TO_TASK_IN_OWN_WINDOW, task("Show Session in Its Own Window",
+                "Raise the session's own worktree window — opening it when closed — and show its agent there",
                 AllIcons.Actions.MoveTo2, row -> true,
                 (project, row) -> AgentConsoles.jumpToOwnWindow(project, row.session().id(), false)));
         actions.put(TaskMenu.Item.REVIEW_CHANGES, askReview);
+        actions.put(TaskMenu.Item.OPEN_REMOTE_WORKBENCH, RemoteEntry.ACTION);
         actions.put(TaskMenu.Item.DEACTIVATE_AND_CLOSE, deactivateAndClose);
         actions.put(TaskMenu.Item.RESUME, resume);
         actions.put(TaskMenu.Item.RESUME_IN_OWN_WINDOW, resumeInOwnWindow);
@@ -463,7 +462,11 @@ final class TaskActions {
         }
     }
 
-    /** "Open in Review Workbench" on a remote session row, delegating to {@link ReviewTabOpener#openRemote}. */
+    /**
+     * "Open in Review Workbench" on a remote session row, delegating to {@link ReviewTabOpener#openRemote}.
+     * {@link TaskMenu} places it in the agent's section, beside the review of the session's changes it
+     * stands in for — never after the destructive cleanup that closes the menu.
+     */
     private static final class RemoteEntry {
         static final AnAction ACTION = new DumbAwareAction("Open in Review Workbench",
                 "Reveal this remote session's changes in the review workbench; nothing is sent to the agent",
@@ -486,17 +489,6 @@ final class TaskActions {
                 }
             }
         };
-    }
-
-    /** {@code menu} with the remote entry appended for a remote session row; any other node's menu unchanged. */
-    static AnAction[] withRemoteReveal(TaskNode node, AnAction[] menu) {
-        if (!remoteSession(node)) {
-            return menu;
-        }
-        AnAction[] out = Arrays.copyOf(menu, menu.length + 2);
-        out[menu.length] = Separator.getInstance();
-        out[menu.length + 1] = RemoteEntry.ACTION;
-        return out;
     }
 
     /** The result text of a Quick Review and whether the prompt was sent. */

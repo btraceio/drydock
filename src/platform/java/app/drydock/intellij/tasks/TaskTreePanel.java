@@ -44,6 +44,7 @@ import app.drydock.intellij.tasks.TaskNode.WorktreeGroup;
 
 import app.drydock.tasks.DelayedTaskRows;
 import app.drydock.tasks.TaskGraph;
+import app.drydock.tasks.TaskMirror;
 import app.drydock.tasks.TaskNode.DelayedTaskRow;
 import app.drydock.tasks.TaskNode.TasksSection;
 import app.drydock.tasks.TaskState;
@@ -60,6 +61,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataKey;
 import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -319,7 +321,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * last: they are the panel's own (they reveal rows in this tree), and
      * a task node's menu has no other way to reach them.
      */
-    private final AnAction[] delayedTaskActions = withTaskJumps(taskNodeMenu());
+    private final AnAction[] delayedTaskActions = taskNodeMenu();
     /**
      * The Tasks node's New Task (T20a, P5): the T18a creation form; a
      * confirmed OK saves through the production saveTask core, a cancel
@@ -508,8 +510,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         cards.add(treeCard, "projects");
         setContent(cards);
 
-        AnAction newTask = new DumbAwareAction("New Task…",
-                "Start a task for this project or worktree", AllIcons.General.Add) {
+        AnAction newTask = new DumbAwareAction("New Session…",
+                "Start a session for this project or worktree", AllIcons.General.Add) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskNode node = e.getData(SELECTED_NODE);
@@ -517,8 +519,8 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                         || node instanceof PullRequestRow);
                 boolean pr = node instanceof PullRequestRow;
                 e.getPresentation().setDescription(pr
-                        ? "Check the pull request out into its worktree and start a task on its branch"
-                        : "Start a task for this project or worktree");
+                        ? "Check the pull request out into its worktree and start a session on its branch"
+                        : "Start a session for this project or worktree");
             }
 
             @Override
@@ -538,7 +540,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                         TaskLauncher.open(project, Optional.of(target.mainRoot()), target.fixedWorktree()));
             }
         };
-        AnAction newTaskInMain = new DumbAwareAction("New Task in Main Checkout…",
+        AnAction newTaskInMain = new DumbAwareAction("New Session in Main Checkout…",
                 "Start an agent in this project's main checkout without creating a branch or worktree",
                 AllIcons.General.Add) {
             @Override
@@ -590,19 +592,19 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
         };
         // The session row's split link entries, one per kind. A single page
-        // is the direct entry, whose label names it (PR #9, GitHub Issue #12,
-        // Jira PROJ-123); several pages become a submenu with one child per
+        // is the direct entry, whose label names it and where it opens (Open PR #9 in GitHub, Open
+        // PROJ-123 in Jira); several pages become a submenu with one child per
         // page, built per popup from the menu facts. The update recomputes
         // the same list the facts carry, from the selected node and the
         // task service's cached snapshot — memory only.
-        AnAction openPullRequest = new DumbAwareAction("Pull Request",
+        AnAction openPullRequest = new DumbAwareAction("Open Pull Request in GitHub",
                 "Open the session's pull request page in the browser", AllIcons.Vcs.Vendors.Github) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 TaskNode node = e.getData(SELECTED_NODE);
                 List<String> urls = node instanceof TaskRow row ? TaskMenu.prUrlsOf(row) : List.of();
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.pullRequestLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel(TaskMenu.pullRequestLabel(urls.get(0)), "GitHub"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }
@@ -619,14 +621,14 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 }
             }
         };
-        AnAction openGithubTickets = new DumbAwareAction("GitHub Issue",
+        AnAction openGithubTickets = new DumbAwareAction("Open Issue in GitHub",
                 "Open the GitHub issue this session's task mirrors in the browser",
                 AllIcons.Vcs.Vendors.Github) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 List<String> urls = TaskTreeMapping.selectedGithubTickets(e);
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.githubIssueLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel("Issue " + TaskMirror.label(urls.get(0)), "GitHub"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }
@@ -641,14 +643,14 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 TaskTreeMapping.selectedGithubTickets(e).forEach(BrowserUtil::browse);
             }
         };
-        AnAction openJiraTickets = new DumbAwareAction("Jira Ticket",
+        AnAction openJiraTickets = new DumbAwareAction("Open Ticket in Jira",
                 "Open the Jira ticket this session's task mirrors in the browser",
                 TaskTreeRenderer.JIRA_ICON) {
             @Override
             public void update(@NotNull AnActionEvent e) {
                 List<String> urls = TaskTreeMapping.selectedJiraTickets(e);
                 if (urls.size() == 1) {
-                    e.getPresentation().setText(TaskMenu.jiraTicketLabel(urls.get(0)));
+                    e.getPresentation().setText(TaskMenu.openLabel(TaskMirror.label(urls.get(0)), "Jira"));
                 }
                 TaskActions.present(e, urls.size() == 1);
             }
@@ -1100,12 +1102,27 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // The global add gesture for the popup's empty-space selection. A
         // remote (SSH) repository cannot be a window's project, so this is
         // the one registration gesture that creates one.
-        AnAction addRemoteRepository = addRemoteRepositoryAction();
-        TreeMenu treeMenu = new TreeMenu(menuActions, addRemoteRepository, delayedTaskActions,
+        // The gestures that belong to no row — registering a project,
+        // local or remote, and a refresh — are one list for both ways into
+        // a rowless popup: a right-click on blank space (the dispatcher's
+        // background group) and the keyboard's context menu with nothing
+        // selected (the tree menu's no-selection branch). Before, the two
+        // offered different single entries, and Add Remote Repository was
+        // reachable from the keyboard alone.
+        List<AnAction> rowless = List.of(addOpenProject, addRemoteRepositoryAction(),
+                Separator.getInstance(), refresh);
+        DefaultActionGroup rowlessGroup = new DefaultActionGroup();
+        AnAction newSession = ActionManager.getInstance().getAction("Drydock.NewTask");
+        if (newSession != null) {
+            rowlessGroup.add(newSession);
+            rowlessGroup.addSeparator();
+        }
+        rowlessGroup.addAll(rowless);
+        TreeMenu treeMenu = new TreeMenu(menuActions, rowlessGroup, delayedTaskActions,
                 newDelayedTask, refreshTasksAction, JiraTreeActions::jiraEnabled, PrTreeActions::pullRequestsEnabled,
                 () -> displayedNodes, () -> displayedTasks, TaskTreeMapping::watchedSnapshot,
                 GraphActions.startAction(project, inbox));
-        popups = new BackgroundPopupDispatcher(project, treeMenu, "Drydock.TaskTree.Popup");
+        popups = new BackgroundPopupDispatcher(project, treeMenu, "Drydock.TaskTree.Popup", rowless);
         Disposer.register(this, popups);
         popups.register(tree, treeScroll.getViewport());
         popups.register(inbox, inboxScroll.getViewport());
@@ -1345,20 +1362,18 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
             List<TaskNode> selection = e.getData(SELECTED_NODES);
             Path root = e.getData(SELECTED_PROJECT_ROOT);
-            // No selection (an empty area of the tree or the inbox): the
-            // global add gestures live here. A remote (SSH) repository
-            // cannot be a window's project, so it is the one registration
-            // this popup offers outright.
+            // No selection (the keyboard's context menu on an empty tree
+            // or inbox): the rowless gestures, the same list a right-click
+            // on blank space shows.
             if (e.getData(SELECTED_NODE) == null && selection == null && root == null) {
                 return new AnAction[] {addRemoteRepository};
             }
             // TaskMenu skips an Item without an action.
-            return TaskActions.withRemoteReveal(e.getData(SELECTED_NODE),
-                    TaskMenu.group(e.getData(SELECTED_NODE), selection == null ? List.of() : selection, this.actions,
+            return TaskMenu.group(e.getData(SELECTED_NODE), selection == null ? List.of() : selection, this.actions,
                     root != null && jiraEnabled.test(root),
                     root != null && pullRequestsEnabled.test(root),
                     displayed.get(), tasks.get(), watched.get())
-                            .getChildActionsOrStubs());
+                            .getChildActionsOrStubs();
         }
     }
 
@@ -1513,28 +1528,40 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
      * when their ids resolve, the locally built ones otherwise -- an
      * unregistered id degrades the menu, never the tree.
      */
-    private static AnAction[] taskNodeMenu() {
-        ActionManager manager = ActionManager.getInstance();
-        return Arrays.stream(DelayedTaskActions.menu()).map(entry -> {
-            AnAction registered = manager.getAction(entry.id());
-            return registered != null ? registered : entry.local();
-        }).toArray(AnAction[]::new);
-    }
-
     /**
-     * The task node's menu with the panel's jump actions appended: a task
-     * row reveals its pull request or its session. Their targets resolve at
-     * update/click time over the tree's current nodes, so nothing here
-     * captures a stale answer.
+     * The task node's menu, in {@link DelayedTaskActions#menuSections}'
+     * order with a separator between sections, and the panel's own reveals
+     * — the task's pull request, its session — in the section's jump slot,
+     * beside Go to Blocker Session. Each action hides itself when it does
+     * not apply, and the platform drops a separator left leading, trailing
+     * or doubled by that, so a section with nothing to show leaves no gap.
+     * The reveals' targets resolve at update/click time over the tree's
+     * current nodes, so nothing here captures a stale answer.
      */
-    private AnAction[] withTaskJumps(AnAction[] menu) {
-        AnAction[] withJumps = new AnAction[menu.length + 2];
-        System.arraycopy(menu, 0, withJumps, 0, menu.length);
-        withJumps[menu.length] = showLinkedAction(ShowKind.PULL_REQUEST, "Show Pull Request",
-                "Reveal the pull request this task works");
-        withJumps[menu.length + 1] = showLinkedAction(ShowKind.SESSION, "Show Session",
-                "Reveal the session row this task names");
-        return withJumps;
+    private AnAction[] taskNodeMenu() {
+        ActionManager manager = ActionManager.getInstance();
+        Map<String, AnAction> byId = new HashMap<>();
+        for (DelayedTaskActions.Entry entry : DelayedTaskActions.menu()) {
+            AnAction registered = manager.getAction(entry.id());
+            byId.put(entry.id(), registered != null ? registered : entry.local());
+        }
+        List<AnAction> menu = new ArrayList<>();
+        for (List<String> section : DelayedTaskActions.menuSections()) {
+            if (!menu.isEmpty()) {
+                menu.add(Separator.getInstance());
+            }
+            for (String id : section) {
+                if (DelayedTaskActions.JUMPS.equals(id)) {
+                    menu.add(showLinkedAction(ShowKind.PULL_REQUEST, "Show Pull Request",
+                            "Reveal the pull request this task works"));
+                    menu.add(showLinkedAction(ShowKind.SESSION, "Show Session",
+                            "Reveal the session row this task names"));
+                } else {
+                    menu.add(byId.get(id));
+                }
+            }
+        }
+        return menu.toArray(AnAction.EMPTY_ARRAY);
     }
 
     /**
