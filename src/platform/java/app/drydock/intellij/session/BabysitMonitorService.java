@@ -2,6 +2,7 @@ package app.drydock.intellij.session;
 
 import app.drydock.app.ApplicationStateStore;
 import app.drydock.babysit.BabysitDelta;
+import app.drydock.babysit.BabysitEscalationNote;
 import app.drydock.babysit.BabysitEvent;
 import app.drydock.babysit.BabysitInstructions;
 import app.drydock.babysit.BabysitLocks;
@@ -14,6 +15,7 @@ import app.drydock.babysit.BabysitState;
 import app.drydock.babysit.BabysitStateTransforms;
 import app.drydock.babysit.BabysitWakePolicy;
 import app.drydock.babysit.BabysitWriteGuard.Verdict;
+import app.drydock.babysit.Escalation;
 import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
@@ -50,6 +52,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -61,6 +64,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -132,6 +136,25 @@ import java.util.function.Supplier;
  *       </ul></li>
  * </ul>
  *
+ * <p><b>Escalations go back to the watched session.</b> An unresolved
+ * escalation of a live engagement is handed to the session it was raised
+ * for: its text is written to a note file ({@link BabysitEscalationNote})
+ * and a one-line pointer is typed into the watched session's agent, but
+ * only while that agent sits idle at its prompt -- the same rule a
+ * babysitter's own wake obeys, since a paste mid-turn is garbled and a
+ * paste into a permission prompt answers it. A busy, starting or stopped
+ * watched agent leaves the escalation waiting for the next tick; a
+ * suspended engagement's waits for its resume. A delivered escalation is
+ * marked resolved and its pairing returns from ESCALATED to WATCHING, which
+ * clears the flag on every surface; a tick also returns an ESCALATED pairing
+ * with no open escalation to WATCHING, so the mark never outlives them. The
+ * pass runs at the top of every tick, before and independent of the PR
+ * read (a failing gh must not hold an escalation back), right after the
+ * escalation is raised ({@link #escalationRaised}), and on the human's Send
+ * Now ({@link #sendEscalationsOf}); {@link #dismissEscalationsOf} resolves
+ * without delivering. All of them serialise on one lock, so an escalation
+ * is typed once.</p>
+ *
  * <p><b>Ending an engagement</b> (merged or closed, or dangling at start)
  * sets the pairing STOPPED -- kept for the UI's history, inactive for every
  * gate -- publishes the change, stops the babysitter's agent best-effort (as
@@ -174,6 +197,29 @@ public final class BabysitMonitorService implements Disposable {
     @FunctionalInterface
     interface Waker {
         CompletableFuture<WakeOutcome> wake(BabysitPairing pairing, String pointer);
+    }
+
+    /** What handing an engagement's open escalations to its watched session came to. */
+    public sealed interface EscalationHandoff {
+
+        /** {@code count} escalations were typed into the watched session's agent as one pointer and resolved. */
+        record Delivered(int count) implements EscalationHandoff {
+        }
+
+        /** The watched agent is not idle at its prompt (busy, starting or stopped); the escalations wait. */
+        record Waiting() implements EscalationHandoff {
+        }
+
+        /** Nothing is open for the session. */
+        record Nothing() implements EscalationHandoff {
+        }
+
+        /** The note could not be written or the pointer could not be typed; the escalations stay open. */
+        record Failed(String message) implements EscalationHandoff {
+            public Failed {
+                Objects.requireNonNull(message, "message");
+            }
+        }
     }
 
     /** What the monitor remembers of one engagement between ticks; confined to the tick thread. */
@@ -220,6 +266,7 @@ public final class BabysitMonitorService implements Disposable {
     private final Function<Path, Optional<String>> repositoryOf;
     private final WriteGuard guard;
     private final Waker waker;
+    private final Waker watchedNotifier;
     private final Runnable publish;
     private final Consumer<BabysitPairing> forgetBabysitter;
     private final LongSupplier clock;
@@ -235,16 +282,23 @@ public final class BabysitMonitorService implements Disposable {
     private volatile boolean stopped;
     /** Babysitters whose wakes are held back ({@link #holdWakes}); none by default. */
     private volatile Predicate<ManagedSessionId> wakesHeld = id -> false;
+    /** Serialises escalation hand-offs and dismissals: the tick's and the human's never both type one escalation. */
+    private final ReentrantLock escalationLock = new ReentrantLock();
+    /** The escalations whose failed hand-off was already logged; cleared as they are resolved. */
+    private final Set<UUID> handoffFailureLogged = ConcurrentHashMap.newKeySet();
 
     /**
      * The full seam; {@code closeOnDispose} is closed by {@link #dispose()};
      * {@code forgetBabysitter} removes an ended engagement's babysitter
      * session wherever it is hosted -- agent and console with it, a no-op
-     * when there is no row -- and must not block.
+     * when there is no row -- and must not block. {@code watchedNotifier}
+     * types an escalation pointer into the pairing's WATCHED session, and
+     * only into an agent idle at its prompt; never fails.
      */
     BabysitMonitorService(Supplier<ApplicationStateStore> stateStore, Path baseDir, PrReader reader,
                           Function<Path, Optional<String>> repositoryOf, WriteGuard guard, Waker waker,
-                          Runnable publish, Consumer<BabysitPairing> forgetBabysitter, LongSupplier clock,
+                          Waker watchedNotifier, Runnable publish, Consumer<BabysitPairing> forgetBabysitter,
+                          LongSupplier clock,
                           long firstTickMs, long periodMs, long backoffInitialMs, AutoCloseable closeOnDispose) {
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.baseDir = Objects.requireNonNull(baseDir, "baseDir");
@@ -252,6 +306,7 @@ public final class BabysitMonitorService implements Disposable {
         this.repositoryOf = Objects.requireNonNull(repositoryOf, "repositoryOf");
         this.guard = Objects.requireNonNull(guard, "guard");
         this.waker = Objects.requireNonNull(waker, "waker");
+        this.watchedNotifier = Objects.requireNonNull(watchedNotifier, "watchedNotifier");
         this.publish = Objects.requireNonNull(publish, "publish");
         this.forgetBabysitter = Objects.requireNonNull(forgetBabysitter, "forgetBabysitter");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -285,6 +340,7 @@ public final class BabysitMonitorService implements Disposable {
                                                Supplier<List<SharedProject>> projects) {
         PrMonitorRead read = new PrMonitorRead(executor);
         AtomicReference<BabysitWaker> sharedWaker = new AtomicReference<>();
+        AtomicReference<BabysitWaker> watchedWaker = new AtomicReference<>();
         return new BabysitMonitorService(plugin::stateStore, baseDir, read::read,
                 root -> SessionPullRequestLookup.repositoryOf(root, projects.get()),
                 (pairing, branch, base) -> sessionsFor(pairing)
@@ -295,6 +351,9 @@ public final class BabysitMonitorService implements Disposable {
                                 : BabysitWaker.of(plugin, AgentExecutionRegistry.getInstance(),
                                         BabysitMonitorService::sessionsFor))
                         .wake(pairing.babysitterId(), pointer),
+                (pairing, pointer) -> watchedWaker.updateAndGet(existing -> existing != null ? existing
+                                : BabysitWaker.forWatched(plugin, AgentExecutionRegistry.getInstance()))
+                        .wake(pairing.watchedId(), pointer),
                 DrydockSessionsListener::publishChanged,
                 pairing -> {
                     Optional<DrydockSessionService> sessions = sessionsFor(pairing);
@@ -667,6 +726,13 @@ public final class BabysitMonitorService implements Disposable {
         if (problems.keySet().retainAll(active)) {
             publish.run();
         }
+        if (BabysitStateTransforms.withSettledEscalatedWatching(state) != state) {
+            // An escalated mark with no open escalation left behind it: the
+            // flag must not outlive what it stood for. Decided again inside
+            // the update, against the state as it is then.
+            store.update(BabysitStateTransforms::withSettledEscalatedWatching);
+            publish.run();
+        }
         for (BabysitPairing pairing : state.pairings()) {
             if (stopped || Thread.currentThread().isInterrupted()) {
                 return;
@@ -675,12 +741,197 @@ public final class BabysitMonitorService implements Disposable {
                 continue;
             }
             try {
+                handOffEscalations(pairing);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "Handing the escalations of PR #" + pairing.prNumber() + " to "
+                        + pairing.watchedId() + " failed this tick", e);
+            }
+            try {
                 tickOne(store, state, pairing);
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "Monitoring PR #" + pairing.prNumber() + " of " + pairing.watchedId()
                         + " failed this tick", e);
             }
         }
+    }
+
+    /**
+     * Hands the open escalations of {@code watchedId}'s live engagements to
+     * it right away instead of at the next tick: the babysitter just raised
+     * one. Dispatched to the tick thread, so the caller (an MCP handler)
+     * never waits for the delivery. Any thread.
+     */
+    public void escalationRaised(ManagedSessionId watchedId) {
+        Objects.requireNonNull(watchedId, "watchedId");
+        if (stopped) {
+            return;
+        }
+        try {
+            scheduler.execute(() -> {
+                try {
+                    sendEscalationsOf(watchedId);
+                } catch (RuntimeException e) {
+                    LOG.log(Level.WARNING, "Handing a fresh escalation to " + watchedId + " failed; the next"
+                            + " tick retries", e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            LOG.log(Level.DEBUG, "The babysitting monitor is shut down; the escalation waits for the next start");
+        }
+    }
+
+    /**
+     * {@link #escalationRaised} for callers without a monitor reference (the
+     * MCP tool context): silent when no monitor runs. Never throws.
+     */
+    public static void escalationRaisedFor(ManagedSessionId watchedId) {
+        BabysitMonitorService monitor = DrydockPluginService.babysitMonitorOrNull();
+        if (monitor != null) {
+            monitor.escalationRaised(watchedId);
+        }
+    }
+
+    /**
+     * Hands every open escalation of {@code watchedId}'s live engagements to
+     * its agent now -- the human's Send Now, and the fresh-escalation path.
+     * Answers the first outcome that is not {@link
+     * EscalationHandoff.Nothing} (a session is normally watched by one
+     * engagement). Blocks for the note write and the PTY write (bounded by
+     * {@link #WAKE_WAIT}): never on the EDT.
+     */
+    public EscalationHandoff sendEscalationsOf(ManagedSessionId watchedId) {
+        Objects.requireNonNull(watchedId, "watchedId");
+        EscalationHandoff answer = new EscalationHandoff.Nothing();
+        if (stopped) {
+            return answer;
+        }
+        for (BabysitPairing pairing : stateStore.get().state().pairings()) {
+            if (!pairing.watchedId().equals(watchedId) || pairing.state() == BabysitState.STOPPED) {
+                continue;
+            }
+            EscalationHandoff outcome = handOffEscalations(pairing);
+            if (answer instanceof EscalationHandoff.Nothing) {
+                answer = outcome;
+            }
+        }
+        return answer;
+    }
+
+    /**
+     * Resolves every open escalation of {@code watchedId}'s engagements
+     * without delivering it -- the human read it and wants it gone -- and
+     * answers how many. One state update; never on the EDT.
+     */
+    public int dismissEscalationsOf(ManagedSessionId watchedId) {
+        Objects.requireNonNull(watchedId, "watchedId");
+        escalationLock.lock();
+        try {
+            ApplicationStateStore store = stateStore.get();
+            List<UUID> ids = new ArrayList<>();
+            for (BabysitPairing pairing : store.state().pairings()) {
+                if (pairing.watchedId().equals(watchedId)) {
+                    BabysitStateTransforms.openEscalationsOf(store.state(), pairing)
+                            .forEach(escalation -> ids.add(escalation.id()));
+                }
+            }
+            if (ids.isEmpty()) {
+                return 0;
+            }
+            resolve(store, ids);
+            LOG.log(Level.INFO, ids.size() + " escalation(s) for " + watchedId + " were dismissed undelivered");
+            return ids.size();
+        } finally {
+            escalationLock.unlock();
+        }
+    }
+
+    /**
+     * One hand-off of {@code pairing}'s open escalations to its watched
+     * session: every one of them in a single note, one pointer typed, all
+     * resolved when it was delivered. The state is read again under the
+     * lock, so what a concurrent hand-off or dismissal already settled is
+     * not typed twice.
+     */
+    private EscalationHandoff handOffEscalations(BabysitPairing pairing) {
+        if (BabysitStateTransforms.openEscalationsOf(stateStore.get().state(), pairing).isEmpty()) {
+            return new EscalationHandoff.Nothing();
+        }
+        escalationLock.lock();
+        try {
+            ApplicationStateStore store = stateStore.get();
+            ApplicationState state = store.state();
+            Optional<BabysitPairing> live = state.pairings().stream()
+                    .filter(found -> found.babysitterId().equals(pairing.babysitterId())
+                            && found.watchedId().equals(pairing.watchedId())
+                            && found.prNumber() == pairing.prNumber()
+                            && found.state() != BabysitState.STOPPED)
+                    .findFirst();
+            List<Escalation> open = live.map(found -> BabysitStateTransforms.openEscalationsOf(state, found))
+                    .orElse(List.of());
+            if (open.isEmpty()) {
+                return new EscalationHandoff.Nothing();
+            }
+            if (live.get().state() == BabysitState.SUSPENDED) {
+                // The watched agent is not running; the resume makes the pairing live again.
+                return new EscalationHandoff.Waiting();
+            }
+            Escalation latest = open.get(open.size() - 1);
+            Path note = BabysitEscalationNote.fileFor(baseDir, pairing.watchedId(), pairing.prNumber(), latest.id());
+            try {
+                BabysitEscalationNote.write(note, BabysitEscalationNote.render(pairing.prNumber(), open));
+            } catch (IOException e) {
+                return handoffFailed(pairing, latest, "The escalation note " + note + " could not be written: " + e);
+            }
+            String pointer = BabysitEscalationNote.pointer(pairing.prNumber(), note);
+            if (!BabysitWakePolicy.isWakePointer(pointer)) {
+                return handoffFailed(pairing, latest, "The note path " + note + " cannot be a one-line prompt");
+            }
+            CompletableFuture<WakeOutcome> typed;
+            try {
+                typed = watchedNotifier.wake(live.get(), pointer);
+            } catch (RuntimeException e) {
+                typed = CompletableFuture.completedFuture(new WakeOutcome.Failed(Optional.empty(), String.valueOf(e)));
+            }
+            Optional<WakeOutcome> outcome = await(typed, WAKE_WAIT);
+            if (delivered(outcome)) {
+                resolve(store, open.stream().map(Escalation::id).toList());
+                LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId() + ": "
+                        + open.size() + " escalation(s) handed to the watched session");
+                return new EscalationHandoff.Delivered(open.size());
+            }
+            if (failed(outcome)) {
+                return handoffFailed(pairing, latest, ((WakeOutcome.Failed) outcome.get()).message());
+            }
+            LOG.log(Level.DEBUG, () -> "The watched session " + pairing.watchedId() + " is not idle at its prompt; "
+                    + open.size() + " escalation(s) wait");
+            return new EscalationHandoff.Waiting();
+        } finally {
+            escalationLock.unlock();
+        }
+    }
+
+    /** Marks {@code ids} resolved (returning their pairings to WATCHING) and publishes the change. */
+    private void resolve(ApplicationStateStore store, List<UUID> ids) {
+        AtomicBoolean changed = new AtomicBoolean();
+        store.update(state -> {
+            ApplicationState updated = BabysitStateTransforms.withEscalationsResolved(state, ids);
+            changed.set(updated != state);
+            return updated;
+        });
+        handoffFailureLogged.removeAll(ids);
+        if (changed.get()) {
+            publish.run();
+        }
+    }
+
+    /** A failed hand-off, logged at WARNING once per latest escalation; every tick retries it. */
+    private EscalationHandoff handoffFailed(BabysitPairing pairing, Escalation latest, String message) {
+        if (handoffFailureLogged.add(latest.id())) {
+            LOG.log(Level.WARNING, "The escalation for PR #" + pairing.prNumber() + " could not be handed to "
+                    + pairing.watchedId() + " (" + message + "); retried every tick, and it stays on the session"
+                    + " for the human");
+        }
+        return new EscalationHandoff.Failed(message);
     }
 
     private void tickOne(ApplicationStateStore store, ApplicationState state, BabysitPairing pairing) {

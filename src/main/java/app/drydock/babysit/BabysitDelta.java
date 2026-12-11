@@ -397,9 +397,13 @@ public final class BabysitDelta {
         return Long.parseLong(newest, prefix.length(), newest.length() - ".md".length(), 10);
     }
 
-    /** Deletes every delta file of the pairing and its instructions file: the engagement has ended. Blocking. */
+    /**
+     * Deletes every delta file of the pairing, its escalation notes and its
+     * instructions file: the engagement has ended. Blocking.
+     */
     public static void deleteAll(Path baseDir, ManagedSessionId watchedId, int prNumber) throws IOException {
         prune(baseDir, watchedId, prNumber, 0);
+        BabysitEscalationNote.deleteAll(baseDir, watchedId, prNumber);
         Files.deleteIfExists(BabysitInstructions.fileFor(baseDir, watchedId, prNumber));
     }
 }

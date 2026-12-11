@@ -3,6 +3,7 @@ package app.drydock.intellij.session;
 import app.drydock.agent.api.AgentKind;
 import app.drydock.app.ApplicationStateStore;
 import app.drydock.babysit.BabysitDelta;
+import app.drydock.babysit.BabysitEscalationNote;
 import app.drydock.babysit.BabysitInstructions;
 import app.drydock.babysit.BabysitLocks;
 import app.drydock.babysit.BabysitPairing;
@@ -11,6 +12,7 @@ import app.drydock.babysit.BabysitStateTransforms;
 import app.drydock.babysit.BabysitWakePolicy;
 import app.drydock.babysit.BabysitWakePolicy.Decision;
 import app.drydock.babysit.BabysitWriteGuard.Verdict;
+import app.drydock.babysit.Escalation;
 import app.drydock.domain.AgentBinding;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
@@ -25,6 +27,7 @@ import app.drydock.git.PrMonitorRead.Mergeable;
 import app.drydock.git.PrMonitorRead.PrSnapshot;
 import app.drydock.git.PrMonitorRead.PrSnapshot.Snapshot;
 import app.drydock.git.PrMonitorRead.Review;
+import app.drydock.intellij.session.BabysitMonitorService.EscalationHandoff;
 import app.drydock.intellij.session.BabysitWaker.WakeOutcome;
 import app.drydock.state.JsonApplicationStateRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -39,6 +42,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -85,6 +89,10 @@ class BabysitMonitorServiceTest {
     private Verdict verdict = new Verdict.Allowed(HEAD);
     private Supplier<CompletableFuture<WakeOutcome>> wakeAnswer =
             () -> CompletableFuture.completedFuture(new WakeOutcome.Submitted());
+    /** The pointers typed into the WATCHED session: the escalation hand-offs. */
+    private final List<String> watchedPointers = new CopyOnWriteArrayList<>();
+    private Supplier<CompletableFuture<WakeOutcome>> watchedAnswer =
+            () -> CompletableFuture.completedFuture(new WakeOutcome.Submitted());
     private BabysitMonitorService monitor;
 
     @BeforeEach
@@ -130,6 +138,11 @@ class BabysitMonitorServiceTest {
                     pointers.add(pointer);
                     stateDuringWake.add(pairing().state());
                     return wakeAnswer.get();
+                },
+                (pairing, pointer) -> {
+                    assertTrue(BabysitWakePolicy.isWakePointer(pointer), pointer);
+                    watchedPointers.add(pointer);
+                    return watchedAnswer.get();
                 },
                 published::incrementAndGet, pairing -> forgottenBabysitters.add(pairing.babysitterId()),
                 now::get, firstTickMs, periodMs, 30_000, null);
@@ -474,6 +487,172 @@ class BabysitMonitorServiceTest {
         assertEquals(BabysitState.WATCHING, pairing().state());
     }
 
+    // ---- escalations go back to the watched session ----------------------------
+
+    private Escalation escalate(String message) {
+        Escalation escalation = new Escalation(UUID.randomUUID(), watched, babysitter, 42, message,
+                Instant.parse("2026-11-18T10:15:30Z"), false);
+        store.update(state -> BabysitStateTransforms.withEscalationAppended(state, escalation));
+        return escalation;
+    }
+
+    private List<Boolean> resolved() {
+        return store.state().escalations().stream().map(Escalation::resolved).toList();
+    }
+
+    @Test
+    void anOpenEscalationIsTypedIntoTheIdleWatchedSessionAndResolved() throws Exception {
+        Escalation first = escalate("The rebase needs a decision");
+        Escalation second = escalate("CI is red for real");
+        assertEquals(BabysitState.ESCALATED, pairing().state());
+        int before = published.get();
+
+        tickWith(open(Mergeable.MERGEABLE));
+
+        Path note = BabysitEscalationNote.fileFor(base, watched, 42, second.id());
+        assertEquals(List.of(BabysitEscalationNote.pointer(42, note)), watchedPointers,
+                "one pointer for the whole backlog, named for its newest escalation");
+        String text = Files.readString(note);
+        assertTrue(text.contains("> " + first.message()) && text.contains("> " + second.message()), text);
+        assertEquals(List.of(true, true), resolved());
+        assertEquals(BabysitState.WATCHING, pairing().state(), "nothing waits on anyone: it watches again");
+        assertTrue(published.get() > before, "the row and the strip repaint");
+        assertEquals(1, loggedContaining("2 escalation(s) handed to the watched session"));
+
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(1, watchedPointers.size(), "a resolved escalation is not typed again");
+    }
+
+    @Test
+    void aWatchedSessionThatIsNotIdleKeepsTheEscalationUntilItIs() {
+        escalate("The rebase needs a decision");
+        watchedAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(new EscalationHandoff.Waiting(), monitor.sendEscalationsOf(watched));
+
+        assertEquals(2, watchedPointers.size(), "asked each time, typed by neither");
+        assertEquals(List.of(false), resolved());
+        assertEquals(BabysitState.ESCALATED, pairing().state());
+
+        watchedAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Submitted());
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(List.of(true), resolved());
+        assertEquals(BabysitState.WATCHING, pairing().state());
+    }
+
+    @Test
+    void aFailingPullRequestReadDoesNotHoldAnEscalationBack() {
+        escalate("gh is down and CI is red");
+
+        tickWith(new PrSnapshot.Failed("gh exploded"));
+
+        assertEquals(1, watchedPointers.size());
+        assertEquals(List.of(true), resolved());
+    }
+
+    @Test
+    void aFailedHandOffIsLoggedOnceAndRetriedEveryTick() {
+        escalate("The rebase needs a decision");
+        watchedAnswer = () -> CompletableFuture.completedFuture(
+                new WakeOutcome.Failed(Optional.of(Decision.WAKE_VIA_SUBMIT), "the PTY is gone"));
+
+        tickWith(open(Mergeable.MERGEABLE));
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(new EscalationHandoff.Failed("the PTY is gone"), monitor.sendEscalationsOf(watched));
+
+        assertEquals(3, watchedPointers.size());
+        assertEquals(1, loggedContaining("could not be handed to"), "one WARNING per escalation, not per tick");
+        assertEquals(List.of(false), resolved());
+        assertEquals(BabysitState.ESCALATED, pairing().state());
+    }
+
+    @Test
+    void sendNowDeliversAtOnceAndAnswersNothingWhenNoneIsOpen() {
+        assertEquals(new EscalationHandoff.Nothing(), monitor.sendEscalationsOf(watched));
+        escalate("first");
+        escalate("second");
+
+        assertEquals(new EscalationHandoff.Delivered(2), monitor.sendEscalationsOf(watched));
+
+        assertEquals(1, watchedPointers.size());
+        assertEquals(List.of(true, true), resolved());
+        assertEquals(new EscalationHandoff.Nothing(), monitor.sendEscalationsOf(watched));
+        assertEquals(new EscalationHandoff.Nothing(), monitor.sendEscalationsOf(babysitter),
+                "the babysitter is nobody's watched session");
+        assertEquals(1, watchedPointers.size());
+    }
+
+    @Test
+    void aSuspendedEngagementsEscalationWaitsForItsResumeAndIsNotTyped() {
+        escalate("The rebase needs a decision");
+        store.update(state -> BabysitStateTransforms.withWatchedSuspended(state, watched));
+
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(new EscalationHandoff.Waiting(), monitor.sendEscalationsOf(watched));
+
+        assertEquals(List.of(), watchedPointers, "its watched agent is not running");
+        assertEquals(List.of(false), resolved());
+    }
+
+    @Test
+    void dismissingResolvesWithoutTypingAnything() {
+        escalate("first");
+        escalate("second");
+        int before = published.get();
+
+        assertEquals(2, monitor.dismissEscalationsOf(watched));
+
+        assertEquals(List.of(), watchedPointers);
+        assertEquals(List.of(true, true), resolved());
+        assertEquals(BabysitState.WATCHING, pairing().state());
+        assertTrue(published.get() > before);
+        assertEquals(0, monitor.dismissEscalationsOf(watched), "nothing left to dismiss");
+        tickWith(open(Mergeable.MERGEABLE));
+        assertEquals(List.of(), watchedPointers, "a dismissed escalation is never delivered");
+    }
+
+    @Test
+    void aFreshEscalationIsHandedOverWithoutWaitingForTheNextTick() throws Exception {
+        CountDownLatch typed = new CountDownLatch(1);
+        watchedAnswer = () -> {
+            typed.countDown();
+            return CompletableFuture.completedFuture(new WakeOutcome.Submitted());
+        };
+        escalate("The rebase needs a decision");
+
+        monitor.escalationRaised(watched);
+
+        assertTrue(typed.await(10, TimeUnit.SECONDS), "no tick ran: the raise itself dispatched the hand-off");
+        for (int i = 0; i < 200 && !resolved().equals(List.of(true)); i++) {
+            Thread.sleep(10);
+        }
+        assertEquals(List.of(true), resolved());
+    }
+
+    @Test
+    void anEscalatedMarkWithNoOpenEscalationBehindItIsClearedByTheNextTick() {
+        store.update(state -> BabysitStateTransforms.withPairingState(state, babysitter, BabysitState.ESCALATED));
+        int before = published.get();
+
+        tickWith(open(Mergeable.MERGEABLE));
+
+        assertEquals(BabysitState.WATCHING, pairing().state());
+        assertEquals(List.of(), watchedPointers, "there was nothing to hand over");
+        assertTrue(published.get() > before);
+    }
+
+    @Test
+    void anEndedEngagementTakesItsEscalationNotesWithIt() throws Exception {
+        escalate("The rebase needs a decision");
+        tickWith(open(Mergeable.MERGEABLE));
+        assertTrue(babysitFiles().stream().anyMatch(file -> file.getFileName().toString().contains("-escalation-")));
+
+        tickWith(pr(PrLifecycle.MERGED, HEAD, Mergeable.UNKNOWN));
+
+        assertEquals(List.of(), babysitFiles());
+    }
+
     @Test
     void anEscalationDuringTheWakeIsNotOverwrittenByTheRevert() {
         CompletableFuture<WakeOutcome> held = new CompletableFuture<>();
@@ -556,6 +735,7 @@ class BabysitMonitorServiceTest {
                 root -> Optional.empty(),
                 (pairing, branch, knownBase) -> CompletableFuture.completedFuture(verdict),
                 (pairing, pointer) -> wakeAnswer.get(),
+                (pairing, pointer) -> watchedAnswer.get(),
                 published::incrementAndGet, pairing -> {
                     forgottenBabysitters.add(pairing.babysitterId());
                     throw new IllegalStateException("no session service");
@@ -750,6 +930,7 @@ class BabysitMonitorServiceTest {
                 (pairing, branch, knownBase) -> CompletableFuture.completedFuture(verdict),
                 (pairing, pointer) -> CompletableFuture.completedFuture(
                         new WakeOutcome.Skipped(Decision.SKIP_BUSY)),
+                (pairing, pointer) -> watchedAnswer.get(),
                 published::incrementAndGet, pairing -> forgottenBabysitters.add(pairing.babysitterId()),
                 now::get, 1, 1, 30_000, null);
 

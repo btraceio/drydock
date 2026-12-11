@@ -51,7 +51,9 @@ import java.util.function.Supplier;
  * into the IDE side. Every blocking step (git, gh) runs on the plugin
  * executor; state reads are memory-only; the escalation
  * write is one pure {@link ApplicationStateStore#update} followed by {@link
- * DrydockSessionsListener#publishChanged()}.
+ * DrydockSessionsListener#publishChanged()}, after which the monitor is told
+ * to hand the escalation to the watched session ({@link
+ * BabysitMonitorService#escalationRaisedFor}).
  *
  * <p>What it relies on: the caller's PR comes from the session tree's own
  * join ({@link SessionPullRequestLookup}), or -- for a session with an
@@ -326,6 +328,8 @@ public final class PluginBabysitToolContext implements BabysitToolContext {
                         + " nothing was escalated.");
             }
             DrydockSessionsListener.publishChanged();
+            // Recorded; now on its way to the watched session's agent, without this call waiting for it.
+            BabysitMonitorService.escalationRaisedFor(escalation.watchedId());
             return new EscalateOutcome.Escalated(escalation);
         }, executor);
     }
