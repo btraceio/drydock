@@ -74,6 +74,10 @@ final class ReviewWorkbenchOutbox extends JPanel {
     static final String CHECKING = "Checking GitHub…";
     static final String NOTHING_FOR_PR = "Comments for the pull request appear here.";
     static final String NOTHING_FOR_SESSION = "Findings to fix appear here.";
+    /** A Pull request item's move to the Session lane. */
+    static final String TO_SESSION = "Fix in Session instead";
+    /** A Session item's move to the Pull request lane, in a pull request review. */
+    static final String TO_PR = "Post to PR instead";
     /** Whether the dock is open; per user. */
     static final String OPEN_KEY = "drydock.review.outbox.open";
     /** The open body's height, unscaled. */
@@ -102,6 +106,14 @@ final class ReviewWorkbenchOutbox extends JPanel {
 
         /** Shows the hunk an item's finding sits on. EDT. */
         default void showFinding(ReviewAnnotation finding) {
+        }
+
+        /**
+         * Moves an item to the Pull request lane ({@code toPr}) or the Session lane, in a pull
+         * request review; completes with the message to show, empty when none.
+         */
+        default CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+            return CompletableFuture.completedFuture(Optional.empty());
         }
     }
 
@@ -311,6 +323,13 @@ final class ReviewWorkbenchOutbox extends JPanel {
         top.add(source);
         top.add(severity);
         top.add(new ActionLink(place(finding), (ActionListener) e -> actions.showFinding(finding)));
+        // In a pull request review every item -- the reviewer's own comment included, which is
+        // born for the PR -- can change lanes: fixed by the session in place, or posted to the PR.
+        if (shown.prMode()) {
+            boolean toPr = !prTab;
+            top.add(new ActionLink(moveLabel(toPr),
+                    (ActionListener) e -> route((ActionLink) e.getSource(), finding, toPr)));
+        }
         JTextArea text = ReviewTypography.prose(ReviewTypography.Role.BODY);
         text.setText(finding.displayTitle() + (item.commented() ? " · " + COMMENTED : ""));
         JPanel card = new JPanel(new BorderLayout(0, JBUI.scale(4)));
@@ -405,6 +424,24 @@ final class ReviewWorkbenchOutbox extends JPanel {
         @Override public @NotNull ActionUpdateThread getActionUpdateThread() {
             return ActionUpdateThread.EDT;
         }
+    }
+
+    /** An item's lane move (pure): to the Pull request lane, or to the Session lane. */
+    static String moveLabel(boolean toPr) {
+        return toPr ? TO_PR : TO_SESSION;
+    }
+
+    /** Moves one item; its link is off until the store's change re-renders the lanes. EDT. */
+    private void route(ActionLink move, ReviewAnnotation finding, boolean toPr) {
+        move.setEnabled(false);
+        actions.route(finding, toPr).whenComplete((message, error) -> EventQueue.invokeLater(() -> {
+            move.setEnabled(true);
+            String text = error != null ? "Could not move it: " + ReviewTabProvider.rootMessage(error)
+                    : message == null ? "" : message.orElse("");
+            if (!text.isEmpty()) {
+                notice.setText(text);
+            }
+        }));
     }
 
     /** The PR lane's counts (pure): "2 comments to post", or "No comments to post". */

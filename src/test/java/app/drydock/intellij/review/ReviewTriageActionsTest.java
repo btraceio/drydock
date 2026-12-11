@@ -578,6 +578,29 @@ class ReviewTriageActionsTest {
     }
 
     @Test
+    void routeMovesAnAlreadyConfirmedFindingBetweenThePrAndTheSessionLane() {
+        // A reviewer's comment in a pull request review: born confirmed, meant for the PR.
+        store.upsert(finding("f1", Triage.CONFIRMED, true));
+        ReviewAnnotation.Key key = new ReviewAnnotation.Key("rs_a", "f1");
+
+        ReviewAnnotation toSession = await(actions.route(key, false)).orElseThrow();
+        assertEquals(Triage.CONFIRMED, toSession.triage());
+        assertFalse(toSession.postToPr(), "moved to the session lane");
+        assertTrue(ReviewTriageActions.forSession(toSession, true));
+        assertEquals(toSession, stored("f1"));
+
+        ReviewAnnotation toPr = await(actions.route(key, true)).orElseThrow();
+        assertTrue(toPr.postToPr(), "and back: confirm alone would not move an already-confirmed finding");
+        assertFalse(ReviewTriageActions.forSession(toPr, true));
+        assertEquals(toPr, stored("f1"));
+    }
+
+    @Test
+    void routeOfAGoneFindingIsEmpty() {
+        assertTrue(await(actions.route(new ReviewAnnotation.Key("rs_a", "nope"), false)).isEmpty());
+    }
+
+    @Test
     void aChallengeAppendsTheMessageThenAsksTheSessionToAnswerIt() {
         store.upsert(finding("f1", Triage.PROPOSED, false));
 

@@ -76,9 +76,21 @@ public final class ReviewTriageActions {
      * decision goes to the session lane, not to the pull request.
      */
     public CompletableFuture<Optional<ReviewAnnotation>> requestFix(ReviewAnnotation.Key key) {
+        return route(key, false);
+    }
+
+    /**
+     * Routes a finding to one lane of a pull request review, whatever lane it
+     * sits in now: triage CONFIRMED, with {@code postToPr} set to {@code toPr}
+     * -- the pull request when true, the session when false (exactly
+     * {@link #requestFix}). Unlike {@link #confirm}, an already-confirmed
+     * finding moves too: this is the human's explicit choice of lane, and a
+     * reviewer's own comment is born confirmed.
+     */
+    public CompletableFuture<Optional<ReviewAnnotation>> route(ReviewAnnotation.Key key, boolean toPr) {
         Objects.requireNonNull(key, "key");
         return onExecutor(() -> store.mutate(key, current ->
-                current.withTriage(Triage.CONFIRMED).withPostToPr(false)));
+                current.withTriage(Triage.CONFIRMED).withPostToPr(toPr)));
     }
 
     /** Dismisses a finding: triage DISMISSED, every other field untouched. */

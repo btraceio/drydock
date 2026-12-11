@@ -1825,6 +1825,13 @@ final class ReviewTabProvider {
             public void showFinding(ReviewAnnotation finding) {
                 provider.showLine(finding.file(), finding.startKey());
             }
+
+            @Override
+            public CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+                ReviewTriageActions actions = provider.triage;
+                return actions == null ? CompletableFuture.completedFuture(Optional.of(STILL_LOADING))
+                        : actions.route(finding.key(), toPr).thenApply(ReviewTabProvider::goneIfEmpty);
+            }
         });
         provider.attachWorkbenchView(outbox::render, parent);
         return Optional.of(outbox);
