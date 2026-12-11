@@ -32,6 +32,13 @@ plugin build (IntelliJ Platform Gradle Plugin 2.x): the headless core lives in
 `src/main/java` (the `core` source set, zero platform classpath), the IDE glue
 in `src/platform/java` (the `main` source set), tests in `src/test/java`.
 
+## Seeing a change in the running IDE
+
+Tests run headless. When a change has to be looked at -- layout, scrolling,
+an inlay, a divider -- run the sandbox IDE: [docs/SandboxIde.md](docs/SandboxIde.md)
+says how to start it, where its state lives, how to seed it with a project,
+a session and review data, and what an agent can and cannot drive in it.
+
 ## Blocking work is async, with progress indication
 
 Never run blocking operations on the IDE event dispatch thread (EDT). This
