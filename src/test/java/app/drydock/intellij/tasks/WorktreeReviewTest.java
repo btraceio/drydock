@@ -314,6 +314,30 @@ class WorktreeReviewTest {
                 WorktreeReview.existingAction(Optional.empty(), true, false), "no intent is the idle tree, never a Run");
     }
 
+    /**
+     * Ahead of the pasted-URL guard, a workbench rerun of a URL review reaches the running session as
+     * a Run or as the Sphinx command; the URL action itself, and a Sphinx rerun of a local review
+     * (which the later join path already sends), are left to the guard and the launch.
+     */
+    @Test
+    void aWorkbenchRerunOfAUrlReviewGoesAheadOfTheUrlGuard() {
+        ReviewIntent url = intent(ReviewIntent.Origin.PULL_REQUEST_URL).withTarget(new ReviewIntent.PullRequest(
+                PullRequestTarget.fromUrl("https://github.com/example/project/pull/123")));
+        ReviewIntent local = intent(ReviewIntent.Origin.WORKBENCH);
+
+        assertEquals(Optional.of(WorktreeReview.ExistingAction.RUN),
+                WorktreeReview.aheadOfUrlGuard(Optional.of(url), true, false));
+        assertEquals(Optional.of(WorktreeReview.ExistingAction.SUBMIT_SPHINX),
+                WorktreeReview.aheadOfUrlGuard(Optional.of(url), true, true));
+        assertEquals(Optional.empty(), WorktreeReview.aheadOfUrlGuard(Optional.of(url), false, true),
+                "the Review PR by URL action's Sphinx review still meets the guard");
+        assertEquals(Optional.empty(), WorktreeReview.aheadOfUrlGuard(Optional.of(url), false, false));
+        assertEquals(Optional.empty(), WorktreeReview.aheadOfUrlGuard(Optional.of(local), true, true));
+        assertEquals(Optional.of(WorktreeReview.ExistingAction.RUN),
+                WorktreeReview.aheadOfUrlGuard(Optional.of(local), true, false));
+        assertEquals(Optional.empty(), WorktreeReview.aheadOfUrlGuard(Optional.empty(), true, true));
+    }
+
     @Test
     void sourceNamesTheLocalChangesOrTheExplicitPullRequest() {
         ReviewIntent pr = intent(ReviewIntent.Origin.WORKBENCH).withTarget(new ReviewIntent.PullRequest(
