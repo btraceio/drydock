@@ -7,6 +7,30 @@ Parent specs: `2026-10-22-intellij-integrated-review-design.md` (P1–P6),
 `2026-10-22-intellij-review-tab-design.md` (P2), `2026-10-24-intellij-findings-triage-design.md` (P3),
 `2026-10-03-guided-review-tour-design.md`, `2026-08-22-review-navigation-design.md`.
 
+> **Amended 2026-12-11: there is no findings inbox.** The right pane (§7) repeated
+> what the navigator and the cards in the diff already showed, so it is gone. What it
+> carried now lives in the diff itself; §1, §3, §4 and §7 below are amended in place,
+> and the phase table (§10) is left as the record of how the work was built.
+>
+> - **Triage is on the finding's card in the diff.** An undecided finding offers
+>   **Confirm Post** (PR mode only: `confirm`, `postToPr = true`), **Confirm Fix**
+>   (`requestFix`, `postToPr = false`), **Won't fix** (`dismiss`) and **Challenge**; a
+>   decided one offers **Undo** and says where it stands: *To post*, *To fix*, *Posted*,
+>   *Sent*, *Won't fix*. A local review has no pull request, so it offers no Confirm Post.
+> - **A card is as tall as its content.** The inlay has no height cap and no scroll pane
+>   of its own: the mouse wheel over an editor scrolls the editor, never a pane nested in
+>   one of its inlays, so a capped card could not be read to its end. The card tells the
+>   inlay when its height changes (a reply, a re-wrap).
+> - **A new comment is composed in the diff.** The gutter "+" and "Comment on Selection"
+>   open `ReviewCommentComposer` as an inlay under the last selected line. It is the
+>   user's unsaved text, so a finding rebuild leaves it alone.
+> - **Findings about the whole change** have no line to sit under; their cards are on the
+>   finish screen, under "About the whole change".
+> - **The step writeup above the diff** shows one step — the first tour step that reaches
+>   the hunk — at the pane's full width (a single line break in a narrative is a soft
+>   break; a blank line separates paragraphs), and the divider between the writeup and
+>   the diff is a splitter (`drydock.review.flow.steps`) the user drags.
+
 ## 1. Goal
 
 One review surface, tied to an agent session, for either a PR or local changes:
@@ -14,7 +38,8 @@ One review surface, tied to an agent session, for either a PR or local changes:
 - left: **Sections / Files** navigator (agent sections in dependency order, file tree);
 - centre: the diff, as **real IDE editors** — Go to Declaration, Find Usages, Quick
   Documentation, Call Hierarchy, Find in Files all work from the code under review;
-- right: **findings inbox** (To triage / Outbox / Done; Dismiss, Challenge, Request fix, Post to PR);
+- in the diff: **finding cards** under their lines (Confirm Post, Confirm Fix, Won't fix,
+  Challenge, Undo) and the comment composer — *amended: originally a findings inbox on the right*;
 - bottom: **outbox** (PR pending review lane, session lane with one "Fixes land on" choice);
 - per-hunk **agent take** (what it does, alignment with the stated intent, red flags linked to findings);
 - resizable splitters between every pane.
@@ -83,7 +108,7 @@ Extra navigation affordances (glue, each small):
 ## 3. Surface and layout
 
 A **file editor tab** ("Drydock Review — PR #930"), not the tool window: the design needs
-width for three panes. Same pattern as `ReviewDiffEditor` today — one reusable virtual file
+width for its panes. Same pattern as `ReviewDiffEditor` today — one reusable virtual file
 per project + a `FileEditorProvider` — but the editor hosts the workbench component.
 
 ```
@@ -92,9 +117,10 @@ ReviewWorkbenchEditor (FileEditor)
 └── OnePixelSplitter vertical  key "drydock.review.outbox"
     ├── OnePixelSplitter horizontal  key "drydock.review.nav"
     │   ├── NavigatorPanel (Sections | Files)
-    │   └── OnePixelSplitter horizontal  key "drydock.review.inbox"
-    │       ├── CenterPanel (diff host)
-    │       └── InboxPanel
+    │   └── CenterPanel
+    │       └── OnePixelSplitter vertical  key "drydock.review.flow.steps"
+    │           ├── step writeup (the current step's narrative)
+    │           └── diff host (finding cards and the comment composer as inlays)
     └── OutboxPanel (PR lane | Session lane)
 ```
 
@@ -149,7 +175,8 @@ usable: it ships in the internal-visibility `diff.impl` module and is
 **Selection → comment.** Native text selection in the diff editors. A gutter "+" on
 hover and the context action "Comment on selection" convert the selection to line keys
 (inverse of `ReviewFindingPlacement`; port the app's `DiffLineSelection` same-hunk rule into
-core so PR comments stay GitHub-legal) and open the composer in the inbox.
+core so PR comments stay GitHub-legal) and open the composer as an inlay under the
+selection's last line (amended: originally in the inbox).
 
 **Unified vs side-by-side.** The canvas shows unified. Decision (S1): **side-by-side is
 the default**, because it is the only mode with IDE navigation. Its right editor is the
@@ -210,7 +237,11 @@ id, not an agent name.
   with a finding id are buttons that select the finding. A take whose digest no longer
   exists is dropped, never re-anchored (same rule as findings).
 
-## 7. Right: findings inbox
+## 7. Right: findings inbox (removed 2026-12-11)
+
+*Superseded by the amendment at the top: the pane, `InboxModel` and its tabs are gone.
+The actions in the second table below are the same `ReviewTriageActions` calls, now made
+from the finding's card in the diff; the text is kept as the original design.*
 
 A pure `InboxModel.snapshot(findings, scope, filter)` → tabs and cards. Mapping onto the
 existing model — no new statuses:

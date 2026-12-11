@@ -55,6 +55,20 @@ class ReviewTypographyTest {
         });
     }
 
+    @Test void theFullWidthPanelFillsWhatItIsGivenPastTheMeasure()
+            throws InvocationTargetException, InterruptedException {
+        onEdt(() -> {
+            JTextArea prose = ReviewTypography.prose(ReviewTypography.Role.BODY);
+            prose.setText("word ".repeat(200));
+            JComponent panel = ReviewTypography.fullWidth(prose);
+            int wide = ReviewTypography.measure() * 3;
+            panel.setSize(wide, 1000);
+            panel.doLayout();
+            assertEquals(wide, prose.getWidth(), "a wide pane is filled, not wrapped at 42 em");
+            assertEquals(1, panel.getMinimumSize().width, "and it still shrinks to its floor");
+        });
+    }
+
     // ---- restyle coverage ---------------------------------------------------
 
     @Test void restyleSkipsSelfRestylingSubtreesButCoversEverythingElse()

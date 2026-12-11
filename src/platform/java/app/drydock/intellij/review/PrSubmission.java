@@ -127,8 +127,8 @@ final class PrSubmission {
 
     /**
      * Records a posted review (the store's writer): the scope submitted, and
-     * every posted finding SENT with {@code postToPr} cleared, so it moves to
-     * the inbox's Done tab and no later hand-off sends it to the session as a
+     * every posted finding SENT with {@code postToPr} cleared, so its card says
+     * Posted and no later hand-off sends it to the session as a
      * fix. A finding whose wording was changed in the dialog gets the text
      * that reached GitHub as a reply ("As posted to the PR: …"), where the
      * reader and the agent's next round find it.

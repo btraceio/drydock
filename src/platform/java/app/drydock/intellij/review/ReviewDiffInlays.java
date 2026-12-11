@@ -160,6 +160,25 @@ public final class ReviewDiffInlays {
         void undo(ReviewAnnotation.Key key, FindingInlayCard card);
 
         void comment(ReviewAnnotation.Key key, FindingInlayCard card, String text);
+
+        /** Confirm Fix: confirmed for the session, never for the pull request. */
+        void requestFix(ReviewAnnotation.Key key, FindingInlayCard card);
+
+        /** Challenge: {@code text} is appended to the thread and the session is asked to answer it. */
+        void challenge(ReviewAnnotation.Key key, FindingInlayCard card, String text);
+    }
+
+    /**
+     * An open comment composer: the file it comments on, the line key its
+     * range ends on ({@code n12}, {@code o10}) — the composer sits under that
+     * line — and its component.
+     */
+    public record Composer(String path, String endKey, JComponent component) {
+        public Composer {
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(endKey, "endKey");
+            Objects.requireNonNull(component, "component");
+        }
     }
 
     /** The EDT queue the layer hops through; production is the application's invokeLater. */
@@ -182,6 +201,15 @@ public final class ReviewDiffInlays {
     private final CardFactory cards;
 
     private ViewerHost viewer;
+    /** The platform viewer behind {@link #viewer}, to answer {@link #shows}. */
+    private FrameDiffTool.DiffViewer shownViewer;
+    /**
+     * The open composer and its inlay. They outlive the finding rebuilds: a
+     * store change must not take the box a reviewer is typing in, so only a
+     * new viewer, a close or the layer's disposal releases the inlay.
+     */
+    private Composer composer;
+    private Owned composerInlay;
     private Decorations decorations;
     private final List<Owned> inlays = new ArrayList<>();
     private final List<Owned> marks = new ArrayList<>();
@@ -215,10 +243,12 @@ public final class ReviewDiffInlays {
             ReviewAnnotation.Key key = finding.key();
             FindingInlayCard[] card = new FindingInlayCard[1];
             FindingInlayCard.Callbacks callbacks = new FindingInlayCard.Callbacks() {
-                @Override public void confirm() { actions.confirm(key, card[0]); }
+                @Override public void confirmPost() { actions.confirm(key, card[0]); }
+                @Override public void confirmFix() { actions.requestFix(key, card[0]); }
                 @Override public void dismiss() { actions.dismiss(key, card[0]); }
                 @Override public void undo() { actions.undo(key, card[0]); }
                 @Override public void comment(String text) { actions.comment(key, card[0], text); }
+                @Override public void challenge(String text) { actions.challenge(key, card[0], text); }
             };
             card[0] = new FindingInlayCard(finding, driftHint, clock, callbacks);
             return card[0];
@@ -239,10 +269,12 @@ public final class ReviewDiffInlays {
         }
         ViewerHost host = hosts.host(viewer);
         releaseDecorations();
+        releaseComposerInlay(); // it sat in the previous viewer's editor
         if (disposed) {
             return;
         }
         this.viewer = host;
+        this.shownViewer = host == null ? null : viewer;
         if (host == null) {
             return; // no editor lines to address (binary, unknown viewer)
         }
@@ -250,9 +282,85 @@ public final class ReviewDiffInlays {
         // that follows on the EDT then finds it stale and draws nothing.
         host.onStale(() -> edt.invokeLater(this::rebuildRequested));
         if (host.rediffPending()) {
-            host.onAfterRediff(this::decorateNow);
+            host.onAfterRediff(() -> {
+                decorateNow();
+                placeComposer();
+            });
         } else {
             decorateNow();
+            placeComposer();
+        }
+    }
+
+    /** Whether {@code candidate} is the viewer this layer decorates now. EDT. */
+    public boolean shows(FrameDiffTool.DiffViewer candidate) {
+        requireEdt();
+        return candidate != null && candidate == shownViewer;
+    }
+
+    /**
+     * Opens {@code next} under the line its range ends on, replacing any
+     * open composer. It stays through finding rebuilds and follows a viewer
+     * switch (unified to side by side); nothing is drawn while the viewer
+     * shows another file or stale text. EDT.
+     */
+    public void openComposer(Composer next) {
+        requireEdt();
+        if (disposed) {
+            return;
+        }
+        releaseComposerInlay();
+        composer = Objects.requireNonNull(next, "next");
+        placeComposer();
+    }
+
+    /** Closes the open composer, if any. EDT. */
+    public void closeComposer() {
+        requireEdt();
+        composer = null;
+        releaseComposerInlay();
+    }
+
+    /** The open composer, if any. */
+    public Optional<Composer> composer() {
+        return Optional.ofNullable(composer);
+    }
+
+    /** Places the open composer in the live viewer, unless it already sits there. */
+    private void placeComposer() {
+        if (!EventQueue.isDispatchThread()) {
+            edt.invokeLater(this::placeComposer);
+            return;
+        }
+        Composer open = composer;
+        ViewerHost host = viewer;
+        if (disposed || open == null || host == null || composerInlay != null || host.stale()
+                || !host.requestPath().map(open.path()::equals).orElse(false)) {
+            return;
+        }
+        ReviewDiffRequests.ScrollTarget target;
+        try {
+            target = ReviewDiffRequests.scrollTarget(open.endKey());
+        } catch (IllegalArgumentException e) {
+            return; // not a line key: no line to sit under
+        }
+        int line = host.oneSideLine(target.side(), target.line());
+        EditorHost editor = host.editorOn(target.side());
+        if (editor == null || line < 0 || line >= editor.lineCount()) {
+            return;
+        }
+        composerInlay = editor.insertCardAfter(line, open.component());
+    }
+
+    private void releaseComposerInlay() {
+        Owned inlay = composerInlay;
+        composerInlay = null;
+        if (inlay != null) {
+            try {
+                inlay.release();
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "Releasing the review comment composer failed", e);
+            }
         }
     }
 
@@ -280,8 +388,11 @@ public final class ReviewDiffInlays {
         requireEdt(); // releases Swing-owned decorations: an off-EDT dispose would race the EDT mutations
         disposed = true;
         releaseDecorations();
+        releaseComposerInlay();
+        composer = null;
         decorations = null;
         viewer = null;
+        shownViewer = null;
     }
 
     // ---- the rebuild --------------------------------------------------------
@@ -511,8 +622,7 @@ public final class ReviewDiffInlays {
                 // inset, so the card reads as belonging to that code.
                 int indent = indentWidth(editor, line);
                 card.setBorder(JBUI.Borders.empty(4, indent + 4, 4, 12));
-                FindingInlayContainer container = new FindingInlayContainer(card,
-                        () -> textWidth(editor), () -> heightCap(editor));
+                FindingInlayContainer container = new FindingInlayContainer(card, () -> textWidth(editor));
                 Inlay<?> inlay = EditorComponentInlaysUtilKt.insertComponentAfter(
                         editor, line, container, 0, NO_GUTTER_RENDERER);
                 if (inlay == null) {
@@ -524,6 +634,13 @@ public final class ReviewDiffInlays {
                     disposeCard(card);
                     return () -> { };
                 }
+                // The card growing or shrinking on its own (a reply, a re-wrap at the
+                // width the layout really gave it) must re-measure the inlay too.
+                container.onSizeChange(() -> {
+                    if (inlay.isValid()) {
+                        inlay.update();
+                    }
+                });
                 // The editor resizing — or first showing, which is how a
                 // decoration attached before the diff tab was laid out
                 // recovers its real width — must re-measure the inlay: the
@@ -630,24 +747,13 @@ public final class ReviewDiffInlays {
 
     /**
      * The width the card wraps at: the diff editor's viewport width, minus a
-     * little for the vertical scrollbar the card's own scrolling may raise.
+     * little so the card's border clears the editor's own vertical scrollbar.
      * Zero before the editor is laid out — the container falls back to the
      * card's own preferred size until the first resize fires.
      */
     private static int textWidth(EditorEx editor) {
         int viewport = editor.getScrollPane().getViewport().getWidth();
         return Math.max(0, viewport - 16);
-    }
-
-    /**
-     * The height cap the card scrolls beyond: most of the editor's viewport,
-     * floored at a few text lines so a tiny viewport still shows something
-     * readable.
-     */
-    private static int heightCap(EditorEx editor) {
-        int lineHeight = editor.getLineHeight();
-        int cap = (int) (editor.getScrollPane().getViewport().getHeight() * 0.6);
-        return Math.max(cap, lineHeight * 4);
     }
 
     /** The severity gutter mark: its icon, and the finding's title as the tooltip. */

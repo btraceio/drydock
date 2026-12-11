@@ -117,13 +117,12 @@ class FindingInlayCardTest {
         final List<Boolean> progressAtCall = new ArrayList<>();
         FindingInlayCard card;
 
-        @Override public void confirm() { record("confirm"); }
+        @Override public void confirmPost() { record("confirmPost"); }
+        @Override public void confirmFix() { record("confirmFix"); }
         @Override public void dismiss() { record("dismiss"); }
         @Override public void undo() { record("undo"); }
         @Override public void comment(String text) { record("comment:" + text); }
-        @Override public void requestFix() { record("requestFix"); }
         @Override public void challenge(String text) { record("challenge:" + text); }
-        @Override public void showInDiff() { record("showInDiff"); }
 
         void record(String what) {
             calls.add(what);
@@ -132,66 +131,49 @@ class FindingInlayCardTest {
         }
     }
 
-    private static FindingInlayCard inboxCard(ReviewAnnotation finding, Recording owner) {
-        FindingInlayCard[] out = new FindingInlayCard[1];
-        onEdt(() -> out[0] = new FindingInlayCard(finding, Optional.empty(), clock(), owner,
-                FindingInlayCard.Surface.INBOX));
-        owner.card = out[0];
-        return out[0];
+    /** A card of a pull request review: Confirm Post is offered beside Confirm Fix. */
+    private static FindingInlayCard prCard(ReviewAnnotation finding, Recording owner) {
+        FindingInlayCard card = card(finding, owner);
+        onEdt(() -> card.setPullRequestReview(true));
+        return card;
     }
 
-    // ---- actions per surface (workbench inbox) --------------------------------
+    // ---- the actions a card offers --------------------------------------------
 
     @Test
-    void theActionsFollowTheSurfaceAndTheTriage() {
+    void theActionsFollowTheTriageAndWhetherThereIsAPullRequest() {
         ReviewAnnotation proposed = finding(Triage.PROPOSED, AnnotationStatus.OPEN);
         ReviewAnnotation decided = finding(Triage.CONFIRMED, AnnotationStatus.OPEN);
-        assertEquals(List.of(FindingInlayCard.Action.CONFIRM, FindingInlayCard.Action.DISMISS),
-                FindingInlayCard.actionsFor(proposed, FindingInlayCard.Surface.INLAY));
-        assertEquals(List.of(FindingInlayCard.Action.UNDO),
-                FindingInlayCard.actionsFor(decided, FindingInlayCard.Surface.INLAY));
-        assertEquals(List.of(FindingInlayCard.Action.REQUEST_FIX, FindingInlayCard.Action.DISMISS,
-                        FindingInlayCard.Action.CHALLENGE, FindingInlayCard.Action.SHOW_IN_DIFF),
-                FindingInlayCard.actionsFor(proposed, FindingInlayCard.Surface.INBOX));
-        assertEquals(List.of(FindingInlayCard.Action.UNDO, FindingInlayCard.Action.SHOW_IN_DIFF),
-                FindingInlayCard.actionsFor(decided, FindingInlayCard.Surface.INBOX));
-        assertEquals(List.of(FindingInlayCard.Action.POST_TO_PR, FindingInlayCard.Action.REQUEST_FIX,
-                        FindingInlayCard.Action.DISMISS, FindingInlayCard.Action.CHALLENGE,
-                        FindingInlayCard.Action.SHOW_IN_DIFF),
-                FindingInlayCard.actionsFor(proposed, FindingInlayCard.Surface.PR_INBOX),
-                "a pull request review's inbox can post a finding to the PR");
-        assertEquals(List.of(FindingInlayCard.Action.UNDO, FindingInlayCard.Action.SHOW_IN_DIFF),
-                FindingInlayCard.actionsFor(decided, FindingInlayCard.Surface.PR_INBOX));
-    }
-
-    @Test
-    void aWholeChangeFindingOffersNoShowInDiff() {
-        ReviewAnnotation whole = ReviewAnnotation.human("s1", "", "", "",
-                new ReviewAnnotation.Message("Claude", Instant.EPOCH, "No test.")).withTriage(Triage.PROPOSED);
-        assertEquals(List.of(FindingInlayCard.Action.POST_TO_PR, FindingInlayCard.Action.REQUEST_FIX,
+        assertEquals(List.of(FindingInlayCard.Action.CONFIRM_FIX, FindingInlayCard.Action.DISMISS,
+                        FindingInlayCard.Action.CHALLENGE),
+                FindingInlayCard.actionsFor(proposed, false), "a local review has only the session to fix it");
+        assertEquals(List.of(FindingInlayCard.Action.CONFIRM_POST, FindingInlayCard.Action.CONFIRM_FIX,
                         FindingInlayCard.Action.DISMISS, FindingInlayCard.Action.CHALLENGE),
-                FindingInlayCard.actionsFor(whole, FindingInlayCard.Surface.PR_INBOX));
-        assertEquals(List.of(FindingInlayCard.Action.UNDO),
-                FindingInlayCard.actionsFor(whole.withTriage(Triage.CONFIRMED), FindingInlayCard.Surface.INBOX));
+                FindingInlayCard.actionsFor(proposed, true), "a pull request review can post it or have it fixed");
+        assertEquals(List.of(FindingInlayCard.Action.UNDO), FindingInlayCard.actionsFor(decided, false));
+        assertEquals(List.of(FindingInlayCard.Action.UNDO), FindingInlayCard.actionsFor(decided, true));
     }
 
     @Test
-    void anInboxCardOffersRequestFixDismissChallengeAndShowInDiff() {
+    void aPullRequestCardOffersBothWaysToConfirm() {
         Recording owner = new Recording();
-        FindingInlayCard card = inboxCard(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
+        FindingInlayCard card = prCard(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
 
         onEdt(() -> {
-            assertEquals(List.of("Request fix", "Won't fix", "Challenge", "Show in diff"), buttonTexts(card));
-            button(card, "Request fix").doClick();
+            assertEquals(List.of("Confirm Post", "Confirm Fix", "Won't fix", "Challenge"), buttonTexts(card));
+            button(card, "Confirm Post").doClick();
         });
-        assertEquals(List.of("requestFix"), owner.calls);
+        assertEquals(List.of("confirmPost"), owner.calls);
         assertTrue(owner.busyAtCall.get(0), "a store change: the card is busy until its owner completes it");
+        onEdt(card::complete);
+        onEdt(() -> button(card, "Confirm Fix").doClick());
+        assertEquals(List.of("confirmPost", "confirmFix"), owner.calls);
     }
 
     @Test
     void challengeSendsTheCommentFieldAndAsksForAQuestionWhenItIsEmpty() {
         Recording owner = new Recording();
-        FindingInlayCard card = inboxCard(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
+        FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
 
         onEdt(() -> button(card, "Challenge").doClick());
         assertTrue(owner.calls.isEmpty(), "no question, nothing sent");
@@ -203,60 +185,34 @@ class FindingInlayCardTest {
         assertEquals(List.of("challenge:Is it really leaking?"), owner.calls);
     }
 
-    @Test
-    void showInDiffNeitherWritesNorWaits() {
-        Recording owner = new Recording();
-        FindingInlayCard card = inboxCard(finding(Triage.CONFIRMED, AnnotationStatus.OPEN), owner);
-
-        onEdt(() -> button(card, "Show in diff").doClick());
-        assertEquals(List.of("showInDiff"), owner.calls);
-        assertFalse(owner.busyAtCall.get(0), "navigation leaves the card usable");
-    }
-
-    @Test
-    void anInlayCardNeverFiresAnInboxAction() {
-        FindingInlayCard.Callbacks inlayOnly = new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
-            @Override public void dismiss() { }
-            @Override public void undo() { }
-            @Override public void comment(String text) { }
-        };
-        assertThrows(IllegalStateException.class, inlayOnly::requestFix);
-        assertThrows(IllegalStateException.class, () -> inlayOnly.challenge("x"));
-        assertThrows(IllegalStateException.class, inlayOnly::showInDiff);
-    }
-
     // ---- component state matrix ----------------------------------------------
 
     @Test
-    void proposedShowsAgreeAndWontFixByDefault() {
+    void proposedShowsConfirmFixWontFixAndChallengeWithoutAPullRequest() {
         FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), new Recording());
 
         onEdt(() -> {
-            assertEquals(List.of("Agree", "Won't fix"), buttonTexts(card));
-            assertTrue(button(card, "Agree").isEnabled());
+            assertEquals(List.of("Confirm Fix", "Won't fix", "Challenge"), buttonTexts(card));
+            assertTrue(button(card, "Confirm Fix").isEnabled());
             assertFalse(card.stateVisible());
         });
     }
 
-    /** A review with a pull request to post to confirms findings into it: the labels name that meaning. */
+    /** A confirmed finding says which lane it waits in; without a pull request there is only the session's. */
     @Test
-    void aPullRequestReviewConfirmsInsteadOfAgrees() {
-        FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), new Recording());
+    void theStateTagNamesTheLaneAConfirmedFindingWaitsIn() {
+        ReviewAnnotation toPost = finding(Triage.CONFIRMED, AnnotationStatus.OPEN).withPostToPr(true);
+        ReviewAnnotation toFix = finding(Triage.CONFIRMED, AnnotationStatus.OPEN).withPostToPr(false);
 
-        onEdt(() -> card.setTriageLabels("Confirm", "Dismiss"));
+        FindingInlayCard posting = prCard(toPost, new Recording());
+        FindingInlayCard fixing = prCard(toFix, new Recording());
+        FindingInlayCard local = card(toPost, new Recording());
 
-        onEdt(() -> assertEquals(List.of("Confirm", "Dismiss"), buttonTexts(card)));
-    }
-
-    /** The state tag names the decision in the scope's own words: a confirmed PR finding reads "Confirmed". */
-    @Test
-    void theStateTagFollowsTheTriageVerb() {
-        FindingInlayCard card = card(finding(Triage.CONFIRMED, AnnotationStatus.OPEN), new Recording());
-
-        onEdt(() -> card.setTriageLabels("Confirm", "Dismiss"));
-
-        onEdt(() -> assertEquals("Confirmed", card.stateText()));
+        onEdt(() -> {
+            assertEquals("To post", posting.stateText());
+            assertEquals("To fix", fixing.stateText());
+            assertEquals("To fix", local.stateText(), "no pull request to post to");
+        });
     }
 
     @Test
@@ -267,7 +223,7 @@ class FindingInlayCardTest {
         onEdt(() -> {
             assertEquals(List.of("Undo"), buttonTexts(confirmed));
             assertTrue(confirmed.stateVisible());
-            assertEquals("Agreed", confirmed.stateText());
+            assertEquals("To fix", confirmed.stateText());
             assertEquals(List.of("Undo"), buttonTexts(dismissed));
             assertEquals("Won't fix", dismissed.stateText());
         });
@@ -282,7 +238,7 @@ class FindingInlayCardTest {
             assertEquals("Sent", card.stateText());
             // no invented reply: the thread shows exactly the finding's own messages
             assertEquals(List.of(FIRST_MESSAGE), card.threadLines());
-            assertEquals(List.of("Agree", "Won't fix"), buttonTexts(card));
+            assertEquals(List.of("Confirm Fix", "Won't fix", "Challenge"), buttonTexts(card));
         });
     }
 
@@ -330,15 +286,15 @@ class FindingInlayCardTest {
         Recording owner = new Recording();
         FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
 
-        onEdt(() -> button(card, "Agree").doClick());
+        onEdt(() -> button(card, "Confirm Fix").doClick());
 
-        assertEquals(List.of("confirm"), owner.calls);
+        assertEquals(List.of("confirmFix"), owner.calls);
         assertEquals(List.of(true), owner.busyAtCall, "the callback must see the card already busy");
         assertEquals(List.of(true), owner.progressAtCall, "progress must show before the callback runs");
         onEdt(() -> {
             assertTrue(card.isBusy());
             assertTrue(card.progressVisible());
-            assertFalse(button(card, "Agree").isEnabled());
+            assertFalse(button(card, "Confirm Fix").isEnabled());
             assertFalse(commentField(card).isEnabled());
         });
 
@@ -346,12 +302,12 @@ class FindingInlayCardTest {
         onEdt(() -> {
             assertFalse(card.isBusy());
             assertFalse(card.progressVisible());
-            assertTrue(button(card, "Agree").isEnabled());
+            assertTrue(button(card, "Confirm Fix").isEnabled());
             assertTrue(commentField(card).isEnabled());
         });
 
         onEdt(card::complete); // idempotent: a second completion changes nothing
-        onEdt(() -> assertTrue(button(card, "Agree").isEnabled()));
+        onEdt(() -> assertTrue(button(card, "Confirm Fix").isEnabled()));
     }
 
     @Test
@@ -389,8 +345,8 @@ class FindingInlayCardTest {
     @Test
     void aSyncThrowingCallbackRestoresTheCardAndPropagates() {
         Recording owner = new Recording() {
-            @Override public void confirm() {
-                record("confirm");
+            @Override public void confirmFix() {
+                record("confirmFix");
                 throw new IllegalStateException("sync boom");
             }
         };
@@ -399,7 +355,7 @@ class FindingInlayCardTest {
         IllegalStateException[] thrown = new IllegalStateException[1];
         onEdt(() -> {
             try {
-                button(card, "Agree").doClick();
+                button(card, "Confirm Fix").doClick();
             } catch (IllegalStateException e) {
                 thrown[0] = e;
             }
@@ -407,12 +363,12 @@ class FindingInlayCardTest {
 
         assertNotNull(thrown[0], "the synchronous throw must propagate, never be swallowed");
         assertEquals("sync boom", thrown[0].getMessage());
-        assertEquals(List.of("confirm"), owner.calls);
+        assertEquals(List.of("confirmFix"), owner.calls);
         assertEquals(List.of(true), owner.busyAtCall, "the callback still sees the card already busy");
         onEdt(() -> {
             assertFalse(card.isBusy(), "no async owner exists to call complete(), so the card must restore itself");
             assertFalse(card.progressVisible());
-            assertTrue(button(card, "Agree").isEnabled());
+            assertTrue(button(card, "Confirm Fix").isEnabled());
             assertTrue(commentField(card).isEnabled());
         });
     }
@@ -435,23 +391,23 @@ class FindingInlayCardTest {
     void disposalRemovesProgressAndALateCompletionChangesNothing() {
         Recording owner = new Recording();
         FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
-        onEdt(() -> button(card, "Agree").doClick());
+        onEdt(() -> button(card, "Confirm Fix").doClick());
         onEdt(() -> assertTrue(card.progressVisible()));
 
         onEdt(card::dispose);
 
         onEdt(() -> {
-            assertEquals(List.of("confirm"), owner.calls);
+            assertEquals(List.of("confirmFix"), owner.calls);
             assertFalse(card.isBusy());
             assertFalse(card.progressVisible());
-            assertFalse(button(card, "Agree").isEnabled());
+            assertFalse(button(card, "Confirm Fix").isEnabled());
             assertFalse(commentField(card).isEnabled());
         });
 
         onEdt(card::complete); // the async work finished after the inlay went away
         onEdt(() -> {
             assertFalse(card.progressVisible());
-            assertFalse(button(card, "Agree").isEnabled());
+            assertFalse(button(card, "Confirm Fix").isEnabled());
             assertFalse(commentField(card).isEnabled());
         });
     }
@@ -460,7 +416,7 @@ class FindingInlayCardTest {
     void updateRebuildsStateThreadAndActionsWithoutLosingTheBusyContract() {
         Recording owner = new Recording();
         FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), owner);
-        onEdt(() -> button(card, "Agree").doClick());
+        onEdt(() -> button(card, "Confirm Fix").doClick());
 
         ReviewAnnotation next = finding(Triage.CONFIRMED, AnnotationStatus.SENT)
                 .withReply(new ReviewAnnotation.Message("You", NOW, "on it"));
@@ -468,7 +424,7 @@ class FindingInlayCardTest {
         onEdt(() -> card.update(next));
 
         onEdt(() -> {
-            assertEquals("Agreed · Sent", card.stateText());
+            assertEquals("Sent", card.stateText());
             assertEquals(List.of("Undo"), buttonTexts(card));
             assertEquals(List.of(FIRST_MESSAGE, "You · now: on it"), card.threadLines());
             assertTrue(card.isBusy(), "a rebuild during an in-flight action keeps the card busy");
@@ -617,7 +573,7 @@ class FindingInlayCardTest {
         FindingInlayCard card = card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), new Recording());
 
         onEdt(() -> {
-            JButton agree = button(card, "Agree");
+            JButton agree = button(card, "Confirm Fix");
             assertTrue(agree instanceof com.intellij.ui.components.ActionLink, "triage actions are links");
             java.awt.Container row = agree.getParent();
             assertTrue(row.getLayout() instanceof java.awt.FlowLayout flow

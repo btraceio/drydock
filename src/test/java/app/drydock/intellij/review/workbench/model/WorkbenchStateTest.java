@@ -27,8 +27,7 @@ class WorkbenchStateTest {
     @Test
     void allShowsTheWholeReview() {
         WorkbenchState state = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, REVIEW,
-                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT);
+                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of());
         assertSame(REVIEW, state.files());
         assertEquals("0 / 2 reviewed", state.progressText());
     }
@@ -36,28 +35,28 @@ class WorkbenchStateTest {
     @Test
     void withFindingsShowsTheirFilesAndKeepsTheSelectedOne() {
         WorkbenchState filtered = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, REVIEW,
-                WorkbenchState.Filter.WITH_FINDINGS, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT);
+                WorkbenchState.Filter.WITH_FINDINGS, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of());
         assertEquals(List.of("a.txt"), paths(filtered));
 
         WorkbenchState selected = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, REVIEW,
-                WorkbenchState.Filter.WITH_FINDINGS, Optional.of("b.txt"), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT);
+                WorkbenchState.Filter.WITH_FINDINGS, Optional.of("b.txt"), WorkbenchState.View.CHANGES_ONLY, List.of());
         assertEquals(List.of("a.txt", "b.txt"), paths(selected));
         assertEquals("0 / 2 reviewed", selected.progressText(), "the header counts the whole review");
     }
 
     @Test
-    void theInboxListsTheFullFindingListUnderItsChoiceFollowingTheSelectedFile() {
-        ReviewAnnotation dismissed = finding("a.txt").withTriage(Triage.DISMISSED);
+    void theStateKeepsTheFindingsAboutTheWholeChangeWhateverTheirTriage() {
+        ReviewAnnotation whole = ReviewAnnotation.human("s1", "", "", "",
+                new ReviewAnnotation.Message("Claude", Instant.EPOCH, "No test covers this."));
+        ReviewAnnotation dismissedWhole = ReviewAnnotation.human("s1", "", "", "",
+                new ReviewAnnotation.Message("Claude", Instant.EPOCH, "Split the change.")).withTriage(Triage.DISMISSED);
         WorkbenchState state = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, REVIEW,
                 WorkbenchState.Filter.ALL, Optional.of("a.txt"), WorkbenchState.View.CHANGES_ONLY,
-                List.of(dismissed, finding("b.txt")),
-                new WorkbenchState.InboxChoice(InboxModel.Tab.DONE, InboxModel.Scope.FILE));
+                List.of(whole, finding("b.txt"), dismissedWhole));
 
-        assertEquals(List.of(dismissed), state.inbox().cards().stream().map(InboxModel.Card::finding).toList(),
-                "dismissed findings, which the file rows drop, are the Done tab's");
-        assertEquals(0, state.inbox().count(InboxModel.Tab.TO_TRIAGE), "b.txt is outside the file scope");
+        assertEquals(2, state.wholeChange().size(), "a finding on a file's lines has its card in the diff");
+        assertEquals(java.util.Set.of(whole, dismissedWhole), java.util.Set.copyOf(state.wholeChange()),
+                "a dismissed one stays, so its Undo stays reachable");
     }
 
     private static SectionsModel.Snapshot sections(SectionsModel.Source source) {
@@ -67,7 +66,7 @@ class WorkbenchStateTest {
 
     private static WorkbenchState withSections(SectionsModel.Snapshot sections, WorkbenchState.SectionsChoice choice) {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, REVIEW, WorkbenchState.Filter.ALL,
-                Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
+                Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
                 sections, choice);
     }
 

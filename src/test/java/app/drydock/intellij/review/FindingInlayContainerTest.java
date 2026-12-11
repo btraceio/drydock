@@ -23,42 +23,61 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The inlay container's geometry over suppliers (no editor): the card is
- * forced to the live text width — re-applied on every editor resize — and
- * the reserved height is capped, so a long card scrolls instead of
- * stretching the inlay past the viewport.
+ * The inlay container's geometry over a width supplier (no editor): the
+ * card is forced to the live text width — re-applied on every editor resize
+ * — and the inlay reserves the card's whole height, so the diff's own
+ * scrolling reaches all of a long finding.
  */
 class FindingInlayContainerTest {
 
     private static final Instant NOW = Instant.parse("2026-10-25T12:00:00Z");
 
     @Test
-    void theContainerForcesTheCardToTheLiveTextWidthAndCapsTheHeight() throws Exception {
+    void theContainerForcesTheCardToTheLiveTextWidthAndReservesItsWholeHeight() throws Exception {
         AtomicInteger width = new AtomicInteger(500);
-        AtomicInteger cap = new AtomicInteger(120);
         AtomicReference<FindingInlayCard> card = new AtomicReference<>();
 
         onEdt(() -> card.set(new FindingInlayCard(finding(), Optional.empty(),
                 Clock.fixed(NOW, java.time.ZoneOffset.UTC), noopCallbacks())));
 
         onEdt(() -> {
-            FindingInlayContainer container = new FindingInlayContainer(card.get(),
-                    width::get, cap::get);
+            FindingInlayContainer container = new FindingInlayContainer(card.get(), width::get);
 
             Dimension preferred = container.getPreferredSize();
             assertEquals(500, preferred.width, "the inlay is the editor text width, live");
-            assertTrue(preferred.height <= 120,
-                    "the card's height is capped at the supplier's maximum: " + preferred.height);
+            assertEquals(card.get().getPreferredSize().height, preferred.height,
+                    "the whole card: nothing is cut off behind a scroll pane of the inlay's own");
 
-            width.set(700);
+            layOut(container); // as the editor does: only a laid-out tree passes an invalidation up
+            width.set(250);
             container.editorResized();
-            assertEquals(700, container.getPreferredSize().width, "a resize re-applies the new width");
+            assertEquals(250, container.getPreferredSize().width, "a resize re-applies the new width");
+            assertTrue(container.getPreferredSize().height > preferred.height,
+                    "narrower, the text wraps to more lines and the inlay grows with it");
         });
         // The card was told the width minus the container's margin, so its
         // text blocks wrap at the width they will actually be laid out at —
         // a long title never reports the unwrapped single-line width.
-        onEdt(() -> assertTrue(card.get().getPreferredSize().width <= 700,
+        onEdt(() -> assertTrue(card.get().getPreferredSize().width <= 250,
                 "the card wraps at the assigned width, never the unwrapped width"));
+    }
+
+    @Test
+    void aCardThatChangesHeightTellsTheOwnerOnce() throws Exception {
+        AtomicInteger width = new AtomicInteger(500);
+        AtomicInteger told = new AtomicInteger();
+        AtomicReference<FindingInlayCard> card = new AtomicReference<>();
+        onEdt(() -> {
+            card.set(new FindingInlayCard(finding(), Optional.empty(),
+                    Clock.fixed(NOW, java.time.ZoneOffset.UTC), noopCallbacks()));
+            FindingInlayContainer container = new FindingInlayContainer(card.get(), width::get);
+            layOut(container);
+            container.onSizeChange(told::incrementAndGet);
+            // A reply arrives: the card re-renders taller, invalidating more than once.
+            card.get().update(finding().withReply(new ReviewAnnotation.Message("You", NOW, "Why here?")));
+        });
+        onEdt(() -> { }); // the coalesced check ran behind the update
+        assertEquals(1, told.get(), "one report for the burst of invalidations");
     }
 
     // ---- fixtures -------------------------------------------------------------
@@ -75,12 +94,21 @@ class FindingInlayContainerTest {
                 Optional.empty(), false, Triage.PROPOSED, Optional.empty());
     }
 
+    /** Gives the container its preferred size and validates it, as the editor's inlay host does. */
+    private static void layOut(FindingInlayContainer container) {
+        container.addNotify(); // validate() is a no-op on a component that was never realised
+        container.setSize(container.getPreferredSize());
+        container.validate();
+    }
+
     private static FindingInlayCard.Callbacks noopCallbacks() {
         return new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
+            @Override public void confirmPost() { }
+            @Override public void confirmFix() { }
             @Override public void dismiss() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
+            @Override public void challenge(String text) { }
         };
     }
 

@@ -88,8 +88,7 @@ class FlowModelTest {
 
     private static WorkbenchState state(WorkbenchState.Navigator tab, SectionsModel.Snapshot sections) {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, new ReviewTabModel.Snapshot(ROWS, 2, 0),
-                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT, sections,
+                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(), sections,
                 new WorkbenchState.SectionsChoice(Optional.of(tab), Optional.empty()));
     }
 
@@ -215,7 +214,7 @@ class FlowModelTest {
         String bDigest = HunkDigest.of("src/B.java", B0);
         WorkbenchState state = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
                 new ReviewTabModel.Snapshot(ROWS, 2, 0), WorkbenchState.Filter.ALL, Optional.empty(),
-                WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
+                WorkbenchState.View.CHANGES_ONLY, List.of(),
                 SectionsModel.Snapshot.EMPTY, WorkbenchState.SectionsChoice.DEFAULT, Set.of(bDigest));
 
         assertEquals(FlowModel.of(state, Set.of(bDigest)), state.flow());

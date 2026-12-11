@@ -35,6 +35,8 @@ public final class ReviewSelectionAction extends DumbAwareAction {
             HintManager.getInstance().showErrorHint(editor, "The review diff is not ready yet");
             return;
         }
-        ReviewTabProvider.compose(project, ReviewSelection.of(viewer, editor, context.path()));
+        // The composer opens in the diff, under the selection; a selection it cannot go on says why here.
+        ReviewTabProvider.compose(project, viewer, ReviewSelection.of(viewer, editor, context.path()))
+                .ifPresent(refusal -> HintManager.getInstance().showErrorHint(editor, refusal));
     }
 }

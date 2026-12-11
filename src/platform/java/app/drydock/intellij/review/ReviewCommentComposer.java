@@ -1,0 +1,256 @@
+package app.drydock.intellij.review;
+
+import app.drydock.review.DiffSelection;
+import app.drydock.review.Severity;
+import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI;
+import com.intellij.ui.JBColor;
+import com.intellij.ui.RoundedLineBorder;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.components.JBTextArea;
+import com.intellij.ui.components.panels.VerticalLayout;
+import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
+import com.intellij.util.ui.WrapLayout;
+
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
+import javax.swing.JRadioButton;
+import javax.swing.KeyStroke;
+import javax.swing.ScrollPaneConstants;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.awt.FlowLayout;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * The reviewer's new comment, written where it will sit: a bubble under the
+ * last line of the selected range, in the diff itself, like a finding's card
+ * and the Ask Agent thread. It names the lines, takes the severity and the
+ * text, and Add Comment stores it; the stored comment then shows in the same
+ * place as a finding card with its thread. Cancel and Escape close it;
+ * Ctrl+Enter adds.
+ *
+ * <p>The composer stores nothing itself: {@link Actions#submit} does, off
+ * the EDT. The click shows "Saving…" and turns the controls off at once; a
+ * refusal or a failure puts them back and says why under the text, and only
+ * a stored comment closes the composer. EDT.</p>
+ */
+final class ReviewCommentComposer extends JPanel {
+
+    static final String SEVERITY = "Severity:";
+    static final String HINT = "What should change?";
+    static final String ADD = "Add Comment";
+    static final String SAVING = "Saving…";
+    static final String CANCEL = "Cancel";
+    /** The bubble's widest, in unscaled px: a comfortable box to type in, not the whole editor's width. */
+    static final int MAX_WIDTH = 640;
+
+    /** What the composer asks of the review. */
+    interface Actions {
+        /**
+         * Stores {@code text} (never blank) at the composer's range with
+         * {@code severity}; completes with the refusal to show, empty when
+         * the comment is stored.
+         */
+        CompletableFuture<Optional<String>> submit(String text, Severity severity);
+
+        /** The composer is done (stored or cancelled): take it out of the diff. EDT. */
+        void close();
+    }
+
+    private final Actions actions;
+    final JBTextArea text = new JBTextArea(4, 20);
+    final JButton add = new JButton(ADD);
+    final JButton cancel = new JButton(CANCEL);
+    final JBLabel notice = new JBLabel();
+    /** A comment's severity, one chip each; Question until the reviewer picks another. */
+    final Map<Severity, JRadioButton> severities = new EnumMap<>(Severity.class);
+    private boolean saving;
+    private boolean closed;
+
+    ReviewCommentComposer(DiffSelection.Range range, Actions actions) {
+        super(new BorderLayout());
+        Objects.requireNonNull(range, "range");
+        this.actions = Objects.requireNonNull(actions, "actions");
+        setOpaque(false);
+
+        JPanel labels = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.S)));
+        labels.setOpaque(false);
+        labels.add(ReviewTypography.label(title(range), ReviewTypography.Role.CARD_TITLE));
+        note(range).ifPresent(note -> labels.add(ReviewTypography.label(note, ReviewTypography.Role.META)));
+        JPanel severityRow = new JPanel(
+                new WrapLayout(FlowLayout.LEFT, JBUI.scale(ReviewTypography.S), JBUI.scale(ReviewTypography.XS)));
+        severityRow.setOpaque(false);
+        severityRow.add(ReviewTypography.label(SEVERITY, ReviewTypography.Role.META));
+        ButtonGroup chips = new ButtonGroup();
+        for (Severity severity : Severity.values()) {
+            JRadioButton chip = new JRadioButton(SeverityPresentation.label(severity), SeverityPresentation.icon(severity));
+            chip.setOpaque(false);
+            chips.add(chip);
+            severities.put(severity, chip);
+            severityRow.add(chip);
+        }
+        severities.get(Severity.QUESTION).setSelected(true);
+        labels.add(severityRow);
+
+        ReviewTypography.applyFont(text, ReviewTypography.Role.BODY);
+        text.setMargin(JBUI.insets(4, 6));
+        text.setLineWrap(true);
+        text.setWrapStyleWord(true);
+        text.getEmptyText().setText(HINT);
+        text.setBackground(UIUtil.getTextFieldBackground());
+        JBScrollPane scroll = new JBScrollPane(text);
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getViewport().setBackground(UIUtil.getTextFieldBackground());
+        scroll.setBorder(JBUI.Borders.compound(JBUI.Borders.empty(ReviewTypography.M, 0),
+                JBUI.Borders.customLine(JBColor.namedColor("Component.borderColor", JBColor.border()), 1)));
+
+        add.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
+        add.setToolTipText("Store the comment on these lines (Ctrl+Enter)");
+        add.addActionListener(e -> submit());
+        cancel.addActionListener(e -> close());
+        ReviewTypography.apply(notice, ReviewTypography.Role.META);
+        notice.setVisible(false);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(ReviewTypography.M), 0));
+        buttons.setOpaque(false);
+        buttons.add(cancel);
+        buttons.add(add);
+        JPanel south = new JPanel(new BorderLayout(JBUI.scale(ReviewTypography.M), 0));
+        south.setOpaque(false);
+        south.add(notice, BorderLayout.CENTER);
+        south.add(buttons, BorderLayout.EAST);
+
+        JPanel bubble = new JPanel(new BorderLayout()) {
+            @Override public Dimension getPreferredSize() {
+                Dimension natural = super.getPreferredSize();
+                int room = ReviewCommentComposer.this.getWidth();
+                int widest = JBUI.scale(MAX_WIDTH);
+                return new Dimension(room > 0 ? Math.min(widest, room) : widest, natural.height);
+            }
+        };
+        bubble.setOpaque(false);
+        bubble.setBorder(BorderFactory.createCompoundBorder(
+                new RoundedLineBorder(JBColor.namedColor("Review.ChatItem.BubblePanel.Border",
+                        JBColor.namedColor("EditorTabs.underTabsBorderColor", JBColor.border())), JBUI.scale(10), 1),
+                JBUI.Borders.empty(ReviewTypography.M, ReviewTypography.L)));
+        bubble.add(labels, BorderLayout.NORTH);
+        bubble.add(scroll, BorderLayout.CENTER);
+        bubble.add(south, BorderLayout.SOUTH);
+        add(bubble, BorderLayout.WEST);
+
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "drydock.review.composer.cancel", this::close);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), "drydock.review.composer.add",
+                this::submit);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.META_DOWN_MASK), "drydock.review.composer.add",
+                this::submit);
+    }
+
+    private void bind(KeyStroke key, String name, Runnable run) {
+        text.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
+        text.getActionMap().put(name, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                run.run();
+            }
+        });
+    }
+
+    /** The composer's title (pure): "Comment on A.java, lines 10–12". */
+    static String title(DiffSelection.Range range) {
+        return "Comment on " + range.file() + ", " + lines(range.startKey(), range.endKey());
+    }
+
+    /** The note under the title when the selection was cut at its hunk; empty otherwise. */
+    static Optional<String> note(DiffSelection.Range range) {
+        return range.clamped()
+                ? Optional.of("The selection is cut at the end of its hunk: a review comment cannot span hunks.")
+                : Optional.empty();
+    }
+
+    private static String lines(String startKey, String endKey) {
+        return startKey.equals(endKey)
+                ? "line " + line(startKey)
+                : "lines " + line(startKey) + "–" + line(endKey);
+    }
+
+    /** A key as the line a reader sees: {@code n10} is 10, {@code o10} is "old 10". */
+    private static String line(String key) {
+        return key.startsWith("o") ? "old " + key.substring(1) : key.substring(1);
+    }
+
+    /** The severity chip selected; Question when none is. */
+    Severity chosenSeverity() {
+        return severities.entrySet().stream().filter(entry -> entry.getValue().isSelected())
+                .map(Map.Entry::getKey).findFirst().orElse(Severity.QUESTION);
+    }
+
+    /** Puts the caret in the text once the composer is on screen. EDT. */
+    void focusText() {
+        EventQueue.invokeLater(text::requestFocusInWindow);
+    }
+
+    private void submit() {
+        String written = text.getText().strip();
+        if (saving || closed || written.isEmpty()) {
+            return;
+        }
+        setSaving(true);
+        notice.setVisible(false);
+        CompletableFuture<Optional<String>> stored;
+        try {
+            stored = actions.submit(written, chosenSeverity());
+        } catch (RuntimeException e) {
+            // Scheduling itself was refused (the executor is gone): no future will ever report it.
+            setSaving(false);
+            say("The comment was not saved: " + ReviewTabProvider.rootMessage(e));
+            return;
+        }
+        stored.whenComplete((refusal, error) -> EventQueue.invokeLater(() -> {
+            if (closed) {
+                return;
+            }
+            setSaving(false);
+            if (error != null) {
+                say("The comment was not saved: " + ReviewTabProvider.rootMessage(error));
+            } else if (refusal != null && refusal.isPresent()) {
+                say(refusal.get());
+            } else {
+                close();
+            }
+        }));
+    }
+
+    private void setSaving(boolean now) {
+        saving = now;
+        add.setText(now ? SAVING : ADD);
+        add.setEnabled(!now);
+        text.setEnabled(!now);
+        severities.values().forEach(chip -> chip.setEnabled(!now));
+    }
+
+    private void say(String message) {
+        notice.setText(message);
+        notice.setToolTipText(message); // the line clips in a narrow bubble; the tooltip keeps the words
+        notice.setVisible(true);
+    }
+
+    private void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        actions.close();
+    }
+}

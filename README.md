@@ -16,10 +16,28 @@ toolbar of every window, and an **Agents** tab on the Welcome screen).
 - **Worktree-per-window flow** — new task worktrees are created from the IDE,
   each opened as its own project window with live branch and dirty-state
   awareness.
-- **Git & GitHub awareness** — repository status, review (branch-vs-main scope
-  in the Commit tool window, findings as gutter cards in the diff viewer), and
-  the finish flow: merge locally or push + PR. Checked-out pull requests are
-  named as the PRs they are, whoever opened them. **Review PR by URL…** in the
+- **Git & GitHub awareness** — repository status, review, and the finish
+  flow: merge locally or push + PR. Checked-out pull requests are named as the
+  PRs they are, whoever opened them.
+- **Review workbench** — one editor tab per project reviews a session's local
+  changes or a pull request, a hunk at a time: the queue on the left, the diff
+  in real IDE editors in the centre, the Outbox docked below.
+  - *The step writeup* above the diff shows the tour step the current hunk
+    belongs to, at the pane's full width; drag the divider under it to give
+    the writeup or the diff more room.
+  - *Agent findings* sit in the diff as cards under their lines, shown whole.
+    Each offers **Confirm Fix** (the session is asked to fix it), **Won't
+    fix** and **Challenge** (ask the agent about it); a pull request review
+    also offers **Confirm Post** (it goes out with your review). **Undo**
+    takes a decision back. Findings about the whole change are on the finish
+    screen.
+  - *Your own comments* start from the gutter "+" or **Comment on Selection**
+    and are written in the diff, under the selected lines.
+  - *The Outbox* lists what is waiting to be sent to the session or posted to
+    the pull request; in a pull request review an item can be moved between
+    the two.
+
+  **Review PR by URL…** in the
   Drydock title bar starts a Section Review or Educational Tour for an open
   GitHub.com PR in a registered local project. It refuses a stale or modified
   PR worktree without resetting it. Sphinx is also offered when the project's

@@ -71,29 +71,26 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
                 NO_REVIEW);
         try {
             assertEquals(ReviewWorkbenchEditor.NO_REVIEW_TEXT,
-                    ((JBLabel) editor.inboxSplitter.getFirstComponent()).getText());
+                    ((JBLabel) editor.centre).getText());
             assertFalse("nothing to finish", editor.finishReview.isEnabled());
         } finally {
             Disposer.dispose(editor);
         }
     }
 
-    public void testTheLayoutIsQueueHunkFindingsOverTheOutboxDock() {
+    public void testTheLayoutIsQueueAndHunkOverTheOutboxDock() {
         ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
                 NO_REVIEW);
         try {
             assertFalse(editor.navSplitter.isVertical());
             assertSame(editor.navigatorPane, editor.navSplitter.getFirstComponent());
-            assertSame(editor.inboxSplitter, editor.navSplitter.getSecondComponent());
-            assertFalse(editor.inboxSplitter.isVertical());
-            assertEquals(ReviewWorkbenchEditor.INBOX_EMPTY_TEXT,
-                    ((JBLabel) ((CollapsiblePane) editor.inboxSplitter.getSecondComponent()).content()).getText());
+            assertSame("no findings pane: findings and comments live in the diff", editor.centre,
+                    editor.navSplitter.getSecondComponent());
             BorderLayout layout = (BorderLayout) editor.getComponent().getLayout();
             assertSame("the dock sits under the panes, outside the splitters", editor.outbox,
                     layout.getLayoutComponent(BorderLayout.SOUTH));
             assertSame(editor.navSplitter, layout.getLayoutComponent(BorderLayout.CENTER));
             assertEquals(ReviewWorkbenchEditor.NAV_KEY, editor.navSplitter.getSplitterProportionKey());
-            assertEquals(ReviewWorkbenchEditor.INBOX_KEY, editor.inboxSplitter.getSplitterProportionKey());
         } finally {
             Disposer.dispose(editor);
         }
@@ -126,7 +123,7 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
                 hunk("h1", "d1", 3, 1), hunk("h2", "d2", 1, 0)), 2, 3);
         WorkbenchState state = WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
                 new ReviewTabModel.Snapshot(List.of(), 0, 0), WorkbenchState.Filter.ALL, Optional.empty(),
-                WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
+                WorkbenchState.View.CHANGES_ONLY, List.of(),
                 new SectionsModel.Snapshot(SectionsModel.Source.TOUR, Optional.empty(), List.of(),
                         Optional.of(ReviewTour.Kind.SECTIONS)),
                 WorkbenchState.SectionsChoice.DEFAULT);
@@ -138,7 +135,7 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
     public void testTheHeaderFollowsTheFlowAndFinishReviewOpensTheFinishScreen() {
         List<ReviewWorkbenchFlow> flows = new ArrayList<>();
         ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
-                flowHost(flows, null));
+                flowHost(flows));
         try {
             ReviewWorkbenchFlow flow = flows.getFirst();
             flow.render(emptyState("PR #7"));
@@ -266,130 +263,11 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
         }
     }
 
-    public void testInboxShownFollowsWhatThereIsToReach() {
-        SectionsModel.Snapshot tour = tour();
-        ReviewTabModel.Snapshot none = new ReviewTabModel.Snapshot(List.of(), 0, 0);
-        ReviewAnnotation finding = finding("a");
-
-        // No review yet: the ask-for-review panel must stay reachable.
-        assertTrue(ReviewWorkbenchEditor.inboxShown(WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
-                none, WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY,
-                List.of(), WorkbenchState.InboxChoice.DEFAULT)));
-        // A tour, but no findings anywhere: nothing to reach — the pane yields.
-        assertFalse(ReviewWorkbenchEditor.inboxShown(WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
-                none, WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY,
-                List.of(), WorkbenchState.InboxChoice.DEFAULT, tour,
-                WorkbenchState.SectionsChoice.DEFAULT)));
-        // A finding, even on a tab that is not shown: the pane stays.
-        assertTrue(ReviewWorkbenchEditor.inboxShown(WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
-                none, WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY,
-                List.of(finding), WorkbenchState.InboxChoice.DEFAULT, tour,
-                WorkbenchState.SectionsChoice.DEFAULT)));
-    }
-
-    public void testTheInboxPaneYieldsItsSpaceWhileThereIsNothingToReach() {
-        List<ReviewWorkbenchFlow> flows = new ArrayList<>();
-        ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
-                flowHost(flows, this::inbox));
-        try {
-            ReviewWorkbenchFlow flow = flows.getFirst();
-            ReviewWorkbenchInbox inbox = (ReviewWorkbenchInbox) editor.inboxPane.content();
-            assertTrue("expanded to begin with", !editor.inboxPane.isCollapsed());
-            assertTrue(inbox.isVisible());
-
-            flow.render(noFindingsTourState());
-            assertTrue("no findings anywhere: the pane yields its space (collapsed to its strip)",
-                    editor.inboxPane.isCollapsed());
-            assertFalse(inbox.isVisible());
-
-            flow.render(oneFindingTourState());
-            assertTrue("a finding brings the pane back", !editor.inboxPane.isCollapsed());
-            assertTrue(inbox.isVisible());
-
-            flow.render(noFindingsTourState());
-            assertTrue(editor.inboxPane.isCollapsed());
-
-            // A comment can start with no findings at all: the composer keeps the pane.
-            inbox.openComposer(new ReviewWorkbenchInbox.Composer(
-                    new DiffSelection.Range("A.java", "n10", "n12", false)));
-            assertTrue("the composer needs its pane", !editor.inboxPane.isCollapsed());
-            assertTrue(inbox.isVisible());
-        } finally {
-            Disposer.dispose(editor);
-        }
-    }
-
-    public void testAComposerOpensAPaneTheUserCollapsedAndClosingItFoldsItBack() {
-        List<ReviewWorkbenchFlow> flows = new ArrayList<>();
-        ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
-                flowHost(flows, this::inbox));
-        try {
-            ReviewWorkbenchFlow flow = flows.getFirst();
-            ReviewWorkbenchInbox inbox = (ReviewWorkbenchInbox) editor.inboxPane.content();
-            flow.render(oneFindingTourState());
-            editor.inboxPane.setCollapsed(true, true); // the user folds the findings away
-
-            // The gutter "+" and Comment on Selection open the composer here: it must be seen.
-            inbox.openComposer(new ReviewWorkbenchInbox.Composer(
-                    new DiffSelection.Range("A.java", "n10", "n12", false)));
-            assertFalse("a comment started from the diff opens the pane", editor.inboxPane.isCollapsed());
-            assertTrue(inbox.isVisible());
-
-            inbox.closeComposer();
-            assertTrue("closing the composer gives the user their collapse back", editor.inboxPane.isCollapsed());
-        } finally {
-            Disposer.dispose(editor);
-            // The user's collapse is persisted: leave the next editor its default.
-            PropertiesComponent.getInstance().unsetValue(ReviewWorkbenchEditor.INBOX_COLLAPSED_KEY);
-        }
-    }
-
-    public void testAnInboxVisibilityFlipRelayoutsTheSplitterAtOnce() {
-        if (GraphicsEnvironment.isHeadless()) {
-            return; // the relayout is only observable in a peer-created (packable) hierarchy
-        }
-        List<ReviewWorkbenchFlow> flows = new ArrayList<>();
-        ReviewWorkbenchEditor editor = new ReviewWorkbenchEditor(getProject(), ReviewWorkbenchFile.of(getProject()),
-                flowHost(flows, this::inbox));
-        JFrame frame = new JFrame();
-        // The splitter's one-pixel divider asks IdeGlassPaneUtil.find for the root pane's glass
-        // pane on addNotify: a bare JFrame's JPanel glass pane is not an IdeGlassPane, so install
-        // one, the way the IDE window itself does, before packing.
-        frame.getRootPane().setGlassPane(new IdeGlassPaneImpl(frame.getRootPane(), false));
-        frame.setContentPane(editor.getComponent());
-        frame.pack();
-        try {
-            JComponent centre = editor.inboxSplitter.getFirstComponent();
-            JComponent inbox = (JComponent) editor.inboxPane.content();
-            assertTrue(inbox.isVisible());
-            int withInbox = centre.getWidth();
-            assertTrue("precondition: the packed frame laid the splitters out", withInbox > 0);
-
-            flows.getFirst().render(noFindingsTourState());
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-            assertTrue("no findings anywhere: the pane yields its space (collapsed to its strip)",
-                    editor.inboxPane.isCollapsed());
-            assertTrue("the yield relayouts the splitter at once: the centre reclaimed the inbox's "
-                            + "share (was " + withInbox + ", now " + centre.getWidth() + ")",
-                    centre.getWidth() > withInbox);
-        } finally {
-            frame.dispose();
-            Disposer.dispose(editor);
-        }
-    }
-
-    private Optional<JComponent> inbox(Disposable parent) {
-        ReviewWorkbenchInbox inbox = new ReviewWorkbenchInbox(inboxActions(), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
-        Disposer.register(parent, inbox);
-        return Optional.of(inbox);
-    }
-
     /**
      * A host whose flow is a real one over the scope "s1", recorded in
-     * {@code flows}; {@code inbox} builds the findings pane, null for none.
+     * {@code flows}.
      */
-    private static ReviewWorkbenchEditor.Host flowHost(List<ReviewWorkbenchFlow> flows,
-                                                       Function<Disposable, Optional<JComponent>> inbox) {
+    private static ReviewWorkbenchEditor.Host flowHost(List<ReviewWorkbenchFlow> flows) {
         return new ReviewWorkbenchEditor.Host() {
             @Override
             public Optional<ReviewWorkbenchEditor.HostedFlow> hostFlow(Project project, Disposable parent) {
@@ -400,11 +278,6 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
                 Disposer.register(parent, centre);
                 flows.add(flow);
                 return Optional.of(new ReviewWorkbenchEditor.HostedFlow(flow, centre));
-            }
-
-            @Override
-            public Optional<JComponent> hostInbox(Project project, Disposable parent) {
-                return inbox == null ? Optional.empty() : inbox.apply(parent);
             }
         };
     }
@@ -450,21 +323,20 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
 
     private static WorkbenchState emptyState(String subject) {
         return WorkbenchState.of(subject, WorkbenchState.Mode.PR, new ReviewTabModel.Snapshot(List.of(), 0, 0),
-                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT);
+                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of());
     }
 
     private static WorkbenchState noFindingsTourState() {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
                 new ReviewTabModel.Snapshot(List.of(), 0, 0), WorkbenchState.Filter.ALL, Optional.empty(),
-                WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
+                WorkbenchState.View.CHANGES_ONLY, List.of(),
                 tour(), WorkbenchState.SectionsChoice.DEFAULT);
     }
 
     private static WorkbenchState oneFindingTourState() {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL,
                 new ReviewTabModel.Snapshot(List.of(), 0, 0), WorkbenchState.Filter.ALL, Optional.empty(),
-                WorkbenchState.View.CHANGES_ONLY, List.of(finding("a")), WorkbenchState.InboxChoice.DEFAULT,
+                WorkbenchState.View.CHANGES_ONLY, List.of(finding("a")),
                 tour(), WorkbenchState.SectionsChoice.DEFAULT);
     }
 
@@ -479,45 +351,6 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
                 Optional.of("Title " + id), "Claude", Instant.EPOCH, List.of(), Optional.empty(), Optional.empty(),
                 List.of(), List.of(new ReviewAnnotation.Message("Claude", Instant.EPOCH, "body")), Optional.empty(),
                 AnnotationStatus.OPEN, Optional.empty(), false, Triage.PROPOSED, Optional.empty());
-    }
-
-    private static ReviewWorkbenchInbox.Actions inboxActions() {
-        return new ReviewWorkbenchInbox.Actions() {
-            @Override public CompletableFuture<Optional<String>> postToPr(ReviewAnnotation f) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public CompletableFuture<Optional<String>> requestFix(ReviewAnnotation f) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public CompletableFuture<Optional<String>> dismiss(ReviewAnnotation f) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public CompletableFuture<Optional<String>> undo(ReviewAnnotation f) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public CompletableFuture<Optional<String>> comment(ReviewAnnotation f, String t) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public CompletableFuture<Optional<String>> challenge(ReviewAnnotation f, String t) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-
-            @Override public void showInDiff(ReviewAnnotation f) {
-            }
-
-            @Override public void choose(WorkbenchState.InboxChoice c) {
-            }
-
-            @Override public CompletableFuture<Optional<String>> submit(ReviewWorkbenchInbox.Composer c, String text,
-                                                                       Severity severity) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-        };
     }
 
     private static final ReviewWorkbenchEditor.Host NO_REVIEW = (project, parent) -> Optional.empty();

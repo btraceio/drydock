@@ -60,9 +60,11 @@ import java.util.Optional;
  * message — the severity icon where a comment shows its avatar, the author
  * and relative age as the header, state tags at the header's right — then
  * the comment box and the actions the finding's state allows. PROPOSED
- * shows Agree/Won't fix, CONFIRMED and DISMISSED keep the card, carry their
- * state as a tag and expose Undo, and a SENT finding says so instead of
- * pretending a reply.
+ * offers the two ways to confirm — Confirm Post (a pull request review
+ * only: the finding goes into the posted review) and Confirm Fix (the
+ * session fixes it) — with Won't fix and Challenge; CONFIRMED and DISMISSED
+ * keep the card, carry their state as a tag and expose Undo, and a SENT
+ * finding says so instead of pretending a reply.
  *
  * <p>Every piece is the platform's: {@link CodeReviewChatItemUIUtil} lays
  * out each item exactly as the bundled GitHub plugin lays out an inline
@@ -95,13 +97,13 @@ import java.util.Optional;
  */
 public final class FindingInlayCard extends JPanel {
 
-    /**
-     * What the card asks its owner to do; the card itself stays pure Swing.
-     * The inbox-only actions throw by default: a surface that does not
-     * offer them ({@link #actionsFor}) can never fire them by accident.
-     */
+    /** What the card asks its owner to do; the card itself stays pure Swing. */
     public interface Callbacks {
-        void confirm();
+        /** Confirm Post (a pull request review only): confirmed into the review's submission. */
+        void confirmPost();
+
+        /** Confirm Fix: confirmed for the session to fix, not for the pull request. */
+        void confirmFix();
 
         void dismiss();
 
@@ -109,50 +111,36 @@ public final class FindingInlayCard extends JPanel {
 
         void comment(String text);
 
-        /** Request fix (inbox): confirmed for the session lane, not the PR. */
-        default void requestFix() {
-            throw new IllegalStateException("Request fix is not offered on this surface");
-        }
-
-        /** Challenge (inbox): {@code text} is the reviewer's question, never blank. */
-        default void challenge(String text) {
-            throw new IllegalStateException("Challenge is not offered on this surface");
-        }
-
-        /** Show in diff (inbox): select the finding in the review diff. */
-        default void showInDiff() {
-            throw new IllegalStateException("Show in diff is not offered on this surface");
-        }
+        /** Challenge: {@code text} is the reviewer's question, never blank. */
+        void challenge(String text);
     }
 
-    /** Where a card is shown: inside the diff (an inlay) or in the workbench's inbox. */
-    /** Where a card is: the diff, the inbox of a local review, or the inbox of a pull request review. */
-    public enum Surface { INLAY, INBOX, PR_INBOX }
-
     /** The links a card offers. */
-    enum Action { CONFIRM, DISMISS, UNDO, POST_TO_PR, REQUEST_FIX, CHALLENGE, SHOW_IN_DIFF }
+    enum Action { CONFIRM_POST, CONFIRM_FIX, DISMISS, UNDO, CHALLENGE }
+
+    static final String CONFIRM_POST = "Confirm Post";
+    static final String CONFIRM_FIX = "Confirm Fix";
+    static final String DISMISS = "Won't fix";
+    static final String CHALLENGE = "Challenge";
+    static final String UNDO = "Undo";
+    /** The state tags of a confirmed finding: which of the two lanes it waits in. */
+    static final String TO_POST_TAG = "To post";
+    static final String TO_FIX_TAG = "To fix";
+    /** The tag of a finding that reached the pull request. */
+    static final String POSTED_TAG = "Posted";
 
     /**
-     * The links a card shows (pure). In the diff a proposed finding offers
-     * Confirm and Dismiss, a decided one Undo. In the inbox a proposed
-     * finding offers Request fix, Dismiss, Challenge and Show in diff, and
-     * in a pull request review Post to PR first; a decided one offers Undo
-     * and Show in diff. A finding about the whole change offers no Show in
-     * diff.
+     * The links a card shows (pure). A proposed finding offers Confirm Fix,
+     * Won't fix and Challenge, and in a pull request review Confirm Post
+     * first; a decided one offers Undo.
      */
-    static List<Action> actionsFor(ReviewAnnotation finding, Surface surface) {
-        boolean proposed = finding.triage() == Triage.PROPOSED;
-        if (surface == Surface.INLAY) {
-            return proposed ? List.of(Action.CONFIRM, Action.DISMISS) : List.of(Action.UNDO);
+    static List<Action> actionsFor(ReviewAnnotation finding, boolean pullRequestReview) {
+        if (finding.triage() != Triage.PROPOSED) {
+            return List.of(Action.UNDO);
         }
-        List<Action> actions = !proposed ? List.of(Action.UNDO, Action.SHOW_IN_DIFF)
-                : surface == Surface.PR_INBOX
-                ? List.of(Action.POST_TO_PR, Action.REQUEST_FIX, Action.DISMISS, Action.CHALLENGE, Action.SHOW_IN_DIFF)
-                : List.of(Action.REQUEST_FIX, Action.DISMISS, Action.CHALLENGE, Action.SHOW_IN_DIFF);
-        // A finding about the whole change has no lines to show.
-        return finding.wholePr()
-                ? actions.stream().filter(action -> action != Action.SHOW_IN_DIFF).toList()
-                : actions;
+        return pullRequestReview
+                ? List.of(Action.CONFIRM_POST, Action.CONFIRM_FIX, Action.DISMISS, Action.CHALLENGE)
+                : List.of(Action.CONFIRM_FIX, Action.DISMISS, Action.CHALLENGE);
     }
 
     private static final String PROGRESS_TEXT = "Working…";
@@ -178,22 +166,15 @@ public final class FindingInlayCard extends JPanel {
 
     private final Clock clock;
     private final Callbacks callbacks;
-    private final Surface surface;
     /** Every wrapped text pane currently shown, re-wrapped together when the width changes. */
     private final List<TextBlock> blocks = new ArrayList<>();
     private final JPanel items = new JPanel();
     private final JBTextField comment = new JBTextField();
-    /** The links wrap onto further rows when the card is narrow (the inbox pane), instead of being cut off. */
+    /** The links wrap onto further rows when the card is narrow, instead of being cut off. */
     private final JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEADING, JBUI.scale(12), 0));
     private final JBLabel progress = new JBLabel(PROGRESS_TEXT, AnimatedIcon.Default.INSTANCE, SwingConstants.LEADING);
-    /**
-     * The triage actions' labels: "Agree"/"Won't fix" by default — the honest
-     * reading for a review with nothing to post to — and the owner switches
-     * to "Confirm"/"Dismiss" when the scope carries a pull request, where
-     * confirming vouches the finding into the posted review.
-     */
-    private String confirmLabel = "Agree";
-    private String dismissLabel = "Won't fix";
+    /** Whether the review has a pull request to post to: Confirm Post is offered, and a confirmed finding says which lane it is in. */
+    private boolean pullRequestReview;
     private Optional<String> driftHint;
     private ReviewAnnotation finding;
     private boolean busy;
@@ -211,13 +192,6 @@ public final class FindingInlayCard extends JPanel {
     /** {@code driftHint} is present exactly when the placement fell back to the first hunk (T3). */
     public FindingInlayCard(ReviewAnnotation finding, Optional<String> driftHint,
                             Clock clock, Callbacks callbacks) {
-        this(finding, driftHint, clock, callbacks, Surface.INLAY);
-    }
-
-    /** A card for {@code surface}: its links follow {@link #actionsFor}. */
-    public FindingInlayCard(ReviewAnnotation finding, Optional<String> driftHint,
-                            Clock clock, Callbacks callbacks, Surface surface) {
-        this.surface = Objects.requireNonNull(surface, "surface");
         this.finding = Objects.requireNonNull(finding, "finding");
         this.driftHint = Objects.requireNonNull(driftHint, "driftHint");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -300,17 +274,17 @@ public final class FindingInlayCard extends JPanel {
     }
 
     /**
-     * The triage actions' labels for this scope's shape: a pull-request
-     * review confirms findings into the posted review ("Confirm"); a local
-     * review only agrees the finding is valid ("Agree") — the same store
-     * state either way, named for what the click means where there is no
-     * submission target. The state tag follows the verb ("Confirmed",
-     * "Agreed"). Re-rendering keeps the labels.
+     * Whether the review has a pull request to post to. With one, a proposed
+     * finding also offers Confirm Post, and a confirmed finding's tag names
+     * its lane ("To post" or "To fix"); without one every confirmed finding
+     * is the session's to fix. Re-rendering keeps it.
      */
-    public void setTriageLabels(String confirmLabel, String dismissLabel) {
+    public void setPullRequestReview(boolean pullRequestReview) {
         checkEdt();
-        this.confirmLabel = Objects.requireNonNull(confirmLabel, "confirmLabel");
-        this.dismissLabel = Objects.requireNonNull(dismissLabel, "dismissLabel");
+        if (this.pullRequestReview == pullRequestReview) {
+            return;
+        }
+        this.pullRequestReview = pullRequestReview;
         render();
     }
 
@@ -553,19 +527,19 @@ public final class FindingInlayCard extends JPanel {
         if (finding.wholePr()) {
             stateTags.add(WHOLE_PR_TAG);
         }
-        if (finding.triage() == Triage.CONFIRMED) {
-            stateTags.add(pastTense(confirmLabel));
+        boolean posted = finding.github().isPresent();
+        boolean sent = finding.status() == AnnotationStatus.SENT;
+        if (finding.triage() == Triage.CONFIRMED && !posted && !sent) {
+            // Still waiting in a lane: which one. Once it left, the lane is history.
+            stateTags.add(pullRequestReview && finding.postToPr() ? TO_POST_TAG : TO_FIX_TAG);
         } else if (finding.triage() == Triage.DISMISSED) {
-            stateTags.add(dismissLabel);
+            stateTags.add(DISMISS);
         }
-        if (finding.status() == AnnotationStatus.SENT) {
+        if (posted) {
+            stateTags.add(POSTED_TAG);
+        } else if (sent) {
             stateTags.add("Sent");
         }
-    }
-
-    /** "Agree" → "Agreed", "Confirm" → "Confirmed": the tag names the decision taken, not the verb. */
-    private static String pastTense(String verb) {
-        return verb.endsWith("e") ? verb + "d" : verb + "ed";
     }
 
     /** A review state tag: the small-font pill the IDE's review views use for "Pending", "Outdated" and the like. */
@@ -614,19 +588,16 @@ public final class FindingInlayCard extends JPanel {
 
     private void renderActions() {
         actions.removeAll();
-        for (Action action : actionsFor(finding, surface)) {
+        for (Action action : actionsFor(finding, pullRequestReview)) {
             actions.add(switch (action) {
-                case CONFIRM -> link(confirmLabel, callbacks::confirm, "The finding is valid: it is included when"
-                        + " this review is submitted, and in the next decisions hand-off to the agent.");
-                case DISMISS -> link(dismissLabel, callbacks::dismiss, "The finding is dismissed: reported to the"
-                        + " agent as a decision with the next hand-off, and left out of the review submission.");
-                case UNDO -> link("Undo", callbacks::undo, "Back to proposed.");
-                case POST_TO_PR -> link("Post to PR", callbacks::confirm, "The finding is valid: it is posted"
+                case CONFIRM_POST -> link(CONFIRM_POST, callbacks::confirmPost, "The finding is valid: it is posted"
                         + " as a comment when this pull request review is submitted.");
-                case REQUEST_FIX -> link("Request fix", callbacks::requestFix, "The finding is valid: the agent"
+                case CONFIRM_FIX -> link(CONFIRM_FIX, callbacks::confirmFix, "The finding is valid: the session"
                         + " fixes it with the next decisions hand-off. It is not posted to a pull request.");
+                case DISMISS -> link(DISMISS, callbacks::dismiss, "The finding is dismissed: reported to the"
+                        + " agent as a decision with the next hand-off, and left out of the review submission.");
+                case UNDO -> link(UNDO, callbacks::undo, "Back to proposed.");
                 case CHALLENGE -> challengeLink();
-                case SHOW_IN_DIFF -> showInDiffLink();
             });
         }
         ReviewTypography.apply(progress, ReviewTypography.Role.META);
@@ -655,17 +626,9 @@ public final class FindingInlayCard extends JPanel {
             }
             run(() -> callbacks.challenge(text));
         };
-        ActionLink link = new ActionLink("Challenge", listener);
+        ActionLink link = new ActionLink(CHALLENGE, listener);
         link.setToolTipText("Ask the agent about this finding: the comment above is sent to its session,"
                 + " and the answer arrives in this thread.");
-        return link;
-    }
-
-    /** Show in diff changes nothing in the store, so it neither marks the card busy nor waits for completion. */
-    private ActionLink showInDiffLink() {
-        ActionListener listener = e -> callbacks.showInDiff();
-        ActionLink link = new ActionLink("Show in diff", listener);
-        link.setToolTipText("Open the finding's file in the diff, at the finding.");
         return link;
     }
 

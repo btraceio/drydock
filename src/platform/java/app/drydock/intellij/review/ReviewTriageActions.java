@@ -91,7 +91,7 @@ public final class ReviewTriageActions {
      * is left as it is ({@link #movedTo}), because the store may have changed
      * since the item was drawn: a send that marked it SENT (moving it to the
      * PR then would post what the agent was already asked to fix), or an
-     * Undo in the inbox.
+     * Undo on the finding's card.
      */
     public CompletableFuture<Optional<ReviewAnnotation>> route(ReviewAnnotation.Key key, boolean toPr) {
         Objects.requireNonNull(key, "key");

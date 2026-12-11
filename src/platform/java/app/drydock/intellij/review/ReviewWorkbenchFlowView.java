@@ -5,6 +5,7 @@ import app.drydock.intellij.review.workbench.model.FlowModel;
 import app.drydock.intellij.review.workbench.model.OutboxModel;
 import app.drydock.intellij.review.workbench.model.SectionsModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
+import app.drydock.review.ReviewAnnotation;
 import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.impl.DiffRequestProcessor;
 import com.intellij.diff.impl.DiffRequestProcessorListener;
@@ -33,6 +34,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.ActionLink;
@@ -149,6 +151,14 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
          * completes with the refusal to show, empty when the verdicts are written.
          */
         CompletableFuture<Optional<String>> approve(List<String> digests);
+
+        /**
+         * The card of a finding about the whole change, with the triage actions of a hunk's
+         * finding card; empty when the host draws none. EDT.
+         */
+        default Optional<JComponent> findingCard(ReviewAnnotation finding) {
+            return Optional.empty();
+        }
     }
 
     private final Project project;
@@ -160,17 +170,18 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     final JBLabel flaggedChip = new JBLabel(FLAGGED, AllIcons.Nodes.Bookmark, SwingConstants.LEFT);
     final JBLabel position = new JBLabel();
     private final JPanel holder = new JPanel(new BorderLayout());
-    /** The tour steps that reach the shown hunk: their numbers, titles and narratives. */
+    /** The tour step the shown hunk is listed under: its number, title and narrative. */
     final JPanel steps = new WidthTrackingPanel();
-    /** {@link #steps}, scrolling past {@link #STEPS_MAX_HEIGHT} so a long tour cannot crowd out the diff. */
-    private final JBScrollPane stepsScroll = new JBScrollPane(steps) {
-        @Override public Dimension getPreferredSize() {
-            Dimension size = super.getPreferredSize();
-            return new Dimension(size.width, Math.min(size.height, JBUI.scale(STEPS_MAX_HEIGHT)));
-        }
-    };
-    /** The steps block's tallest, in unscaled px: a title and about eight lines of narrative at reading leading. */
-    static final int STEPS_MAX_HEIGHT = 240;
+    /** {@link #steps}, scrolling when the narrative is taller than the share {@link #stepsSplitter} gives it. */
+    private final JBScrollPane stepsScroll = new JBScrollPane(steps);
+    /** The writeup | diff divider's proportion, per user. */
+    static final String STEPS_KEY = "drydock.review.flow.steps";
+    /**
+     * The step's writeup over the hunk's diff, with a divider the reviewer drags: a fixed height
+     * either crowded the diff or cut a long narrative, and which is worse depends on the step.
+     * With no writeup to show, the diff takes the whole height and the divider goes.
+     */
+    final OnePixelSplitter stepsSplitter = new OnePixelSplitter(true, STEPS_KEY, 0.25f);
     private final JBLabel placeholder = new JBLabel(LOADING, SwingConstants.CENTER);
     final JButton next = new JButton(NEXT);
     final JButton comment = new JButton(COMMENT, AllIcons.General.Balloon);
@@ -190,6 +201,13 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     final JButton reviewAndPost = new JButton(REVIEW_AND_POST);
     final JButton sendToSession = new JButton();
     final JBLabel finishNotice = new JBLabel();
+    /**
+     * The findings about the whole change, on the finish screen: they have no line of a diff to
+     * sit under, so this is where they are read and decided before the review is posted or sent.
+     */
+    final JPanel wholeChange = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.M)));
+    /** The findings {@link #wholeChange} shows; null before the first render. */
+    private List<ReviewAnnotation> shownWholeChange;
     private final ActionToolbar toolbar;
     /** The hunk the diff panel shows or loads: key and digest, so a changed hunk reloads. */
     private String shownHunk;
@@ -199,6 +217,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
      */
     private WorkbenchState failedIn;
     private Disposable lifetime;
+    /** The step {@link #steps} shows; null before the first render. */
+    private Optional<SectionsModel.Section> shownStep;
     private ReviewDiffRequests.RequestContext loaded;
     private boolean saving;
     private boolean posting;
@@ -299,15 +319,16 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
 
         steps.setBorder(JBUI.Borders.empty(ReviewTypography.L, ReviewTypography.XL, ReviewTypography.XL,
                 ReviewTypography.XL));
-        stepsScroll.setBorder(JBUI.Borders.customLineBottom(JBColor.border()));
+        stepsScroll.setBorder(JBUI.Borders.empty());
         stepsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         stepsScroll.setVisible(false);
         JPanel north = new JPanel(new BorderLayout());
         north.add(bar, BorderLayout.NORTH);
-        north.add(stepsScroll, BorderLayout.CENTER);
+        stepsSplitter.setFirstComponent(stepsScroll);
+        stepsSplitter.setSecondComponent(holder);
         JPanel diff = new JPanel(new BorderLayout());
         diff.add(north, BorderLayout.NORTH);
-        diff.add(holder, BorderLayout.CENTER);
+        diff.add(stepsSplitter, BorderLayout.CENTER);
         diff.add(south, BorderLayout.SOUTH);
         body.add(diff, DIFF_CARD);
         body.add(buildFinish(), FINISH_CARD);
@@ -346,7 +367,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         JPanel column = new JPanel();
         column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
         column.setOpaque(false);
-        for (JComponent part : new JComponent[] {heading, stats, unseenRow, buttons, finishNotice}) {
+        wholeChange.setOpaque(false);
+        for (JComponent part : new JComponent[] {heading, stats, unseenRow, buttons, finishNotice, wholeChange}) {
             part.setAlignmentX(Component.LEFT_ALIGNMENT);
             column.add(part);
             column.add(Box.createVerticalStrut(JBUI.scale(16)));
@@ -420,7 +442,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             position.setText("");
             flaggedChip.setVisible(false);
             setFooterEnabled(false);
-            renderSteps(List.of());
+            renderStep(Optional.empty());
             showPanel(null);
             // The first render starts with nothing shown, which showPanel treats as already shown:
             // clear the initial "Loading the diff…" here, or it stays under "Nothing to review.".
@@ -443,49 +465,59 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         flag.setText(flow.currentFlagged() ? UNFLAG : FLAG);
         composerLabel.setText("Comment on " + current.fileName() + " · " + current.lines());
         WorkbenchState state = flow.state();
-        renderSteps(state == null ? List.of() : stepsOf(state.sections(), current.key()));
+        renderStep(state == null ? Optional.empty() : stepOf(state.sections(), current.key()));
         showPanel(current);
         toolbar.updateActionsAsync();
     }
 
     /**
-     * The tour steps that reach the hunk with {@code hunkKey}, in tour order (pure): only a stored
-     * tour's steps, which carry the agent's narrative; computed sections have none to show.
+     * The tour step whose writeup the hunk with {@code hunkKey} shows (pure): the first step in tour
+     * order that reaches it, which is the one the queue lists the hunk under. A hunk several steps
+     * reach showed every one of their narratives, the earlier ones first, and the current step's
+     * was pushed out of sight. Empty for a step with no narrative, and for computed sections, which
+     * have none.
      */
-    static List<SectionsModel.Section> stepsOf(SectionsModel.Snapshot sections, String hunkKey) {
+    static Optional<SectionsModel.Section> stepOf(SectionsModel.Snapshot sections, String hunkKey) {
         if (sections.source() != SectionsModel.Source.TOUR) {
-            return List.of();
+            return Optional.empty();
         }
         return sections.sections().stream()
-                .filter(section -> !section.narrative().isBlank())
                 .filter(section -> section.hunks().stream().anyMatch(card -> card.hunkId().equals(hunkKey)))
-                .toList();
+                .findFirst()
+                .filter(section -> !section.narrative().isBlank());
     }
 
-    /** Shows {@code reaching}'s numbers, titles and narratives above the diff; hidden when there are none. */
-    private void renderSteps(List<SectionsModel.Section> reaching) {
+    /** Shows {@code step}'s number, title and narrative above the diff; hidden when there is none. */
+    private void renderStep(Optional<SectionsModel.Section> step) {
+        if (step.equals(shownStep)) {
+            return; // the same step: rebuilding would throw away the reader's scroll position
+        }
+        shownStep = step;
         steps.removeAll();
-        for (SectionsModel.Section step : reaching) {
+        step.ifPresent(shown -> {
             // The section's title is the centre's page title; its number sits before it, muted.
             SimpleColoredComponent heading = new SimpleColoredComponent();
             heading.setOpaque(false);
             heading.setIpad(JBUI.emptyInsets());
             heading.setFont(ReviewTypography.font(ReviewTypography.Role.PAGE_NUMBER));
-            heading.append("§" + step.number() + "  ", ReviewTypography.MUTED);
-            heading.append(step.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-            heading.setToolTipText(step.title());
+            heading.append("§" + shown.number() + "  ", ReviewTypography.MUTED);
+            heading.append(shown.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+            heading.setToolTipText(shown.title());
             ReviewProse narrative = ReviewTypography.formatted(ReviewTypography.Role.READING);
-            narrative.setMarkdown(step.narrative());
+            narrative.setMarkdown(shown.narrative());
             JPanel block = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.M)));
             block.setOpaque(false);
             block.add(heading);
-            block.add(ReviewTypography.measured(narrative));
+            // The full width of the centre: capped at the reading measure, a narrative on a wide
+            // screen broke every 80 characters beside an empty half pane, and the breaks read as the
+            // author's. Only the narrative's own blank lines separate its parts (ReviewProse).
+            block.add(ReviewTypography.fullWidth(narrative));
             steps.add(block);
-        }
-        stepsScroll.setVisible(!reaching.isEmpty());
+        });
+        stepsScroll.setVisible(step.isPresent());
         stepsScroll.getVerticalScrollBar().setValue(0);
-        stepsScroll.revalidate();
-        stepsScroll.repaint();
+        stepsSplitter.revalidate();
+        stepsSplitter.repaint();
     }
 
     private void setFooterEnabled(boolean enabled) {
@@ -520,6 +552,46 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         sendToSession.setText(sending ? SENDING : "Send " + toSend + " to Session");
         sendToSession.setVisible(outbox.sessionBound());
         sendToSession.setEnabled(!sending && outbox.pending());
+        renderWholeChange(state == null ? List.of() : state.wholeChange());
+    }
+
+    static final String WHOLE_CHANGE = "About the whole change";
+
+    /**
+     * The whole-change findings' cards, rebuilt only when the findings differ: a rebuild on
+     * every state would take the comment a reviewer is typing into one of them.
+     */
+    private void renderWholeChange(List<ReviewAnnotation> findings) {
+        if (findings.equals(shownWholeChange)) {
+            return;
+        }
+        shownWholeChange = findings;
+        disposeWholeChange();
+        if (!findings.isEmpty()) {
+            wholeChange.add(ReviewTypography.label(WHOLE_CHANGE, ReviewTypography.Role.EYEBROW));
+        }
+        for (ReviewAnnotation finding : findings) {
+            actions.findingCard(finding).ifPresent(card -> {
+                if (card instanceof FindingInlayCard findingCard) {
+                    // No editor gives this card its width: the reading measure, as the queue's prose.
+                    findingCard.setWrapWidth(ReviewTypography.measure() + JBUI.scale(64));
+                }
+                wholeChange.add(card);
+            });
+        }
+        wholeChange.setVisible(!findings.isEmpty());
+        wholeChange.revalidate();
+        wholeChange.repaint();
+    }
+
+    /** Disposes the whole-change cards, so a completion that arrives late changes nothing. */
+    private void disposeWholeChange() {
+        for (Component card : wholeChange.getComponents()) {
+            if (card instanceof JComponent component) {
+                ReviewDiffInlays.disposeCard(component);
+            }
+        }
+        wholeChange.removeAll();
     }
 
     /**
@@ -843,6 +915,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     @Override
     public void dispose() {
         endPanel();
+        disposeWholeChange();
         shownHunk = null;
         failedIn = null;
     }

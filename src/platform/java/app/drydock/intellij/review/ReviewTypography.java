@@ -23,7 +23,7 @@ import java.util.Objects;
  * The review workbench's typography: one table of type roles, one spacing
  * scale, and the prose/measure helpers every review surface reads — the
  * section view, the agent take, the Sections navigator, the finding card
- * and the inbox — so their text renders with one hierarchy and one rhythm
+ * and the comment composer — so their text renders with one hierarchy and one rhythm
  * instead of per-view copies (AGENTS.md: shared presentation logic lives in
  * one utility).
  *
@@ -162,7 +162,23 @@ final class ReviewTypography {
      * the wrapped height is right from the first pass.
      */
     static JComponent measured(@NotNull JComponent child) {
-        JPanel panel = new JPanel(new MeasureLayout(child));
+        return sized(child, true);
+    }
+
+    /**
+     * {@code child} (a wrapped prose component) at the full width of its
+     * container, its height measured at that width: for a narrative in the
+     * wide centre, where the lines follow the window and only the author's
+     * blank lines break the text into parts. A text component reports its
+     * preferred height for the width it last had, so without this the first
+     * layout reserves the height of another width and clips or pads the text.
+     */
+    static JComponent fullWidth(@NotNull JComponent child) {
+        return sized(child, false);
+    }
+
+    private static JComponent sized(JComponent child, boolean capped) {
+        JPanel panel = new JPanel(new MeasureLayout(child, capped));
         panel.setOpaque(false);
         panel.add(child);
         return panel;
@@ -201,9 +217,10 @@ final class ReviewTypography {
     static final SimpleTextAttributes MUTED_SMALL =
             new SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, UIUtil.getContextHelpForeground());
 
-    /** One child, at most the measure wide; its height measured at that width. */
+    /** One child, at most the measure wide when capped, else as wide as the container; its height measured at that width. */
     private static final class MeasureLayout implements LayoutManager {
         private final JComponent child;
+        private final boolean capped;
         /**
          * The width the child was last laid out at; 0 before the first layout. The preferred height
          * is measured there: measured at the full measure instead, prose in a container narrower
@@ -211,8 +228,9 @@ final class ReviewTypography {
          */
         private int laidOutWidth;
 
-        MeasureLayout(JComponent child) {
+        MeasureLayout(JComponent child, boolean capped) {
             this.child = Objects.requireNonNull(child, "child");
+            this.capped = capped;
         }
 
         @Override public void addLayoutComponent(String name, Component comp) {
@@ -224,7 +242,7 @@ final class ReviewTypography {
         @Override public Dimension preferredLayoutSize(Container parent) {
             Insets insets = parent.getInsets();
             int width = laidOutWidth > 0 ? laidOutWidth : measure();
-            return new Dimension(measure() + insets.left + insets.right,
+            return new Dimension((capped ? measure() : width) + insets.left + insets.right,
                     measuredHeight(width) + insets.top + insets.bottom);
         }
 
@@ -242,7 +260,7 @@ final class ReviewTypography {
         @Override public void layoutContainer(Container parent) {
             Insets insets = parent.getInsets();
             int available = parent.getWidth() - insets.left - insets.right;
-            int width = Math.min(measure(), Math.max(1, available));
+            int width = capped ? Math.min(measure(), Math.max(1, available)) : Math.max(1, available);
             child.setBounds(insets.left, insets.top, width, measuredHeight(width));
             if (width != laidOutWidth) {
                 laidOutWidth = width;

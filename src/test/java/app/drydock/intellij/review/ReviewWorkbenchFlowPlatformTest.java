@@ -79,7 +79,7 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
     /** The fixture's state with an approved, current verdict on each of {@code approved}'s digests. */
     private static WorkbenchState state(Set<String> approved) {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, ROWS, WorkbenchState.Filter.ALL,
-                Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
+                Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
                 SectionsModel.Snapshot.EMPTY, new WorkbenchState.SectionsChoice(
                         Optional.of(WorkbenchState.Navigator.FILES), Optional.empty()), approved);
     }
@@ -419,7 +419,7 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         }
     }
 
-    public void testTheStepsShownAboveAHunkAreTheTourStepsThatReachIt() {
+    public void testTheStepShownAboveAHunkIsTheFirstTourStepThatReachesIt() {
         SectionsModel.Hunk card = new SectionsModel.Hunk("A.java", 0, "h_A.java_0", "d0", "1-3", "n1", 0, 1,
                 List.of(2), false, Optional.empty(), Optional.empty());
         SectionsModel.Section first = new SectionsModel.Section("step:s1", 1, Optional.of("s1"), "One",
@@ -431,10 +431,11 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         SectionsModel.Snapshot tour = new SectionsModel.Snapshot(SectionsModel.Source.TOUR, Optional.empty(),
                 List.of(first, second, elsewhere));
 
-        assertEquals(List.of(first, second), ReviewWorkbenchFlowView.stepsOf(tour, "h_A.java_0"));
-        assertEquals(List.of(), ReviewWorkbenchFlowView.stepsOf(tour, "h_B.java_0"));
-        assertEquals("computed sections carry no narrative to show", List.of(),
-                ReviewWorkbenchFlowView.stepsOf(new SectionsModel.Snapshot(SectionsModel.Source.COMPUTED,
+        assertEquals("only the step the queue lists the hunk under, not every step that reaches it",
+                Optional.of(first), ReviewWorkbenchFlowView.stepOf(tour, "h_A.java_0"));
+        assertEquals(Optional.empty(), ReviewWorkbenchFlowView.stepOf(tour, "h_B.java_0"));
+        assertEquals("computed sections carry no narrative to show", Optional.empty(),
+                ReviewWorkbenchFlowView.stepOf(new SectionsModel.Snapshot(SectionsModel.Source.COMPUTED,
                         Optional.empty(), List.of(first)), "h_A.java_0"));
     }
 

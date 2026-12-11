@@ -143,8 +143,7 @@ public class ReviewSymbolNavigationPlatformTest extends BasePlatformTestCase {
                 Optional.empty(), List.of(HunkIds.hunkId("src/A.java", 0)),
                 List.of(HunkDigest.of("src/A.java", hunk)), 0, 1);
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, new ReviewTabModel.Snapshot(List.of(row), 1, 0),
-                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(),
-                WorkbenchState.InboxChoice.DEFAULT);
+                WorkbenchState.Filter.ALL, Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of());
     }
 
     private static void layOut(Container root) {

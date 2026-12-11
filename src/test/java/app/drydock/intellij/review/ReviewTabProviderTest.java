@@ -5,7 +5,6 @@ import app.drydock.git.ReviewBase;
 import app.drydock.git.UnifiedDiff;
 import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.workbench.model.FlowModel;
-import app.drydock.intellij.review.workbench.model.InboxModel;
 import app.drydock.intellij.review.workbench.model.OutboxModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import app.drydock.review.AnnotationStatus;
@@ -450,10 +449,12 @@ class ReviewTabProviderTest {
         ReviewAnnotation.Key key = finding.key();
         FindingInlayCard triageCard = onEdtGet(() -> new FindingInlayCard(finding, Optional.empty(),
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
+            @Override public void confirmPost() { }
+            @Override public void confirmFix() { }
             @Override public void dismiss() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
+            @Override public void challenge(String text) { }
         }));
 
         onEdt(() -> cards.confirm(key, triageCard));
@@ -698,10 +699,12 @@ class ReviewTabProviderTest {
     private static FindingInlayCard card(ReviewAnnotation finding) {
         return onEdtGet(() -> new FindingInlayCard(finding, Optional.empty(),
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
+            @Override public void confirmPost() { }
+            @Override public void confirmFix() { }
             @Override public void dismiss() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
+            @Override public void challenge(String text) { }
         }));
     }
 
@@ -797,7 +800,7 @@ class ReviewTabProviderTest {
     }
 
     @Test
-    void theInboxFileScopeFollowsTheHunkTheFlowShows() {
+    void theSelectedFileFollowsTheHunkTheFlowShows() {
         FlowModel.Hunk onB = new FlowModel.Hunk("h", "src/B.java", 0, "d", "1", "n1", 0, 1, Set.of("n1"), 0, false);
         assertEquals(Optional.of("src/B.java"), ReviewTabProvider.followedFile(Optional.of(onB), "src/A.java"));
         assertEquals(Optional.of("src/B.java"), ReviewTabProvider.followedFile(Optional.of(onB), null));
@@ -805,15 +808,6 @@ class ReviewTabProviderTest {
                 "the same file rebuilds nothing");
         assertEquals(Optional.empty(), ReviewTabProvider.followedFile(Optional.empty(), "src/A.java"),
                 "the finish screen keeps the last file");
-
-        ReviewAnnotation onA = finding("a", "src/A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN);
-        ReviewAnnotation onBFinding = finding("b", "src/B.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN);
-        WorkbenchState state = WorkbenchState.of("repo", WorkbenchState.Mode.LOCAL,
-                new ReviewTabModel.Snapshot(List.of(), 0, 0), WorkbenchState.Filter.ALL,
-                ReviewTabProvider.followedFile(Optional.of(onB), "src/A.java"), WorkbenchState.View.CHANGES_ONLY,
-                List.of(onA, onBFinding),
-                new WorkbenchState.InboxChoice(InboxModel.Tab.TO_TRIAGE, InboxModel.Scope.FILE));
-        assertEquals(List.of(onBFinding), state.inbox().cards().stream().map(InboxModel.Card::finding).toList());
     }
 
     /** The remote half: the provider hands loading/selection/lifecycle to the T71 controller (INV-60, INV-62). */

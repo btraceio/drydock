@@ -179,7 +179,7 @@
              build.gradle.kts, resolved at runtime through
              intellij.platform.vcs.impl. -->
         <!-- The review workbench (one reusable editor tab per project): the
-             review's diff hosted next to its navigator, inbox and outbox. -->
+             review's diff hosted next to its navigator, over its outbox. -->
         <fileEditorProvider
                 implementation="app.drydock.intellij.review.ReviewWorkbenchEditorProvider"/>
         <!-- Task files live outside every project; Edit must open them writable. -->
@@ -224,7 +224,7 @@
                   topic="app.drydock.intellij.DrydockSessionsListener"/>
     </applicationListeners>
     <actions>
-        <!-- The review comment composer in the workbench inbox, for the selected lines. -->
+        <!-- The review comment composer, opened in the diff under the selected lines. -->
         <action id="Drydock.Review.CommentOnSelection"
                 class="app.drydock.intellij.review.ReviewSelectionAction"
                 text="Comment on Selection"

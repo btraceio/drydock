@@ -249,10 +249,12 @@ class ReviewDiffInlaysTest {
         public javax.swing.JComponent card(ReviewAnnotation finding, Optional<String> driftHint) {
             FindingInlayCard card = new FindingInlayCard(finding, driftHint,
                     Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
-                        @Override public void confirm() { }
+                        @Override public void confirmPost() { }
+                        @Override public void confirmFix() { }
                         @Override public void dismiss() { }
                         @Override public void undo() { }
                         @Override public void comment(String text) { }
+                        @Override public void challenge(String text) { }
                     });
             built.add(card);
             return card;
@@ -661,6 +663,50 @@ class ReviewDiffInlaysTest {
     }
 
     /**
+     * The comment composer is the user's unsaved text: a finding rebuild
+     * leaves its inlay alone, another file's diff shows none of it, and
+     * closing or disposing releases it.
+     */
+    @Test
+    void theOpenComposerSitsUnderItsLineAndSurvivesAFindingRebuild() {
+        FakeEdt edt = new FakeEdt();
+        CardEditor right = new CardEditor();
+        ReviewDiffInlays inlays = new ReviewDiffInlays(edt,
+                new FixedHosts(new FakeViewer("src/A.java", new FakeEditor(), right)), new RealCards());
+        javax.swing.JPanel bubble = new javax.swing.JPanel();
+
+        onEdt(() -> {
+            inlays.viewerChanged(ANY_VIEWER);
+            edt.pump();
+            inlays.openComposer(new ReviewDiffInlays.Composer("src/B.java", "n1", bubble));
+            edt.pump();
+        });
+        assertFalse(right.cards.contains(bubble), "the viewer shows another file: nothing is drawn");
+
+        onEdt(() -> {
+            inlays.openComposer(new ReviewDiffInlays.Composer("src/A.java", "n1", bubble));
+            edt.pump();
+        });
+        assertEquals(1, right.cards.stream().filter(bubble::equals).count());
+        FakeInlay placed = right.inlays.get(right.cards.indexOf(bubble));
+
+        onEdt(() -> {
+            inlays.setDecorations(decorations("src/A.java",
+                    List.of(finding("f1", "src/A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN)),
+                    "n1"));
+            edt.pump();
+            inlays.rebuildRequested();
+            edt.pump();
+        });
+        assertFalse(placed.released, "a finding rebuild does not take the half-written comment away");
+        assertEquals(1, right.cards.stream().filter(bubble::equals).count(), "and does not place it twice");
+
+        onEdt(inlays::closeComposer);
+        assertTrue(placed.released, "closing releases the inlay");
+        assertTrue(inlays.composer().isEmpty());
+    }
+
+    /**
      * The T6-fix regression: releasing an inlay must dispose its card too,
      * so the owner's late async completion on the detached card changes
      * nothing (T4's disposal contract, invoked by the inlay's owner).
@@ -682,7 +728,7 @@ class ReviewDiffInlaysTest {
         });
         FindingInlayCard live = cards.built.get(0);
 
-        onEdt(() -> button(live, "Agree").doClick()); // an action goes in flight
+        onEdt(() -> button(live, "Confirm Fix").doClick()); // an action goes in flight
         onEdt(() -> assertTrue(live.isBusy(), "the action is in flight on the live card"));
 
         onEdt(() -> { // the rebuild releases the inlay — and disposes the card with it
@@ -692,14 +738,14 @@ class ReviewDiffInlaysTest {
         assertTrue(right.inlays.get(0).released, "the prior inlay is disposed");
 
         onEdt(live::complete); // the owner's late completion
-        onEdt(() -> assertFalse(button(live, "Agree").isEnabled(),
+        onEdt(() -> assertFalse(button(live, "Confirm Fix").isEnabled(),
                 "a late completion on the detached card is inert: the controls stay dead"));
 
         FindingInlayCard rebuilt = cards.built.get(1); // the rebuild's fresh card
-        onEdt(() -> button(rebuilt, "Agree").doClick());
+        onEdt(() -> button(rebuilt, "Confirm Fix").doClick());
         onEdt(inlays::dispose);
         onEdt(rebuilt::complete);
-        onEdt(() -> assertFalse(button(rebuilt, "Agree").isEnabled(),
+        onEdt(() -> assertFalse(button(rebuilt, "Confirm Fix").isEnabled(),
                 "dispose releases the card too: a late completion changes nothing"));
     }
 
@@ -809,7 +855,7 @@ class ReviewDiffInlaysTest {
 
         onEdt(() -> card[0] = (FindingInlayCard) ReviewDiffInlays.triageCards(
                 Clock.fixed(NOW, ZoneOffset.UTC), actions).card(finding, Optional.empty()));
-        onEdt(() -> button(card[0], "Agree").doClick());
+        onEdt(() -> button(card[0], "Confirm Fix").doClick());
 
         assertEquals(finding.key(), actions.key);
         assertEquals(card[0], actions.card);
@@ -821,8 +867,16 @@ class ReviewDiffInlaysTest {
 
         @Override
         public void confirm(ReviewAnnotation.Key key, FindingInlayCard card) {
+        }
+
+        @Override
+        public void requestFix(ReviewAnnotation.Key key, FindingInlayCard card) {
             this.key = key;
             this.card = card;
+        }
+
+        @Override
+        public void challenge(ReviewAnnotation.Key key, FindingInlayCard card, String text) {
         }
 
         @Override
