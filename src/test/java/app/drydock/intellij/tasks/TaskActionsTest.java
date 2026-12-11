@@ -12,6 +12,7 @@ import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.domain.SshRemote;
+import app.drydock.domain.WorkspaceBoxBinding;
 import app.drydock.git.BranchRef;
 import app.drydock.git.GhCliService.BranchPullRequest;
 import app.drydock.git.GhCliService.OpenIssue;
@@ -224,7 +225,8 @@ class TaskActionsTest {
         assertEquals(expected, Set.copyOf(toolbar), "every action but the menu-only ones, and no other");
         assertTrue(Collections.disjoint(menuOnly, toolbar), "the pull-request commands are not toolbar buttons");
         assertEquals(Set.of(TaskMenu.Item.REVIEW_PULL_REQUEST, TaskMenu.Item.BABYSIT_PR, TaskMenu.Item.BABYSIT_ASSIGNED_PR,
-                TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED),
+                TaskMenu.Item.STOP_BABYSITTING, TaskMenu.Item.SHOW_BABYSITTER, TaskMenu.Item.SHOW_WATCHED,
+                TaskMenu.Item.OPEN_REMOTE_WORKBENCH),
                 TaskActions.MENU_ONLY);
         assertTrue(actions.keySet().containsAll(TaskActions.MENU_ONLY), "menu-only still means TaskActions owns it");
         assertEquals(actions.size() - 3 - TaskActions.MENU_ONLY.size(), toolbar.size(),
@@ -277,6 +279,8 @@ class TaskActionsTest {
                 withBabysit(watched, engagement.get(watched.session().id())),
                 withBabysit(babysitter, engagement.get(babysitter.session().id())),
                 withBabysit(babysitter, ended),
+                // A workspace-box row, so the remote workbench entry counts as used.
+                onWorkspaceBox(row(true, new TaskPlacement.Here())),
                 pullRequest(Optional.of("https://github.com/DataDog/repo/pull/7")),
                 new PullRequestRow(Path.of("/repo").toAbsolutePath(), new OpenPullRequest(8, "Conflicts", "pr-8", "main",
                         false, Optional.empty(), Optional.empty(), true)),
@@ -324,6 +328,14 @@ class TaskActionsTest {
     private static ProjectRow project(IdleWorktree... inactive) {
         return new ProjectRow(SharedProject.local(RepositoryId.newId(), Path.of("/repo").toAbsolutePath(), "repo", Instant.EPOCH),
                 false, false, List.of(), List.of(inactive), 0);
+    }
+
+    /** The same row bound to a workspace box: a remote session row. */
+    private static TaskNode.TaskRow onWorkspaceBox(TaskNode.TaskRow row) {
+        return new TaskNode.TaskRow(row.session().toBuilder().workspaceBox(Optional.of(
+                        new WorkspaceBoxBinding("drydock-box", "/home/user/repo"))).build(),
+                row.activity(), row.running(), row.branch(), row.placement(), row.readOnly(),
+                row.folderMissing(), row.resumable());
     }
 
     private static TaskNode.TaskRow withOpenPullRequest(TaskNode.TaskRow row) {

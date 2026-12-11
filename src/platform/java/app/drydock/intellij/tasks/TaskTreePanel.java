@@ -1369,12 +1369,11 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 return new AnAction[] {addRemoteRepository};
             }
             // TaskMenu skips an Item without an action.
-            return TaskActions.withRemoteReveal(e.getData(SELECTED_NODE),
-                    TaskMenu.group(e.getData(SELECTED_NODE), selection == null ? List.of() : selection, this.actions,
+            return TaskMenu.group(e.getData(SELECTED_NODE), selection == null ? List.of() : selection, this.actions,
                     root != null && jiraEnabled.test(root),
                     root != null && pullRequestsEnabled.test(root),
                     displayed.get(), tasks.get(), watched.get())
-                            .getChildActionsOrStubs());
+                            .getChildActionsOrStubs();
         }
     }
 
