@@ -124,10 +124,21 @@ final class AgentTabCommands {
      * lease) and that session still sits in the primary or held slot — a
      * closed held pane or a released attachment is no target, and nothing
      * else is substituted for it.
+     *
+     * <p>A window that has just opened has activated nothing yet: the host
+     * restores its remembered session into the primary slot passively, with
+     * no current session. The tab then shows that one pane and no other, so
+     * it is the target -- without this the tab's popup carried no session
+     * command at all until something was activated, while the pane's own
+     * strip offered every one of them. With a held pane beside it there are
+     * two candidates and nothing says which was meant: still no target.</p>
      */
     static Optional<ManagedSessionId> lastFocusedAttached(SessionHostController.Layout layout, boolean attached) {
         if (!attached) {
             return Optional.empty();
+        }
+        if (layout.current().isEmpty()) {
+            return layout.held().isPresent() ? Optional.empty() : layout.primary();
         }
         return layout.current().filter(id ->
                 layout.primary().filter(id::equals).isPresent() || layout.held().filter(id::equals).isPresent());
