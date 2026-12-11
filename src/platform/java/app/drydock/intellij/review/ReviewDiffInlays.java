@@ -32,7 +32,10 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -211,10 +214,8 @@ public final class ReviewDiffInlays {
     private Composer composer;
     private Owned composerInlay;
     private Decorations decorations;
-    private final List<Owned> inlays = new ArrayList<>();
-    private final List<Owned> marks = new ArrayList<>();
-    /** The cards behind the live inlays: released with them, disposed first. */
-    private final List<JComponent> liveCards = new ArrayList<>();
+    /** What the layer has drawn, in the order of the decorations' findings. */
+    private final List<Drawn> drawn = new ArrayList<>();
     private boolean rebuildPending;
     private boolean disposed;
 
@@ -374,7 +375,7 @@ public final class ReviewDiffInlays {
         scheduleRebuild();
     }
 
-    /** A store change arrived: rebuild with the current decorations, coalesced. */
+    /** A store change arrived: redraw what changed in the current decorations, coalesced. */
     public void rebuildRequested() {
         requireEdt();
         if (disposed) {
@@ -404,30 +405,50 @@ public final class ReviewDiffInlays {
         rebuildPending = true;
         edt.invokeLater(() -> {
             rebuildPending = false;
-            decorateNow();
+            decorate(true);
         });
     }
 
+    /** The viewer's text is new (another viewer, a rediff): nothing drawn before is kept. */
     private void decorateNow() {
+        decorate(false);
+    }
+
+    /**
+     * Draws the current decorations. With {@code keep}, a finding that is
+     * drawn already, unchanged and on the same line, keeps its card and
+     * inlay: releasing every inlay and inserting it again collapses the
+     * editor's height and grows it back as the new cards are measured,
+     * which moved the diff away from the card the reviewer had just
+     * clicked. A card is drawn anew when its finding changed, and so is
+     * every later card of the same line, so the cards under one line stay
+     * in the findings' order.
+     */
+    private void decorate(boolean keep) {
         if (!EventQueue.isDispatchThread()) {
-            edt.invokeLater(this::decorateNow);
-            return;
-        }
-        releaseDecorations();
-        if (disposed) {
+            edt.invokeLater(() -> decorate(keep));
             return;
         }
         Decorations current = decorations;
         ViewerHost host = viewer;
-        if (host == null || current == null) {
+        if (disposed || !keep || host == null || current == null
+                // the viewer shows another file's request: never paint A's findings on B's diff
+                || !host.requestPath().map(current.path()::equals).orElse(false)
+                // the file was edited after the review: its line keys point at other lines now
+                || host.stale()) {
+            releaseDecorations();
+        }
+        if (disposed || host == null || current == null
+                || !host.requestPath().map(current.path()::equals).orElse(false) || host.stale()) {
             return;
         }
-        if (!host.requestPath().map(current.path()::equals).orElse(false)) {
-            return; // the viewer shows another file's request: never paint A's findings on B's diff
+        Map<ReviewAnnotation.Key, Drawn> before = new HashMap<>();
+        for (Drawn old : drawn) {
+            before.put(old.finding().key(), old);
         }
-        if (host.stale()) {
-            return; // the file was edited after the review: its line keys point at other lines now
-        }
+        record Wanted(ReviewAnnotation finding, ReviewFindingPlacement.Placement placement, int line, Drawn kept) { }
+        List<Wanted> wanted = new ArrayList<>();
+        Set<String> redrawn = new HashSet<>(); // "side:line" slots where a card changed
         for (ReviewAnnotation finding : current.findings()) {
             if (finding.resolved() || !finding.file().equals(current.path())) {
                 continue; // every unresolved finding of this file, any triage (Undo stays reachable)
@@ -435,13 +456,33 @@ public final class ReviewDiffInlays {
             ReviewFindingPlacement.Placement placement = ReviewFindingPlacement.placement(
                     finding.startKey(), current.rowKeys(), current.firstHunkFallback());
             int line = host.oneSideLine(placement.side(), placement.line());
-            EditorHost editor = host.editorOn(placement.side());
+            String slot = placement.side() + ":" + line;
+            Drawn old = before.get(finding.key());
+            boolean same = old != null && !redrawn.contains(slot) && old.side() == placement.side()
+                    && old.line() == line && old.finding().equals(finding)
+                    && old.driftHint().equals(placement.driftHint());
+            if (same) {
+                before.remove(finding.key());
+            } else {
+                redrawn.add(slot);
+            }
+            wanted.add(new Wanted(finding, placement, line, same ? old : null));
+        }
+        drawn.clear();
+        for (Wanted want : wanted) {
+            if (want.kept() != null) {
+                drawn.add(want.kept());
+                continue;
+            }
+            ReviewAnnotation finding = want.finding();
+            int line = want.line();
+            EditorHost editor = host.editorOn(want.placement().side());
             if (editor == null || line < 0 || line >= editor.lineCount()) {
                 continue; // no editor line to address; never a wrong-line guess
             }
-            JComponent card = cards.card(finding, placement.driftHint());
-            inlays.add(editor.insertCardAfter(line, card));
-            liveCards.add(card);
+            JComponent card = cards.card(finding, want.placement().driftHint());
+            Owned inlay = editor.insertCardAfter(line, card);
+            List<Owned> marks = new ArrayList<>();
             marks.add(editor.addGutterMark(line, finding));
             ReviewFindingPlacement.range(finding.startKey(), finding.endKey(), current.rowKeys())
                     .ifPresent(range -> {
@@ -451,8 +492,17 @@ public final class ReviewDiffInlays {
                             marks.add(editor.addFindingRange(start, end, finding));
                         }
                     });
+            drawn.add(new Drawn(finding, want.placement().driftHint(), want.placement().side(), line,
+                    card, inlay, marks));
         }
+        // The changed, moved or gone, released only now that their successors are in: taking a
+        // card out first shortens the editor, and one scrolled to its end slides down for good.
+        release(List.copyOf(before.values()));
     }
+
+    /** One finding as drawn: its card, the inlay holding it and its highlighters, at {@code line} of a side's editor. */
+    private record Drawn(ReviewAnnotation finding, Optional<String> driftHint, Side side, int line,
+                         JComponent card, Owned inlay, List<Owned> marks) { }
 
     /**
      * Explicit removal: every prior card disposed, every prior inlay
@@ -461,9 +511,16 @@ public final class ReviewDiffInlays {
      * lists end up empty whatever happened.
      */
     private void releaseDecorations() {
-        disposeReleasedCards();
-        releaseAll(inlays);
-        releaseAll(marks);
+        List<Drawn> all = List.copyOf(drawn);
+        drawn.clear();
+        release(all);
+    }
+
+    /** Releases {@code gone}: its cards disposed first, then every inlay, then every highlighter. */
+    private static void release(List<Drawn> gone) {
+        disposeReleasedCards(gone);
+        releaseAll(gone.stream().map(Drawn::inlay).toList());
+        releaseAll(gone.stream().flatMap(entry -> entry.marks().stream()).toList());
     }
 
     /**
@@ -471,23 +528,19 @@ public final class ReviewDiffInlays {
      * late completion on a detached card then changes nothing (T4's
      * disposal contract, invoked by the inlay's owner).
      */
-    private void disposeReleasedCards() {
-        List<JComponent> detached = List.copyOf(liveCards);
-        liveCards.clear();
-        for (JComponent card : detached) {
+    private static void disposeReleasedCards(List<Drawn> gone) {
+        for (Drawn entry : gone) {
             try {
-                disposeCard(card);
+                disposeCard(entry.card());
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "Disposing a released finding card failed", e);
             }
         }
     }
 
-    /** Releases every handle even when an earlier one throws; the lists are cleared before any release runs. */
+    /** Releases every handle even when an earlier one throws; the layer forgot them before any release runs. */
     private static void releaseAll(List<Owned> owned) {
-        List<Owned> pending = List.copyOf(owned);
-        owned.clear();
-        for (Owned handle : pending) {
+        for (Owned handle : owned) {
             try {
                 handle.release();
             } catch (RuntimeException e) {
