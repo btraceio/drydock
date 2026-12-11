@@ -1101,12 +1101,27 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         // The global add gesture for the popup's empty-space selection. A
         // remote (SSH) repository cannot be a window's project, so this is
         // the one registration gesture that creates one.
-        AnAction addRemoteRepository = addRemoteRepositoryAction();
-        TreeMenu treeMenu = new TreeMenu(menuActions, addRemoteRepository, delayedTaskActions,
+        // The gestures that belong to no row — registering a project,
+        // local or remote, and a refresh — are one list for both ways into
+        // a rowless popup: a right-click on blank space (the dispatcher's
+        // background group) and the keyboard's context menu with nothing
+        // selected (the tree menu's no-selection branch). Before, the two
+        // offered different single entries, and Add Remote Repository was
+        // reachable from the keyboard alone.
+        List<AnAction> rowless = List.of(addOpenProject, addRemoteRepositoryAction(),
+                Separator.getInstance(), refresh);
+        DefaultActionGroup rowlessGroup = new DefaultActionGroup();
+        AnAction newSession = ActionManager.getInstance().getAction("Drydock.NewTask");
+        if (newSession != null) {
+            rowlessGroup.add(newSession);
+            rowlessGroup.addSeparator();
+        }
+        rowlessGroup.addAll(rowless);
+        TreeMenu treeMenu = new TreeMenu(menuActions, rowlessGroup, delayedTaskActions,
                 newDelayedTask, refreshTasksAction, JiraTreeActions::jiraEnabled, PrTreeActions::pullRequestsEnabled,
                 () -> displayedNodes, () -> displayedTasks, TaskTreeMapping::watchedSnapshot,
                 GraphActions.startAction(project, inbox));
-        popups = new BackgroundPopupDispatcher(project, treeMenu, "Drydock.TaskTree.Popup");
+        popups = new BackgroundPopupDispatcher(project, treeMenu, "Drydock.TaskTree.Popup", rowless);
         Disposer.register(this, popups);
         popups.register(tree, treeScroll.getViewport());
         popups.register(inbox, inboxScroll.getViewport());
@@ -1346,10 +1361,9 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             }
             List<TaskNode> selection = e.getData(SELECTED_NODES);
             Path root = e.getData(SELECTED_PROJECT_ROOT);
-            // No selection (an empty area of the tree or the inbox): the
-            // global add gestures live here. A remote (SSH) repository
-            // cannot be a window's project, so it is the one registration
-            // this popup offers outright.
+            // No selection (the keyboard's context menu on an empty tree
+            // or inbox): the rowless gestures, the same list a right-click
+            // on blank space shows.
             if (e.getData(SELECTED_NODE) == null && selection == null && root == null) {
                 return new AnAction[] {addRemoteRepository};
             }

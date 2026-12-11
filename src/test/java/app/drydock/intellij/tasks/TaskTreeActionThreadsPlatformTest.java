@@ -335,8 +335,18 @@ public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
             assertTrue(delayedChildren.length > 0);
             AnAction[] background = popups.backgroundGroup().getChildren(null);
             for (AnAction child : delayedChildren) {
-                assertFalse(Arrays.asList(background).contains(child));
+                // Separators are one shared instance; only a real action could leak.
+                if (!(child instanceof Separator)) {
+                    assertFalse(Arrays.asList(background).contains(child));
+                }
             }
+            // Blank space offers what belongs to no row: a session, the
+            // registrations, a refresh — in that order, the groups separated.
+            List<String> blank = Arrays.stream(background)
+                    .map(child -> child instanceof Separator ? "-" : child.getTemplatePresentation().getText())
+                    .toList();
+            assertEquals(List.of("New Session…", "-", "Add Open Project to Drydock", "Add Remote Repository…",
+                    "-", "Refresh"), blank);
 
             Disposer.dispose(panel);
             disposedHere = true;

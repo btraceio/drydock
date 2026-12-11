@@ -211,7 +211,7 @@ public class BackgroundPopupDispatcherPlatformTest extends BasePlatformTestCase 
         for (Shown popup : shown) {
             assertSame(dispatcher.backgroundGroup(), popup.group());
         }
-        assertEquals("New Task…", newTask(dispatcher).getTemplatePresentation().getText());
+        assertEquals("New Session…", newTask(dispatcher).getTemplatePresentation().getText());
         assertEquals(0, list.getSelectedIndex());
         assertEquals(2, tree.getMinSelectionRow());
     }
