@@ -108,7 +108,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: >-
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG"
-          --generate-notes plugin-artifacts/*.zip
+          --generate-notes plugin-artifacts/distributions/*.zip
 
       - name: Publish updatePlugins.xml to gh-pages
         env:
@@ -122,7 +122,7 @@ jobs:
             git switch --orphan gh-pages
           fi
           if [ -f updatePlugins.xml ]; then
-            python3 - plugin-artifacts/updatePlugins.xml updatePlugins.xml <<'PY'
+            python3 - plugin-artifacts/updateSite/updatePlugins.xml updatePlugins.xml <<'PY'
           import re
           import sys
           import xml.etree.ElementTree as ET
@@ -165,7 +165,7 @@ jobs:
           print(f"Publishing plugin version {new_version} over {current_version}")
           PY
           fi
-          cp plugin-artifacts/updatePlugins.xml .
+          cp plugin-artifacts/updateSite/updatePlugins.xml .
           git add updatePlugins.xml
           git diff --cached --quiet && echo "update site unchanged" && exit 0
           git commit -m "Update site for $TAG"
