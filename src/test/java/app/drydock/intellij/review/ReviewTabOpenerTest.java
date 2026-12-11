@@ -377,16 +377,44 @@ class ReviewTabOpenerTest {
                 () -> Optional.of(REPO));
     }
 
-    /** A PR row's explicit PR survives to the start, with the kind the start asks for, and ignores incidental metadata. */
+    /**
+     * A PR row's explicit PR survives to the start, with the kind the start asks for, and ignores
+     * incidental metadata. The origin is the workbench's: with the row's origin kept, a workbench
+     * Run on the review session already running there only focused it and sent nothing.
+     */
     @Test
     void theRecordedPullRequestReachesTheStartAsThePullRequestIntent() {
         ReviewIntent resolved = resolve(Optional.of(prIntent(Path.of("/wt/pr-7"))), Path.of("/wt/pr-7"),
                 ReviewTabOpener.ReviewStart.SECTIONS);
 
         assertEquals(Optional.of(PR), resolved.pullRequestTarget());
-        assertEquals(ReviewIntent.Origin.PULL_REQUEST_ROW, resolved.origin());
+        assertEquals(ReviewIntent.Origin.WORKBENCH, resolved.origin());
         assertEquals(ReviewTour.Kind.SECTIONS, resolved.kind());
         assertEquals(new ReviewIntent.Local(Path.of("/wt/pr-7")), resolved.checkout());
+    }
+
+    /** A start that is not the workbench's (the empty-review offer) carries its own origin over the PR row's too. */
+    @Test
+    void theStartsOwnOriginReplacesTheRecordedPullRequestRowOrigin() {
+        ReviewIntent resolved = ReviewTabOpener.resolveIntent(Optional.of(prIntent(Path.of("/wt/pr-7"))),
+                Path.of("/wt/pr-7"), ReviewTabOpener.ReviewStart.TOUR, ReviewIntent.Origin.LOCAL_TREE,
+                () -> Optional.of(REPO));
+
+        assertEquals(Optional.of(PR), resolved.pullRequestTarget());
+        assertEquals(ReviewIntent.Origin.LOCAL_TREE, resolved.origin());
+    }
+
+    /** A URL review keeps its origin: the launch re-verifies the URL's PR from it. */
+    @Test
+    void aRecordedUrlReviewKeepsItsOrigin() {
+        ReviewIntent url = ReviewIntent.pullRequest(REPO, new ReviewIntent.Local(Path.of("/wt/pr-7")),
+                Optional.empty(), PR, ReviewIntent.Origin.PULL_REQUEST_URL, ReviewTour.Kind.TOUR);
+
+        ReviewIntent resolved = resolve(Optional.of(url), Path.of("/wt/pr-7"), ReviewTabOpener.ReviewStart.SECTIONS);
+
+        assertEquals(Optional.of(PR), resolved.pullRequestTarget());
+        assertEquals(ReviewIntent.Origin.PULL_REQUEST_URL, resolved.origin());
+        assertEquals(ReviewTour.Kind.SECTIONS, resolved.kind());
     }
 
     /** Missing context is explicit local changes, even in a checkout named pr-N whose scope carries a PR. */
