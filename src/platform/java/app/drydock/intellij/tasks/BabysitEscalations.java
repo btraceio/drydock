@@ -9,6 +9,8 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.DrydockSessionsListener;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
+import app.drydock.intellij.session.BabysitMonitorService;
+import app.drydock.intellij.session.BabysitMonitorService.EscalationHandoff;
 
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
@@ -27,12 +29,20 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * "PR #12 needs you: …": the balloon raised when a babysitter escalates to
  * the session it watches, with a Show Session action that switches to the
- * watched session's console. An application listener on {@link
+ * watched session's console, a Send Now that hands the escalation to that
+ * session's agent at once, and a Dismiss that resolves it undelivered. The
+ * monitor delivers an escalation by itself as soon as the watched agent is
+ * idle ({@link BabysitMonitorService}), so the balloon is the human's view
+ * of it and the two actions are overrides -- which is also why an
+ * escalation the monitor already delivered raises none. An application
+ * listener on {@link
  * DrydockSessionsListener#TOPIC}, which the escalation write publishes: each
  * event re-reads the state and diffs its unresolved escalations against an
  * application-wide claim set, so one escalation raises one balloon however
@@ -134,7 +144,111 @@ public final class BabysitEscalations implements DrydockSessionsListener {
     static String content(Due due) {
         String more = due.covers().size() > 1 ? " (" + (due.covers().size() - 1) + " earlier, also unresolved)" : "";
         return "The babysitter of " + StringUtil.escapeXmlEntities(due.watchedName()) + " escalated: "
-                + StringUtil.escapeXmlEntities(SessionBabysit.summary(due.escalation().message())) + more;
+                + StringUtil.escapeXmlEntities(SessionBabysit.summary(due.escalation().message())) + more
+                + "<br>Drydock hands it to the session as soon as its agent is idle.";
+    }
+
+    /** Pure. What a Send Now came to, for the result balloon; {@code name} is the watched session's. */
+    static String handoffText(String name, EscalationHandoff outcome) {
+        String session = StringUtil.escapeXmlEntities(name);
+        return switch (outcome) {
+            case EscalationHandoff.Delivered delivered -> delivered.count() == 1
+                    ? "The escalation was handed to " + session + "."
+                    : delivered.count() + " escalations were handed to " + session + ".";
+            case EscalationHandoff.Waiting waiting -> session + " is not idle at its prompt (its agent is busy,"
+                    + " starting or stopped). Drydock hands the escalation over as soon as it is.";
+            case EscalationHandoff.Nothing nothing -> "No escalation is open for " + session
+                    + " any more; it was already handed over or dismissed.";
+            case EscalationHandoff.Failed failed -> "The escalation could not be handed to " + session + ": "
+                    + StringUtil.escapeXmlEntities(SessionBabysit.summary(failed.message()))
+                    + ". Drydock keeps trying.";
+        };
+    }
+
+    /** Pure. The severity of {@link #handoffText}'s balloon. */
+    static NotificationType handoffSeverity(EscalationHandoff outcome) {
+        return switch (outcome) {
+            case EscalationHandoff.Delivered delivered -> NotificationType.INFORMATION;
+            case EscalationHandoff.Nothing nothing -> NotificationType.INFORMATION;
+            case EscalationHandoff.Waiting waiting -> NotificationType.WARNING;
+            case EscalationHandoff.Failed failed -> NotificationType.ERROR;
+        };
+    }
+
+    /**
+     * EDT. The human's Send Now for {@code watched}, from the balloon or the
+     * session's strip: a progress balloon at once, the hand-off on the
+     * plugin executor (it writes a file and a PTY), then the progress
+     * balloon is expired -- on every path -- and the outcome is reported.
+     */
+    public static void sendNow(Project project, ManagedSessionId watched) {
+        String name = nameOf(watched);
+        act(project, "Handing the escalation to " + StringUtil.escapeXmlEntities(name) + "…",
+                monitor -> {
+                    EscalationHandoff outcome = monitor.sendEscalationsOf(watched);
+                    return () -> report(project, handoffText(name, outcome), handoffSeverity(outcome));
+                });
+    }
+
+    /** EDT. The human's Dismiss for {@code watched}: its open escalations are resolved undelivered. */
+    public static void dismiss(Project project, ManagedSessionId watched) {
+        String name = nameOf(watched);
+        act(project, "Dismissing the escalation for " + StringUtil.escapeXmlEntities(name) + "…",
+                monitor -> {
+                    int dismissed = monitor.dismissEscalationsOf(watched);
+                    // A dismissal that changed something shows on the row and the strip; only a no-op needs words.
+                    return dismissed > 0 ? () -> { } : () -> report(project,
+                            handoffText(name, new EscalationHandoff.Nothing()), NotificationType.INFORMATION);
+                });
+    }
+
+    /** One blocking escalation step against the running monitor; answers what to do on the EDT afterwards. */
+    @FunctionalInterface
+    private interface Step {
+        Runnable run(BabysitMonitorService monitor);
+    }
+
+    private static void act(Project project, String progressText, Step step) {
+        BabysitMonitorService monitor = DrydockPluginService.babysitMonitorOrNull();
+        if (monitor == null) {
+            report(project, "Babysitting is not running in this IDE; nothing was done.", NotificationType.WARNING);
+            return;
+        }
+        Notification progress = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
+                .createNotification(progressText, NotificationType.INFORMATION);
+        progress.notify(project);
+        Supplier<Runnable> work = () -> step.run(monitor);
+        CompletableFuture<Runnable> done;
+        try {
+            done = CompletableFuture.supplyAsync(work, DrydockPluginService.getInstance().executor());
+        } catch (RuntimeException e) {
+            done = CompletableFuture.failedFuture(e);
+        }
+        done.whenComplete((after, failure) -> ApplicationManager.getApplication().invokeLater(() -> {
+            progress.expire();
+            if (failure != null) {
+                report(project, "The escalation step failed: "
+                        + StringUtil.escapeXmlEntities(String.valueOf(failure.getMessage())), NotificationType.ERROR);
+            } else {
+                after.run();
+            }
+        }, ModalityState.nonModal()));
+    }
+
+    private static void report(Project project, String html, NotificationType type) {
+        if (project != null && project.isDisposed()) {
+            return;
+        }
+        NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
+                .createNotification(html, type).notify(project);
+    }
+
+    /** The watched session's name as it is now; a placeholder once its row is gone. */
+    private static String nameOf(ManagedSessionId watched) {
+        return DrydockPluginService.getInstance().stateStore().state().sessions().stream()
+                .filter(session -> session.id().equals(watched))
+                .map(ManagedAgentSession::displayName)
+                .findFirst().orElse("the session");
     }
 
     @Override
@@ -178,13 +292,18 @@ public final class BabysitEscalations implements DrydockSessionsListener {
                 .orElse(null);
     }
 
-    /** EDT. Raises {@code due}'s balloon; Show Session switches to the watched session. */
+    /**
+     * EDT. Raises {@code due}'s balloon; Show Session switches to the watched
+     * session, Send Now and Dismiss are {@link #sendNow} and {@link #dismiss}.
+     */
     static void notify(Project project, Due due) {
         ManagedSessionId watched = due.escalation().watchedId();
         Notification balloon = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
                 .createNotification(title(due), content(due), NotificationType.WARNING);
         balloon.addAction(NotificationAction.createSimpleExpiring("Show Session",
                 () -> TaskNavigator.switchTo(project, watched)));
+        balloon.addAction(NotificationAction.createSimpleExpiring("Send Now", () -> sendNow(project, watched)));
+        balloon.addAction(NotificationAction.createSimpleExpiring("Dismiss", () -> dismiss(project, watched)));
         balloon.notify(project);
     }
 }

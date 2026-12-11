@@ -62,6 +62,45 @@ class BabysitEscalationTransformsTest {
     }
 
     @Test
+    void resolvingTheLastOpenEscalationReturnsItsEngagementToWatching() {
+        BabysitPairing other = new BabysitPairing(ManagedSessionId.newId(), ManagedSessionId.newId(), repo, 7,
+                BabysitState.ESCALATED);
+        Escalation first = new Escalation(UUID.randomUUID(), watched, babysitter, 42, "first", AT, false);
+        Escalation second = new Escalation(UUID.randomUUID(), watched, babysitter, 42, "second", AT, false);
+        Escalation foreign = new Escalation(UUID.randomUUID(), other.watchedId(), other.babysitterId(), 7,
+                "theirs", AT, false);
+        ApplicationState state = ApplicationState.empty()
+                .withPairings(List.of(pairing(BabysitState.ESCALATED), other))
+                .withEscalations(List.of(first, foreign, second));
+
+        assertEquals(List.of(first, second),
+                BabysitStateTransforms.openEscalationsOf(state, pairing(BabysitState.ESCALATED)));
+        assertEquals(List.of(), BabysitStateTransforms.openEscalationsOf(state, pairing(BabysitState.STOPPED)),
+                "a stopped engagement's escalations are history");
+
+        ApplicationState one = BabysitStateTransforms.withEscalationsResolved(state, List.of(first.id()));
+        assertEquals(List.of(true, false, false), one.escalations().stream().map(Escalation::resolved).toList());
+        assertEquals(List.of(pairing(BabysitState.ESCALATED), other), one.pairings(),
+                "another escalation is still open: the engagement stays escalated");
+
+        ApplicationState both = BabysitStateTransforms.withEscalationsResolved(one, List.of(second.id()));
+        assertEquals(List.of(true, false, true), both.escalations().stream().map(Escalation::resolved).toList());
+        assertEquals(List.of(pairing(BabysitState.WATCHING), other), both.pairings(),
+                "only the engagement whose escalations are all resolved watches again");
+        assertEquals(first.message(), both.escalations().get(0).message(), "the record is kept, only marked");
+
+        assertTrue(both == BabysitStateTransforms.withEscalationsResolved(both, List.of(first.id(), second.id())),
+                "nothing left to resolve: the same instance, so the store skips the write");
+        assertTrue(state == BabysitStateTransforms.withEscalationsResolved(state, List.of(UUID.randomUUID())));
+
+        assertTrue(state == BabysitStateTransforms.withSettledEscalatedWatching(state),
+                "both escalated engagements still have an open escalation");
+        assertEquals(List.of(pairing(BabysitState.WATCHING), other), BabysitStateTransforms
+                .withSettledEscalatedWatching(state.withEscalations(List.of(foreign))).pairings(),
+                "an escalated mark with nothing open behind it does not stand");
+    }
+
+    @Test
     void anEscalationThatNamesNoActiveEngagementIsRefused() {
         ApplicationState stopped = ApplicationState.empty().withPairings(List.of(pairing(BabysitState.STOPPED)));
         ApplicationState active = ApplicationState.empty().withPairings(List.of(pairing(BabysitState.WATCHING)));

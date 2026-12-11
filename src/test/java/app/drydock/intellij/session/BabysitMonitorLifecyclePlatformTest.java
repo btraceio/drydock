@@ -81,6 +81,7 @@ public class BabysitMonitorLifecyclePlatformTest extends BasePlatformTestCase {
                 (pairing, branch, base) -> CompletableFuture.completedFuture(
                         new Verdict.GitFailed("never checked")),
                 (pairing, pointer) -> CompletableFuture.completedFuture(new BabysitWaker.WakeOutcome.Inactive()),
+                (pairing, pointer) -> CompletableFuture.completedFuture(new BabysitWaker.WakeOutcome.Inactive()),
                 published::incrementAndGet,
                 pairing -> { },
                 System::currentTimeMillis,

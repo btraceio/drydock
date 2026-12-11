@@ -6,8 +6,10 @@ import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 
 /** Pure {@link ApplicationState} transforms for babysitting, meant to run inside the state store's update. */
@@ -141,6 +143,77 @@ public final class BabysitStateTransforms {
             escalations.remove(victim);
         }
         return state.withPairings(pairings).withEscalations(escalations);
+    }
+
+    /**
+     * The unresolved escalations {@code pairing}'s babysitter raised for its
+     * watched session and PR, in append order (oldest first); none for a
+     * {@link BabysitState#STOPPED} pairing, whose escalations are history.
+     */
+    public static List<Escalation> openEscalationsOf(ApplicationState state, BabysitPairing pairing) {
+        if (pairing.state() == BabysitState.STOPPED) {
+            return List.of();
+        }
+        List<Escalation> open = new ArrayList<>();
+        for (Escalation escalation : state.escalations()) {
+            if (!escalation.resolved() && escalation.babysitterId().equals(pairing.babysitterId())
+                    && escalation.watchedId().equals(pairing.watchedId())
+                    && escalation.prNumber() == pairing.prNumber()) {
+                open.add(escalation);
+            }
+        }
+        return open;
+    }
+
+    /**
+     * {@code state} with the escalations in {@code ids} marked resolved --
+     * handed to the watched session, or dismissed by the human -- and every
+     * {@link BabysitState#ESCALATED} pairing that is left with no unresolved
+     * escalation back at {@link BabysitState#WATCHING}: with nothing waiting
+     * on anyone the engagement is an ordinary watching one again. A pairing
+     * with another escalation still open stays ESCALATED. The same instance
+     * when no id names an unresolved escalation, so the store skips the
+     * write.
+     */
+    public static ApplicationState withEscalationsResolved(ApplicationState state, Collection<UUID> ids) {
+        List<Escalation> escalations = new ArrayList<>(state.escalations().size());
+        boolean changed = false;
+        for (Escalation escalation : state.escalations()) {
+            if (!escalation.resolved() && ids.contains(escalation.id())) {
+                escalations.add(new Escalation(escalation.id(), escalation.watchedId(), escalation.babysitterId(),
+                        escalation.prNumber(), escalation.message(), escalation.createdAt(), true));
+                changed = true;
+            } else {
+                escalations.add(escalation);
+            }
+        }
+        if (!changed) {
+            return state;
+        }
+        return withSettledEscalatedWatching(state.withEscalations(escalations));
+    }
+
+    /**
+     * {@code state} with every {@link BabysitState#ESCALATED} pairing that
+     * has no unresolved escalation back at {@link BabysitState#WATCHING}:
+     * the escalated mark stands for an open escalation and must not outlive
+     * it. Resolving does this itself; the monitor also applies it on every
+     * tick, for a mark whose escalations went another way (the {@link
+     * #MAX_ESCALATIONS} cap dropped them). The same instance when no pairing
+     * changes.
+     */
+    public static ApplicationState withSettledEscalatedWatching(ApplicationState state) {
+        List<BabysitPairing> pairings = new ArrayList<>(state.pairings().size());
+        boolean changed = false;
+        for (BabysitPairing pairing : state.pairings()) {
+            if (pairing.state() == BabysitState.ESCALATED && openEscalationsOf(state, pairing).isEmpty()) {
+                pairings.add(pairing.withState(BabysitState.WATCHING));
+                changed = true;
+            } else {
+                pairings.add(pairing);
+            }
+        }
+        return changed ? state.withPairings(pairings) : state;
     }
 
     /**

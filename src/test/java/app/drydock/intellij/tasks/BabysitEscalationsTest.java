@@ -11,6 +11,8 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
 import app.drydock.domain.SessionWorkspace;
+import app.drydock.intellij.session.BabysitMonitorService.EscalationHandoff;
+import com.intellij.notification.NotificationType;
 
 import org.junit.jupiter.api.Test;
 
@@ -84,6 +86,30 @@ class BabysitEscalationsTest {
     }
 
     @Test
+    void aSendNowReportsWhatBecameOfTheEscalation() {
+        assertEquals("The escalation was handed to Fix &lt;the&gt; parser.",
+                BabysitEscalations.handoffText("Fix <the> parser", new EscalationHandoff.Delivered(1)));
+        assertEquals("3 escalations were handed to S.",
+                BabysitEscalations.handoffText("S", new EscalationHandoff.Delivered(3)));
+        assertEquals(NotificationType.INFORMATION,
+                BabysitEscalations.handoffSeverity(new EscalationHandoff.Delivered(1)));
+
+        String waiting = BabysitEscalations.handoffText("S", new EscalationHandoff.Waiting());
+        assertTrue(waiting.startsWith("S is not idle at its prompt") && waiting.contains("as soon as it is"),
+                waiting);
+        assertEquals(NotificationType.WARNING, BabysitEscalations.handoffSeverity(new EscalationHandoff.Waiting()));
+
+        assertTrue(BabysitEscalations.handoffText("S", new EscalationHandoff.Nothing())
+                .startsWith("No escalation is open for S any more"));
+        assertEquals(NotificationType.INFORMATION, BabysitEscalations.handoffSeverity(new EscalationHandoff.Nothing()));
+
+        String failed = BabysitEscalations.handoffText("S", new EscalationHandoff.Failed("disk <full>\nmore"));
+        assertEquals("The escalation could not be handed to S: disk &lt;full&gt;. Drydock keeps trying.", failed);
+        assertEquals(NotificationType.ERROR,
+                BabysitEscalations.handoffSeverity(new EscalationHandoff.Failed("x")));
+    }
+
+    @Test
     void theBalloonTextIsEscapedAndShort() {
         ManagedAgentSession watched = session("Fix <the> parser");
         BabysitPairing pairing = new BabysitPairing(ManagedSessionId.newId(), watched.id(), watched.repositoryId(),
@@ -95,7 +121,8 @@ class BabysitEscalationsTest {
         assertEquals("PR #12 needs you: Rebase &lt;b&gt;needs&lt;/b&gt; a design call &amp; more",
                 BabysitEscalations.title(due));
         assertEquals("The babysitter of Fix &lt;the&gt; parser escalated: Rebase &lt;b&gt;needs&lt;/b&gt; a design"
-                + " call &amp; more (1 earlier, also unresolved)", BabysitEscalations.content(due));
+                + " call &amp; more (1 earlier, also unresolved)<br>Drydock hands it to the session as soon as"
+                + " its agent is idle.", BabysitEscalations.content(due));
         String longMessage = "x".repeat(200);
         String title = BabysitEscalations.title(new BabysitEscalations.Due(escalation(pairing, longMessage, false),
                 "n", List.of()));
