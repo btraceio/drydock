@@ -145,8 +145,13 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
             assertEquals("PR #7", editor.subject.getText());
             assertEquals("0 of 0 hunks seen", editor.progressText.getText());
             assertTrue(editor.finishReview.isEnabled());
+            assertEquals(ReviewWorkbenchEditor.FINISH_REVIEW, editor.finishReview.getText());
             editor.finishReview.doClick();
             assertTrue(flow.finishing());
+            assertEquals("on the finish screen the button's next step is closing the tab",
+                    ReviewWorkbenchEditor.CLOSE_REVIEW, editor.finishReview.getText());
+            flow.back();
+            assertEquals(ReviewWorkbenchEditor.FINISH_REVIEW, editor.finishReview.getText());
         } finally {
             Disposer.dispose(editor);
         }

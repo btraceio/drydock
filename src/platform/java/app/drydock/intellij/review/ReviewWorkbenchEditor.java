@@ -18,6 +18,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.fileEditor.FileEditor;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorState;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
@@ -67,10 +68,12 @@ import java.util.function.Supplier;
  */
 final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEditor {
 
-    static final String NO_REVIEW_TEXT = "No review is loaded. Open it from the Drydock Review window.";
+    static final String NO_REVIEW_TEXT = "No review is loaded. Open one from a session's Changes link or its Review PR action.";
     static final String INBOX_EMPTY_TEXT = "Findings to triage will appear here.";
     static final String QUEUE_EMPTY_TEXT = "No hunks to review.";
     static final String FINISH_REVIEW = "Finish Review";
+    /** The header button's text while the finish screen shows: pressing it again closes the review's tab. */
+    static final String CLOSE_REVIEW = "Close Review";
     static final String REFRESH = "Refresh";
     static final String REFRESH_DESCRIPTION = "Save open documents and re-run the review diff";
     static final String REFRESHING = "Refreshing…";
@@ -227,7 +230,15 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         progressText.setForeground(UIUtil.getContextHelpForeground());
         progress.setPreferredSize(new Dimension(JBUI.scale(140), JBUI.scale(4)));
         finishReview.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
-        finishReview.addActionListener(e -> flow.ifPresent(ReviewWorkbenchFlow::finish));
+        // Two steps on one button: open the finish screen, then, from it, close the tab. On the
+        // finish screen the first step had nothing left to do, and the button looked dead.
+        finishReview.addActionListener(e -> flow.ifPresent(f -> {
+            if (f.finishing()) {
+                FileEditorManager.getInstance(project).closeFile(file);
+            } else {
+                f.finish();
+            }
+        }));
         finishReview.setEnabled(flow.isPresent());
         reviewActions = new DefaultActionGroup(REVIEW_MENU, true);
         reviewActions.add(new StartReview(project, host, ReviewTabOpener.ReviewStart.SECTIONS));
@@ -359,6 +370,9 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
         progress.setMaximum(Math.max(1, queue.order().size()));
         progress.setValue(queue.seenCount(current.seen()));
         progressText.setText(progressText(queue, current.seen()));
+        finishReview.setText(current.finishing() ? CLOSE_REVIEW : FINISH_REVIEW);
+        finishReview.setToolTipText(current.finishing() ? "Close this review's tab; your seen and flagged marks are kept"
+                : "Show the review's counts and what is left to approve, post or send");
         navigatorPane.setStripLabel(ReviewWorkbenchQueue.stripLabel(queue, current.seen()));
         updateInboxVisibility();
     }

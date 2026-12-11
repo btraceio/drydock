@@ -8,6 +8,7 @@ import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import app.drydock.review.DiffSelection;
 import app.drydock.review.HunkDigest;
 import app.drydock.review.HunkIds;
+import app.drydock.review.Severity;
 import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.tools.fragmented.UnifiedDiffTool;
 import com.intellij.ide.util.PropertiesComponent;
@@ -16,6 +17,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
+import java.awt.Container;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -71,10 +73,15 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
             List.of(row("src/A.java", A0, A1), row("src/B.java", B0)), 2, 0);
 
     private static WorkbenchState state() {
+        return state(Set.of());
+    }
+
+    /** The fixture's state with an approved, current verdict on each of {@code approved}'s digests. */
+    private static WorkbenchState state(Set<String> approved) {
         return WorkbenchState.of("drydock", WorkbenchState.Mode.LOCAL, ROWS, WorkbenchState.Filter.ALL,
                 Optional.empty(), WorkbenchState.View.CHANGES_ONLY, List.of(), WorkbenchState.InboxChoice.DEFAULT,
                 SectionsModel.Snapshot.EMPTY, new WorkbenchState.SectionsChoice(
-                        Optional.of(WorkbenchState.Navigator.FILES), Optional.empty()));
+                        Optional.of(WorkbenchState.Navigator.FILES), Optional.empty()), approved);
     }
 
     private final AtomicReference<String> scope = new AtomicReference<>("scope-1");
@@ -197,6 +204,50 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         assertEquals(Set.of("live"), marks.seen("scope-1"));
     }
 
+    public void testAFindingAskedForFromTheQueueShowsItsHunkScrolledToItsLine() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        ReviewWorkbenchQueue queue = new ReviewWorkbenchQueue(flow, null);
+        FlowModel.Hunk b = flow.queue().hunk(B_0).orElseThrow();
+        FlowModel.Finding finding = new FlowModel.Finding("f1", "Claude",
+                Severity.BLOCKING, "Title", "n5");
+
+        queue.showFinding(new FlowModel.FindingLine(b, finding)); // what a double click on its row does
+        assertEquals(B_0, current(flow));
+        assertEquals(Optional.of("n5"), flow.revealKey());
+        assertTrue("the hunk left is seen, as on any move", flow.seen().contains(HunkDigest.of("src/A.java", A0)));
+
+        int asked = flow.reveals();
+        queue.showFinding(new FlowModel.FindingLine(b, finding));
+        assertEquals("asking again scrolls again", asked + 1, flow.reveals());
+        assertEquals(B_0, current(flow));
+
+        queue.showFinding(queue.list.getModel().getElementAt(0)); // a header is not a finding
+        assertEquals(asked + 1, flow.reveals());
+
+        flow.back();
+        assertEquals("the line belonged to the hunk that was left", Optional.empty(), flow.revealKey());
+    }
+
+    public void testPreviousHunkSitsBesideNextHunk() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                ReviewWorkbenchEditorPlatformTest.NO_ACTIONS);
+        try {
+            assertEquals("Previous Hunk", view.back.getText());
+            assertSame(view.next.getParent(), view.back.getParent());
+            Container row = view.next.getParent();
+            assertEquals(row.getComponentZOrder(view.back) + 1, row.getComponentZOrder(view.next));
+            view.next.doClick();
+            assertTrue(view.back.isEnabled());
+            view.back.doClick();
+            assertEquals(A_0, current(flow));
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
     public void testTheQueueShowsTheCurrentHunkAndAPickGoesToIt() {
         ReviewWorkbenchFlow flow = flow();
         flow.render(state());
@@ -267,10 +318,45 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
 
             written.complete(Optional.empty());
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals("the outcome waits for the state that follows the write", "",
+                    view.finishNotice.getText());
+
+            flow.render(state(Set.of(HunkDigest.of("src/A.java", A0))));
             assertEquals("Approved 1 hunk.", view.finishNotice.getText());
+            assertEquals("Approve", view.approve.getText());
+            assertFalse(view.approve.isEnabled());
         } finally {
             Disposer.dispose(view);
         }
+    }
+
+    public void testAnApprovalTheNextStateDoesNotShowIsReportedWithWhatToDo() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        CompletableFuture<Optional<String>> written = new CompletableFuture<>();
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                new ReviewWorkbenchFlowViewActions(new ArrayList<>(), written));
+        try {
+            flow.next(); // A_0 seen
+            flow.finish();
+            view.approve.doClick();
+            written.complete(Optional.empty());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            flow.render(state()); // the write's state: the hunk is still not approved
+            assertEquals(ReviewWorkbenchFlowView.approvalNotice(0, 1), view.finishNotice.getText());
+            assertEquals("Approve 1 Seen Hunk", view.approve.getText());
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
+    public void testTheApprovalNoticeCountsWhatWasTakenAndWhatWasNot() {
+        assertEquals("Approved 2 hunks.", ReviewWorkbenchFlowView.approvalNotice(2, 0));
+        assertEquals("1 hunk was not approved: the code or the review's base changed since this review was "
+                + "read. Refresh the review, then approve again.", ReviewWorkbenchFlowView.approvalNotice(0, 1));
+        assertTrue(ReviewWorkbenchFlowView.approvalNotice(1, 2)
+                .startsWith("Approved 1 hunk. 2 hunks were not approved"));
     }
 
     public void testApproveIsOffWithNothingSeenAndNamesTheCount() {

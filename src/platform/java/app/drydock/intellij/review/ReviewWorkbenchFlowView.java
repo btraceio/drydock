@@ -50,7 +50,6 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
@@ -82,7 +81,7 @@ import java.util.function.Consumer;
  * processor on {@link #FLOW_PLACE}, whose settings fold the unchanged code
  * around the hunk, and its viewers are decorated like a section card's
  * ({@link Actions#decorator}). Below the diff are the comment composer and
- * the footer: Next (J), Comment (C), Flag (F), Back (K). After the last
+ * the footer: Previous (K) and Next (J) side by side, Comment (C), Flag (F). After the last
  * hunk the centre shows the finish screen: its counts, Approve (an
  * approved verdict for every seen hunk not approved yet), and in a pull
  * request review Review &amp; Post…. EDT.
@@ -101,7 +100,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     static final String COMMENT = "Comment";
     static final String FLAG = "Flag";
     static final String UNFLAG = "Unflag";
-    static final String BACK = "Back";
+    static final String BACK = "Previous Hunk";
     static final String MOVING_ON = "Moving on marks this hunk seen";
     static final String OPEN_IN_EDITOR = "Open in Editor";
     static final String FLAGGED = "Flagged";
@@ -170,8 +169,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return new Dimension(size.width, Math.min(size.height, JBUI.scale(STEPS_MAX_HEIGHT)));
         }
     };
-    /** The steps block's tallest, in unscaled px: about six lines of narrative. */
-    static final int STEPS_MAX_HEIGHT = 140;
+    /** The steps block's tallest, in unscaled px: a title and about eight lines of narrative at reading leading. */
+    static final int STEPS_MAX_HEIGHT = 240;
     private final JBLabel placeholder = new JBLabel(LOADING, SwingConstants.CENTER);
     final JButton next = new JButton(NEXT);
     final JButton comment = new JButton(COMMENT, AllIcons.General.Balloon);
@@ -205,6 +204,10 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     private boolean posting;
     private boolean sending;
     private boolean approving;
+    /** The digests the last Approve asked for, until the state that follows the write says which it took. */
+    private List<String> approvalAsked = List.of();
+    /** The state Approve was pressed under: only a newer one can show the write's outcome. */
+    private WorkbenchState approvalAskedIn;
 
     ReviewWorkbenchFlowView(Project project, ReviewWorkbenchFlow flow, Actions actions) {
         super(new BorderLayout());
@@ -266,7 +269,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         next.setToolTipText("Mark this hunk seen and show the next one (J)");
         comment.setToolTipText("Comment on this hunk's changed lines (C)");
         flag.setToolTipText("Flag this hunk to come back to (F)");
-        back.setToolTipText("Show the previous hunk (K)");
+        back.setToolTipText("Mark this hunk seen and show the previous one (K)");
         next.addActionListener(e -> flow.next());
         comment.addActionListener(e -> openComposer());
         flag.addActionListener(e -> flow.toggleFlag());
@@ -279,6 +282,8 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         ReviewTypography.apply(notice, ReviewTypography.Role.META);
         JPanel left = new JPanel(new HorizontalLayout(JBUI.scale(8)));
         left.setOpaque(false);
+        // Previous beside Next: the two ways through the queue sit together, in reading order.
+        left.add(back);
         left.add(next);
         left.add(comment);
         left.add(flag);
@@ -288,12 +293,12 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
                 JBUI.Borders.empty(8, 16)));
         footer.add(left, BorderLayout.WEST);
         footer.add(hint, BorderLayout.CENTER);
-        footer.add(back, BorderLayout.EAST);
         JPanel south = new JPanel(new BorderLayout());
         south.add(composer, BorderLayout.NORTH);
         south.add(footer, BorderLayout.SOUTH);
 
-        steps.setBorder(JBUI.Borders.empty(8, 16));
+        steps.setBorder(JBUI.Borders.empty(ReviewTypography.L, ReviewTypography.XL, ReviewTypography.XL,
+                ReviewTypography.XL));
         stepsScroll.setBorder(JBUI.Borders.customLineBottom(JBColor.border()));
         stepsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         stepsScroll.setVisible(false);
@@ -461,15 +466,21 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     private void renderSteps(List<SectionsModel.Section> reaching) {
         steps.removeAll();
         for (SectionsModel.Section step : reaching) {
+            // The section's title is the centre's page title; its number sits before it, muted.
             SimpleColoredComponent heading = new SimpleColoredComponent();
             heading.setOpaque(false);
             heading.setIpad(JBUI.emptyInsets());
+            heading.setFont(ReviewTypography.font(ReviewTypography.Role.PAGE_NUMBER));
             heading.append("§" + step.number() + "  ", ReviewTypography.MUTED);
             heading.append(step.title(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-            JTextArea narrative = ReviewTypography.prose(ReviewTypography.Role.BODY);
-            narrative.setText(step.narrative());
-            steps.add(heading);
-            steps.add(ReviewTypography.measured(narrative));
+            heading.setToolTipText(step.title());
+            ReviewProse narrative = ReviewTypography.formatted(ReviewTypography.Role.READING);
+            narrative.setMarkdown(step.narrative());
+            JPanel block = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.M)));
+            block.setOpaque(false);
+            block.add(heading);
+            block.add(ReviewTypography.measured(narrative));
+            steps.add(block);
         }
         stepsScroll.setVisible(!reaching.isEmpty());
         stepsScroll.getVerticalScrollBar().setValue(0);
@@ -496,6 +507,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         int unseen = total - seen;
         unseenText.setText(unseen + (unseen == 1 ? " hunk" : " hunks") + " not seen yet.");
         unseenRow.setVisible(unseen > 0);
+        settleApproval();
         int toApprove = queue.toApprove(flow.seen()).size();
         approve.setText(approving ? APPROVING : approveLabel(toApprove));
         approve.setEnabled(!approving && toApprove > 0);
@@ -517,7 +529,10 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
      * review's reload brings one), never on a mere re-render.
      */
     private void showPanel(FlowModel.Hunk hunk) {
-        String identity = hunk == null ? null : hunk.key() + "|" + hunk.digest();
+        // A finding asked for from the queue scrolls the hunk to its line: a new ask is a new load.
+        Optional<String> reveal = hunk == null ? Optional.empty() : flow.revealKey();
+        String identity = hunk == null ? null : hunk.key() + "|" + hunk.digest()
+                + reveal.map(key -> "|" + key + "#" + flow.reveals()).orElse("");
         WorkbenchState state = flow.state();
         if (Objects.equals(identity, shownHunk) && (failedIn == null || failedIn == state)) {
             return;
@@ -530,7 +545,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return;
         }
         placeholder.setText(LOADING);
-        actions.hunkContext(hunk.file(), hunk.index(), hunk.scrollKey())
+        actions.hunkContext(hunk.file(), hunk.index(), reveal.orElse(hunk.scrollKey()))
                 .whenComplete((context, error) -> onEdt(() -> create(identity, hunk, state, context, error)));
     }
 
@@ -646,16 +661,54 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return;
         }
         approving = true;
+        approvalAsked = List.of();
+        WorkbenchState askedIn = flow.state();
         finishNotice.setText("");
         renderFinish();
         actions.approve(digests).whenComplete((refusal, error) -> onEdt(() -> {
             approving = false;
-            finishNotice.setText(error != null ? "Approving failed: " + ReviewTabProvider.rootMessage(error)
-                    : refusal == null || refusal.isEmpty()
-                            ? "Approved " + digests.size() + (digests.size() == 1 ? " hunk." : " hunks.")
-                            : refusal.get());
+            if (error != null) {
+                finishNotice.setText("Approving failed: " + ReviewTabProvider.rootMessage(error));
+            } else if (refusal != null && refusal.isPresent()) {
+                finishNotice.setText(refusal.get());
+            } else {
+                // Written, but not every digest need have been taken: the state that follows says.
+                finishNotice.setText("");
+                approvalAsked = digests;
+                approvalAskedIn = askedIn;
+            }
             renderFinish();
         }));
+    }
+
+    /**
+     * Reports what the last Approve came to, once a state newer than the one
+     * it was pressed under has arrived. The write skips a hunk whose code
+     * changed since the review was read, and dates its verdicts against the
+     * base as it is now, which a base that moved since the last reload makes
+     * stale at once: either way the hunk is still to approve, and saying
+     * "Approved" over a button that still offers it explains nothing.
+     */
+    private void settleApproval() {
+        if (approvalAsked.isEmpty() || flow.state() == approvalAskedIn) {
+            return;
+        }
+        List<String> asked = approvalAsked;
+        approvalAsked = List.of();
+        approvalAskedIn = null;
+        int left = (int) flow.queue().toApprove(flow.seen()).stream().filter(asked::contains).count();
+        finishNotice.setText(approvalNotice(asked.size() - left, left));
+    }
+
+    /** The notice after an Approve (pure): how many hunks it took, and why the rest are still to approve. */
+    static String approvalNotice(int approved, int left) {
+        String done = approved == 0 ? "" : "Approved " + approved + (approved == 1 ? " hunk." : " hunks.");
+        if (left == 0) {
+            return done;
+        }
+        return (done.isEmpty() ? "" : done + " ") + left + (left == 1 ? " hunk was" : " hunks were")
+                + " not approved: the code or the review's base changed since this review was read. "
+                + "Refresh the review, then approve again.";
     }
 
     private void post() {
@@ -850,7 +903,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     /** A vertical stack that takes the viewport's width, so its prose wraps instead of running past the edge. */
     private static final class WidthTrackingPanel extends JPanel implements Scrollable {
         WidthTrackingPanel() {
-            super(new VerticalLayout(JBUI.scale(6)));
+            super(new VerticalLayout(JBUI.scale(ReviewTypography.XL)));
         }
 
         @Override public Dimension getPreferredScrollableViewportSize() {

@@ -65,7 +65,7 @@ class ReviewTabOpenerTest {
         // background work lands on a platform call (AC18).
         assertTrue(calls.indexOf("placeholder: Loading review…") >= 0, calls::toString);
         assertTrue(calls.indexOf("placeholder: Loading review…")
-                        < calls.indexOf("content: Drydock Review"),
+                        < calls.indexOf("startLiveReview"),
                 calls::toString);
     }
 
@@ -81,7 +81,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
     }
@@ -97,7 +97,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
     }
@@ -111,7 +111,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
     }
@@ -135,7 +135,7 @@ class ReviewTabOpenerTest {
                 "saveDocuments",
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=" + link.id(),
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
     }
@@ -152,7 +152,7 @@ class ReviewTabOpenerTest {
         assertEquals(List.of(
                 "saveDocuments",
                 "record: " + started,
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "showScope: scope-1"), calls);
         assertEquals(Optional.of(started), ReviewTabOpener.requestedScope(project));
@@ -175,7 +175,7 @@ class ReviewTabOpenerTest {
                 "resolve: " + Path.of("/repo/.worktrees/feature").toAbsolutePath() + " link=" + worktreeSession.id(),
                 "hasData: scope-1",
                 "record: " + ReviewTabOpener.requestedScope(main).orElseThrow(),
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "showScope: scope-1"), calls);
         assertEquals("scope-1", ReviewTabOpener.requestedScope(main).orElseThrow().id(),
@@ -213,7 +213,7 @@ class ReviewTabOpenerTest {
         assertTrue(calls.indexOf("saveDocuments") < calls.indexOf("resolve: " + dir("/repo") + " link=" + link.id()),
                 calls::toString);
         assertEquals("reloadTab", calls.get(calls.size() - 1), calls::toString);
-        assertTrue(calls.indexOf("content: Drydock Review") < calls.indexOf("openWorkbench"), calls::toString);
+        assertTrue(calls.indexOf("startLiveReview") < calls.indexOf("openWorkbench"), calls::toString);
         assertTrue(calls.indexOf("openWorkbench") < calls.indexOf("reloadTab"), calls::toString);
     }
 
@@ -242,7 +242,7 @@ class ReviewTabOpenerTest {
         // window's lazy content could observe.
         assertTrue(calls.indexOf("record: " + target) >= 0, calls::toString);
         assertTrue(calls.indexOf("record: " + target)
-                        < calls.indexOf("content: Drydock Review"),
+                        < calls.indexOf("startLiveReview"),
                 calls::toString);
         // The open path itself is the unbound one — the gutter click has no
         // link session — and keeps the Changes-link ordering (Q9, AC18):
@@ -254,7 +254,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
         // The seam: still recorded (the content never existed to consume
@@ -276,7 +276,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=<unbound>",
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab"), calls);
     }
@@ -467,7 +467,7 @@ class ReviewTabOpenerTest {
         opener.openIn(project("/repo"), Optional.of(link));
 
         assertTrue(calls.contains("offer: " + dir("/repo") + " scope-1"), calls::toString);
-        assertTrue(calls.indexOf("content: Drydock Review") < calls.indexOf("offer: " + dir("/repo") + " scope-1"),
+        assertTrue(calls.indexOf("startLiveReview") < calls.indexOf("offer: " + dir("/repo") + " scope-1"),
                 "the window opens before the offer: " + calls);
         assertTrue(calls.stream().noneMatch(call -> call.startsWith("launch")), calls::toString);
     }
@@ -484,7 +484,7 @@ class ReviewTabOpenerTest {
                 "placeholder: Loading review…",
                 "resolve: " + dir("/repo") + " link=" + link.id(),
                 "hasData: scope-1",
-                "content: Drydock Review",
+                "startLiveReview",
                 "openWorkbench",
                 "reloadTab",
                 "offer: " + dir("/repo") + " scope-1",
@@ -542,7 +542,7 @@ class ReviewTabOpenerTest {
 
         opener.openIn(project("/nowhere"), Optional.of(link));
 
-        assertTrue(calls.contains("content: Drydock Review"), calls::toString);
+        assertTrue(calls.contains("startLiveReview"), calls::toString);
         assertTrue(calls.stream().noneMatch(call -> call.startsWith("offer")), calls::toString);
     }
 
@@ -554,7 +554,7 @@ class ReviewTabOpenerTest {
         opener.openIn(project("/repo"), Optional.of(link));
 
         assertTrue(calls.indexOf("hasData: scope-1") >= 0, calls::toString);
-        assertTrue(calls.indexOf("hasData: scope-1") < calls.indexOf("content: Drydock Review"),
+        assertTrue(calls.indexOf("hasData: scope-1") < calls.indexOf("startLiveReview"),
                 calls::toString);
     }
 
@@ -601,17 +601,12 @@ class ReviewTabOpenerTest {
         };
     }
 
-    /**
-     * The host seam recording its calls. The activation id is whatever the
-     * opener passes — the assertions prove it is the dedicated Review id
-     * ({@code ReviewToolWindowFactory.TOOL_WINDOW_ID}), never a resolved
-     * host (T7/T8).
-     */
+    /** The host seam recording its calls. */
     private ReviewTabOpener.Host host() {
         return new ReviewTabOpener.Host() {
             @Override
-            public void prepareContent(Project project, String toolWindowId) {
-                calls.add("content: " + toolWindowId);
+            public void startLiveReview(Project project) {
+                calls.add("startLiveReview");
             }
 
             @Override

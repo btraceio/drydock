@@ -1019,6 +1019,39 @@ class TaskTreeModelTest {
     }
 
     @Test
+    void sessionsLaunchedForAReviewGetTheirOwnNodeUnderSessions() {
+        In in = new In().project(ALPHA);
+        ManagedAgentSession working = session("working", ALPHA, AgentKind.CLAUDE, T);
+        ManagedAgentSession idle = session("idle", ALPHA.resolve("a"), AgentKind.CLAUDE, T);
+        ManagedAgentSession review = session("Review pr-7", ALPHA.resolve("b"), AgentKind.CLAUDE, T)
+                .withReviewSession(true);
+        ManagedAgentSession doneReview = session("Review pr-5", ALPHA.resolve("c"), AgentKind.CLAUDE, T)
+                .withReviewSession(true);
+        in.sessions.addAll(List.of(working, idle, review, doneReview));
+        in.running.addAll(List.of(working.id(), review.id()));
+
+        Section sessions = section(projectRow(TaskTreeModel.build(in.build()), ALPHA), SectionKind.SESSIONS)
+                .orElseThrow();
+        assertEquals(List.of(SectionKind.ACTIVE, SectionKind.INACTIVE, SectionKind.REVIEWS),
+                sessions.children().stream().map(Section.class::cast).map(Section::kind).toList());
+        // A running review is not among the active sessions, nor a stopped one among the inactive.
+        assertEquals(List.of(List.of("working"), List.of("idle"), List.of("Review pr-7", "Review pr-5")),
+                sessions.children().stream().map(Section.class::cast).map(group -> group.children().stream()
+                        .map(node -> ((TaskRow) node).session().displayName()).toList()).toList());
+    }
+
+    @Test
+    void aProjectWithOnlyReviewSessionsShowsThemUnderReviewsAlone() {
+        In in = new In().project(ALPHA);
+        in.sessions.add(session("Review pr-7", ALPHA, AgentKind.CLAUDE, T).withReviewSession(true));
+
+        Section sessions = section(projectRow(TaskTreeModel.build(in.build()), ALPHA), SectionKind.SESSIONS)
+                .orElseThrow();
+        assertEquals(List.of(SectionKind.REVIEWS),
+                sessions.children().stream().map(Section.class::cast).map(Section::kind).toList());
+    }
+
+    @Test
     void pullRequestsExcludeDraftsAndCheckedOutOnesNewestFirst() {
         In in = new In().project(DRYDOCK).worktree(DRYDOCK, Path.of("/wt/drydock-feature").toAbsolutePath(), "feature/taken");
         in.pullRequestContainers.add(DRYDOCK);

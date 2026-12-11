@@ -125,7 +125,7 @@ class FlowModelTest {
     void aHunksOpenFindingsAreListedUnderItWithWhoFoundThem() {
         FlowModel.Queue queue = FlowModel.of(state(WorkbenchState.Navigator.FILES, SectionsModel.Snapshot.EMPTY), Set.of());
 
-        assertEquals(List.of(new FlowModel.Finding("f-n3", "Claude", Severity.BLOCKING, "Title")),
+        assertEquals(List.of(new FlowModel.Finding("f-n3", "Claude", Severity.BLOCKING, "Title", "n3")),
                 queue.order().getFirst().findings());
         List<FlowModel.Row> rows = queue.rows(Set.of(), Set.of(), false, Optional.empty());
         assertEquals(A_0, ((FlowModel.Item) rows.get(1)).hunk().key());

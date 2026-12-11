@@ -63,8 +63,10 @@ final class ReviewTypography {
         PAGE_NUMBER,
         /** A card's title line (finding title, composer title). */
         CARD_TITLE,
-        /** Body prose: narratives, takes, intents. */
+        /** Body prose: takes, cards, notes. */
         BODY,
+        /** Prose meant to be read through: the change's intent, a section's narrative. A size up from the label. */
+        READING,
         /** Body prose quoted or secondary: alignment notes, PR description. */
         BODY_MUTED,
         /** Metadata: progress, notices, ages, severities. */
@@ -83,6 +85,7 @@ final class ReviewTypography {
             case PAGE_NUMBER -> JBFont.h3();
             case CARD_TITLE -> JBFont.label().asBold();
             case BODY, BODY_MUTED -> JBFont.label();
+            case READING -> JBFont.label().biggerOn(1f);
             case META -> JBFont.medium();
             case EYEBROW -> JBFont.medium().asBold();
         };
@@ -91,7 +94,7 @@ final class ReviewTypography {
     /** The role's colour — always a platform named colour, never a copy. */
     static Color foreground(@NotNull Role role) {
         return switch (role) {
-            case PAGE_TITLE, CARD_TITLE, BODY -> JBUI.CurrentTheme.Label.foreground();
+            case PAGE_TITLE, CARD_TITLE, BODY, READING -> JBUI.CurrentTheme.Label.foreground();
             case PAGE_NUMBER, BODY_MUTED, META, EYEBROW -> UIUtil.getContextHelpForeground();
         };
     }
@@ -133,6 +136,17 @@ final class ReviewTypography {
         area.setOpaque(false);
         apply(area, role);
         return area;
+    }
+
+    /**
+     * Formatted prose in the role's type ({@link ReviewProse}): light
+     * markdown rendered as paragraphs, lists and inline code, with reading
+     * leading. For text an agent or a pull request author wrote.
+     */
+    static ReviewProse formatted(@NotNull Role role) {
+        ReviewProse prose = new ReviewProse();
+        apply(prose, role);
+        return prose;
     }
 
     /** The measure in px: 42 em of the label font. */

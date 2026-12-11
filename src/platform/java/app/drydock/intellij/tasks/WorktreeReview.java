@@ -729,7 +729,8 @@ public final class WorktreeReview {
         try {
             launch = SessionDialogs.launchSession(from, worktree, mainRoot, agent, displayName,
                     SessionMode.WRITES, prompt::resolve, false, model, recordedTiers,
-                    new SessionDialogs.PreparedSessionCallback() { }, List.of(), Optional.empty(), targetPullRequest);
+                    new SessionDialogs.PreparedSessionCallback() { }, List.of(), Optional.empty(), targetPullRequest,
+                    false, true);
         } catch (RuntimeException e) {
             settled.complete(null);
             SessionDialogs.reportLaunchFailure(from, "start the review session", e);

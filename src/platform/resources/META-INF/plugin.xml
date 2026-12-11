@@ -158,6 +158,10 @@
              plugin service is initialized; independent of any review tab. -->
         <postStartupActivity
                 implementation="app.drydock.intellij.editorqa.EditorAskService$ProjectStartup"/>
+        <!-- A project a Drydock session covers starts its review (ReviewService), so the
+             source-editor finding marks show before the workbench is opened. -->
+        <postStartupActivity
+                implementation="app.drydock.intellij.review.ReviewService$Startup"/>
 
         <!-- The [[id]] / [[project:id]] navigation in task documents
              (T21a, P5): a caret inside a bracketed task reference in a
@@ -169,24 +173,10 @@
         <gotoDeclarationHandler
                 implementation="app.drydock.delayedtasks.TaskGotoDeclarationHandler"/>
 
-        <!-- The Review surface (P3): Drydock's own review marks over the
-             checkout's diff, as a dedicated tool window — the P2
-             changesViewContent subtab was hard to discover and the
-             operator rejected it. The window carries exactly one content
-             (the ReviewTabProvider panel) and aligns itself with the first
-             available Changes host (Commit, then Version Control) at
-             registration from ReviewToolWindowFactory.init; the anchor
-             below is only the first-layout default, because the stored
-             layout overrides it from the first registration on. The
-             factory follows the host's moves afterwards and ignores its
-             own events; the separate "Drydock" task window above keeps
-             its own right dock untouched. The factory applies Q8's
-             ReviewTabVisibility coverage rule to availability, so a
-             window with no covering session carries no empty Review
-             window. Deliberately no <module> element for
-             intellij.platform.diff / intellij.platform.diff.impl: they
-             are internal-visibility product modules on 2026.3 and stay
-             compile-only in build.gradle.kts, resolved at runtime through
+        <!-- No <module> element for intellij.platform.diff /
+             intellij.platform.diff.impl: they are internal-visibility
+             product modules on 2026.3 and stay compile-only in
+             build.gradle.kts, resolved at runtime through
              intellij.platform.vcs.impl. -->
         <!-- The review workbench (one reusable editor tab per project): the
              review's diff hosted next to its navigator, inbox and outbox. -->
@@ -197,10 +187,6 @@
                 implementation="app.drydock.intellij.delayedtasks.TaskFileWritingAccess"/>
         <!-- "Drydock: files in this review" in Find Usages / Find in Files. -->
         <searchScopesProvider implementation="app.drydock.intellij.review.ReviewSearchScopeProvider"/>
-
-        <toolWindow id="Drydock Review" anchor="left" secondary="false"
-                    icon="/icons/drydock.svg"
-                    factoryClass="app.drydock.intellij.review.ReviewToolWindowFactory"/>
 
     </extensions>
     <projectListeners>

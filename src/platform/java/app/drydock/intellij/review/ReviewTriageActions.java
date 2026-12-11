@@ -303,11 +303,8 @@ public final class ReviewTriageActions {
      */
     /**
      * Whether {@code finding} is a pending decision: unresolved, decided
-     * (CONFIRMED or DISMISSED) and not yet carried by a hand-off. The one
-     * filter both the review tab's decisions bar
-     * ({@code ReviewTabProvider#pendingDecisions}) and {@link #sendDecisions}
-     * count through, so the bar can never advertise a batch the send would
-     * refuse. Pure read — any thread.
+     * (CONFIRMED or DISMISSED) and not yet carried by a hand-off: what
+     * {@link #sendDecisions} includes. Pure read — any thread.
      */
     public static boolean isPendingDecision(ReviewAnnotation finding) {
         return !finding.resolved()

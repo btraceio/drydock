@@ -130,4 +130,30 @@ public class ReviewSubmitDialogPlatformTest extends BasePlatformTestCase {
         assertEquals("Request changes", ReviewSubmitDialog.label(Event.REQUEST_CHANGES));
         assertEquals("Approve", ReviewSubmitDialog.label(Event.APPROVE));
     }
+
+    public void testSubmitIsNamedForTheVerdictAndTheSummarySaysWhetherItIsNeeded() {
+        assertEquals("Submit Comment", ReviewSubmitDialog.submitText(Event.COMMENT));
+        assertEquals("Submit Approval", ReviewSubmitDialog.submitText(Event.APPROVE));
+        assertEquals("Request Changes", ReviewSubmitDialog.submitText(Event.REQUEST_CHANGES));
+        for (Event event : Event.values()) {
+            assertFalse(ReviewSubmitDialog.description(event).isBlank());
+        }
+        ReviewSubmitDialog dialog = dialog(Optional.empty());
+        try {
+            assertEquals("a missing summary is asked for beside the field, not as an error",
+                    ReviewSubmitDialog.SUMMARY_NEEDED, dialog.summaryHint.getText());
+            assertEquals("", dialog.error.getText());
+            assertFalse(dialog.error.isVisible());
+            dialog.summary.setText("Looks fine.");
+            assertEquals("", dialog.summaryHint.getText());
+            assertSame(dialog.summary, dialog.getPreferredFocusedComponent());
+        } finally {
+            Disposer.dispose(dialog.getDisposable());
+        }
+    }
+
+    public void testTheGroupTitlesCountWhatTheyHold() {
+        assertEquals("1 inline comment", ReviewSubmitDialog.count(1, "inline comment", "inline comments"));
+        assertEquals("3 inline comments", ReviewSubmitDialog.count(3, "inline comment", "inline comments"));
+    }
 }

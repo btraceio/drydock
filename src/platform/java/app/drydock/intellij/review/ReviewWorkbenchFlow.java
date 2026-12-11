@@ -41,6 +41,10 @@ final class ReviewWorkbenchFlow {
     private Set<String> flagged = new LinkedHashSet<>();
     private String current;
     private boolean finishing;
+    /** The line the centre scrolls the current hunk to instead of its first change; null for none. */
+    private String revealKey;
+    /** Counts {@link #showFinding} calls, so asking for the same line again scrolls again. */
+    private int reveals;
     private boolean hideSeen;
     /** A target that arrived before the first queue: {@link #showLine}'s arguments. */
     private String pendingFile;
@@ -151,6 +155,37 @@ final class ReviewWorkbenchFlow {
         changed();
     }
 
+    /**
+     * Shows the hunk with {@code hunkKey} scrolled to {@code lineKey}, a finding's first line:
+     * the queue's double-click on a finding. A move to another hunk marks the one left as seen,
+     * as {@link #go} does; asked for the hunk already shown, it only scrolls.
+     */
+    void showFinding(String hunkKey, String lineKey) {
+        requireEdt();
+        Objects.requireNonNull(lineKey, "lineKey");
+        if (queue.indexOf(hunkKey) < 0) {
+            return;
+        }
+        if (!hunkKey.equals(current) || finishing) {
+            leaveCurrent();
+            current = hunkKey;
+            finishing = false;
+        }
+        revealKey = lineKey;
+        reveals++;
+        changed();
+    }
+
+    /** The line the current hunk is to be scrolled to, when a finding was asked for; empty otherwise. */
+    Optional<String> revealKey() {
+        return Optional.ofNullable(revealKey);
+    }
+
+    /** How many times a finding was asked for: a new value means scroll again, even to the same line. */
+    int reveals() {
+        return reveals;
+    }
+
     /** Next: marks the current hunk seen and shows the following one, or the finish screen after the last. */
     void next() {
         requireEdt();
@@ -251,6 +286,7 @@ final class ReviewWorkbenchFlow {
     }
 
     private void leaveCurrent() {
+        revealKey = null; // the line belonged to the hunk being left
         current().ifPresent(hunk -> {
             if (seen.add(hunk.digest()) && marksScope != null) {
                 marks.storeSeen(marksScope, seen, liveDigests());
