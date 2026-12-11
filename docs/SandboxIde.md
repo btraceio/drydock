@@ -94,12 +94,14 @@ cp "$SRC/build/sandbox-projects/projects.json" "$DST/build/sandbox-projects/"
 - In the diff: drag to select, right-click, **Comment on Selection** opens
   the inline composer; the cards' links (Confirm Fix, Won't fix, Challenge,
   Undo) are ordinary clicks.
-- **Closing.** The window's close button did not respond to synthetic
-  clicks here. End the IDE by stopping the process you started, by id
-  (`Stop-Process -Id <pid>`); the `runIde` task then reports a failed build,
-  which is only the killed child. State written since the last save (a
-  dragged divider's position, for one) is lost that way, so a setting that
-  must survive a restart cannot be checked like this.
+- **Closing.** Exit through the main menu: the hamburger button at the top
+  left, **File**, **Exit**, then confirm. The IDE saves its settings and the
+  `runIde` task ends successfully. The window's close button did not respond
+  to synthetic clicks here. Stopping the process by id
+  (`Stop-Process -Id <pid>`) also ends it, but the `runIde` task then
+  reports a failed build and state written since the last save (a dragged
+  divider's position, for one) is lost -- so anything that must survive a
+  restart is checked with a menu exit.
 - After a code change, stop the IDE and run `runIde` again; there is no hot
   reload.
 
