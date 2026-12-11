@@ -130,15 +130,20 @@ final class AgentTabCommands {
      * no current session. The tab then shows that one pane and no other, so
      * it is the target -- without this the tab's popup carried no session
      * command at all until something was activated, while the pane's own
-     * strip offered every one of them. With a held pane beside it there are
-     * two candidates and nothing says which was meant: still no target.</p>
+     * strip offered every one of them. Hold moves that pane to the held
+     * slot without activating it, and it is still the only pane: the target
+     * all the same. Two panes with nothing activated (the model has no way
+     * there: a second pane arrives by an intentional show) are two
+     * candidates with nothing to say which was meant: no target.</p>
      */
     static Optional<ManagedSessionId> lastFocusedAttached(SessionHostController.Layout layout, boolean attached) {
         if (!attached) {
             return Optional.empty();
         }
         if (layout.current().isEmpty()) {
-            return layout.held().isPresent() ? Optional.empty() : layout.primary();
+            return layout.primary().isPresent() && layout.held().isPresent()
+                    ? Optional.empty()
+                    : layout.primary().or(layout::held);
         }
         return layout.current().filter(id ->
                 layout.primary().filter(id::equals).isPresent() || layout.held().filter(id::equals).isPresent());

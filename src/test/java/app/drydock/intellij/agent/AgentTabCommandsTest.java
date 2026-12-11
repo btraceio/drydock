@@ -329,6 +329,8 @@ class AgentTabCommandsTest {
         ManagedSessionId other = ManagedSessionId.newId();
         assertEquals(Optional.of(ID), AgentTabCommands.lastFocusedAttached(layout(ID, null, null), true),
                 "the restored primary is the only pane on the tab");
+        assertEquals(Optional.of(ID), AgentTabCommands.lastFocusedAttached(layout(null, ID, null), true),
+                "held without being activated, it is still the only pane on the tab");
         assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(ID, other, null), true),
                 "two panes and nothing activated: nothing says which was meant");
         assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(null, null, null), true));
