@@ -37,6 +37,7 @@ import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.FlowLayout;
@@ -784,10 +785,38 @@ public final class FindingInlayCard extends JPanel {
                 return;
             }
             measuredWidth = width;
+            Dimension before = pane.isPreferredSizeSet() ? pane.getPreferredSize() : null;
             pane.setPreferredSize(null); // measure the text, never a previous pin
             pane.setSize(width, Integer.MAX_VALUE);
-            Dimension wrapped = pane.getPreferredSize();
-            pane.setPreferredSize(new Dimension(width, wrapped.height));
+            Dimension wrapped = new Dimension(width, pane.getPreferredSize().height);
+            pane.setPreferredSize(wrapped);
+            if (!wrapped.equals(before)) {
+                forgetCachedSizesAbove();
+            }
+        }
+
+        /**
+         * A re-wrap changes this block's height, and every layout above it
+         * has to hear of it. The pane's own revalidate does not carry that
+         * far when the re-wrap happens inside a layout pass: an ancestor
+         * that is being validated is not valid yet, so the invalidation
+         * stops below it and its layout keeps the sizes it cached for the
+         * old height (BoxLayout caches them). The card then reported the
+         * height of the old wrap and squeezed this block to it -- the last
+         * line cut off. Invalidating each ancestor directly drops those
+         * caches whatever its state; the walk ends at the card's container,
+         * whose size check then re-measures the inlay.
+         */
+        private void forgetCachedSizesAbove() {
+            for (Container ancestor = getParent(); ancestor != null; ancestor = ancestor.getParent()) {
+                ancestor.invalidate();
+                if (ancestor instanceof FindingInlayContainer) {
+                    return;
+                }
+                if (ancestor instanceof FindingInlayCard && !(ancestor.getParent() instanceof FindingInlayContainer)) {
+                    return; // a card outside an inlay (the finish screen): its own host lays it out
+                }
+            }
         }
     }
 }

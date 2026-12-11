@@ -26,7 +26,11 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.FlowLayout;
+import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.EnumMap;
@@ -136,7 +140,11 @@ final class ReviewCommentComposer extends JPanel {
         JPanel bubble = new JPanel(new BorderLayout()) {
             @Override public Dimension getPreferredSize() {
                 Dimension natural = super.getPreferredSize();
-                int room = ReviewCommentComposer.this.getWidth();
+                // The room inside the composer's own insets (the inlay indents it to
+                // its line): measured against the full width, the bubble overran the
+                // inlay and its right edge -- the Add button with it -- was cut off.
+                Insets insets = ReviewCommentComposer.this.getInsets();
+                int room = ReviewCommentComposer.this.getWidth() - insets.left - insets.right;
                 int widest = JBUI.scale(MAX_WIDTH);
                 return new Dimension(room > 0 ? Math.min(widest, room) : widest, natural.height);
             }
@@ -196,9 +204,33 @@ final class ReviewCommentComposer extends JPanel {
                 .map(Map.Entry::getKey).findFirst().orElse(Severity.QUESTION);
     }
 
-    /** Puts the caret in the text once the composer is on screen. EDT. */
+    /**
+     * Scrolls the composer into view and puts the caret in its text, once
+     * it has a place on screen: the inlay sits under every finding card of
+     * its line, which can be below the visible part of the diff, and the
+     * inlay host gives it its bounds only after it was inserted. EDT.
+     */
     void focusText() {
-        EventQueue.invokeLater(text::requestFocusInWindow);
+        if (getHeight() > 0) {
+            reveal();
+            return;
+        }
+        addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent e) {
+                if (getHeight() > 0) {
+                    removeComponentListener(this);
+                    EventQueue.invokeLater(ReviewCommentComposer.this::reveal);
+                }
+            }
+        });
+    }
+
+    private void reveal() {
+        if (closed) {
+            return;
+        }
+        scrollRectToVisible(new Rectangle(0, 0, getWidth(), getHeight()));
+        text.requestFocusInWindow();
     }
 
     private void submit() {

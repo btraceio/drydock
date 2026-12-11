@@ -76,9 +76,9 @@ final class FindingInlayContainer extends JPanel {
     }
 
     /**
-     * The inlay's size: the editor's current text width — what the card's
-     * text blocks wrap at, re-applied here so a resize re-wraps before the
-     * height is read — and the card's whole height at that width.
+     * The inlay's size: the editor's current text width is what it asks
+     * for, and the height is the card's whole height at the width it wraps
+     * at -- the width the inlay host really gave once there is one.
      */
     @Override
     public Dimension getPreferredSize() {
@@ -95,6 +95,25 @@ final class FindingInlayContainer extends JPanel {
     @Override
     public void invalidate() {
         super.invalidate();
+        scheduleSizeCheck();
+    }
+
+    /**
+     * A text block re-wraps inside the layout pass when the width it was
+     * given is not the one it was measured at, and so changes its height
+     * there. That invalidation never arrives through {@link #invalidate}:
+     * an ancestor that is itself being validated is not valid yet, so the
+     * walk up stops below it. Without this check the inlay kept the old
+     * height and the card squeezed the block back to the lines that fit --
+     * the last line of a comment cut off.
+     */
+    @Override
+    public void doLayout() {
+        super.doLayout();
+        scheduleSizeCheck();
+    }
+
+    private void scheduleSizeCheck() {
         if (sizeChanged == null || checkPending) {
             return; // also JPanel's own constructor, before the fields exist
         }
@@ -109,8 +128,28 @@ final class FindingInlayContainer extends JPanel {
         });
     }
 
+    /**
+     * The inlay host decides the width, not this container: on 263 it gives
+     * a component inlay less than the text width it asked for (556 px of a
+     * 1031 px request, measured in the unified viewer). A card wrapped for
+     * the width asked for was then measured at fewer lines than it was laid
+     * out at, and its last line was cut off. So a change of the width
+     * really given re-wraps the card and re-measures the inlay.
+     */
+    @Override
+    public void setBounds(int x, int y, int width, int height) {
+        boolean widthChanged = width != getWidth();
+        super.setBounds(x, y, width, height);
+        if (widthChanged) {
+            applyWidth();
+            scheduleSizeCheck();
+        }
+    }
+
+    /** The width the card wraps at: the one this container was given, or the text width until it is laid out. */
     private void applyWidth() {
-        int width = textWidth.getAsInt() - HORIZONTAL_MARGIN;
+        int given = getWidth();
+        int width = (given > 0 ? given : textWidth.getAsInt()) - HORIZONTAL_MARGIN;
         if (width > 0 && card instanceof FindingInlayCard findingCard) {
             findingCard.setWrapWidth(width);
         }

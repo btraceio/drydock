@@ -51,7 +51,9 @@ class FindingInlayContainerTest {
             layOut(container); // as the editor does: only a laid-out tree passes an invalidation up
             width.set(250);
             container.editorResized();
-            assertEquals(250, container.getPreferredSize().width, "a resize re-applies the new width");
+            assertEquals(250, container.getPreferredSize().width, "a resize asks for the new width");
+            // The inlay host answers with the width it really gives; the card wraps at that one.
+            container.setSize(250, container.getHeight());
             assertTrue(container.getPreferredSize().height > preferred.height,
                     "narrower, the text wraps to more lines and the inlay grows with it");
         });
@@ -78,6 +80,34 @@ class FindingInlayContainerTest {
         });
         onEdt(() -> { }); // the coalesced check ran behind the update
         assertEquals(1, told.get(), "one report for the burst of invalidations");
+    }
+
+    /**
+     * The inlay host may give less than the text width asked for (263 does):
+     * the height must be the card's at the width given, or the lines that
+     * wrap only at the narrower width are cut off.
+     */
+    @Test
+    void theHeightIsMeasuredAtTheWidthTheHostReallyGives() throws Exception {
+        AtomicInteger told = new AtomicInteger();
+        onEdt(() -> {
+            FindingInlayCard card = new FindingInlayCard(finding(), Optional.empty(),
+                    Clock.fixed(NOW, java.time.ZoneOffset.UTC), noopCallbacks());
+            FindingInlayContainer container = new FindingInlayContainer(card, () -> 1000);
+            layOut(container);
+            Dimension asked = container.getPreferredSize();
+            container.onSizeChange(told::incrementAndGet);
+
+            container.setSize(300, asked.height); // the host gives 300 of the 1000 asked for
+            container.validate();
+
+            Dimension given = container.getPreferredSize();
+            assertEquals(1000, given.width, "it still asks for the text width");
+            assertTrue(given.height > asked.height,
+                    "at the width given the title wraps to more lines: " + asked.height + " -> " + given.height);
+        });
+        onEdt(() -> { });
+        assertEquals(1, told.get(), "and the inlay is told to re-read the height");
     }
 
     // ---- fixtures -------------------------------------------------------------
