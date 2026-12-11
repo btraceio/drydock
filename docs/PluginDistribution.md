@@ -18,8 +18,12 @@ Drydock's repository is hosted from the GitHub repo itself:
 ```
 GitHub Release v0.3.0  ── asset: drydock-intellij-0.3.0.zip   (the artifact)
 gh-pages branch        ── updatePlugins.xml                   (the descriptor)
-                         https://btraceio.github.io/drydock/updatePlugins.xml
+                         https://btrace.io/drydock/updatePlugins.xml
 ```
+
+The `btraceio` organisation serves Pages from its custom domain, so
+`https://btraceio.github.io/drydock/…` answers with a 301 to
+`https://btrace.io/drydock/…`. The `btrace.io` URL is the one to hand out.
 
 The descriptor points at the release asset:
 
@@ -45,7 +49,7 @@ valid for future IDE majors until a new floor is introduced.
 One-time, per IDE:
 
 1. `Settings | Plugins | ⚙ | Manage Plugin Repositories…`
-2. Add `https://btraceio.github.io/drydock/updatePlugins.xml`
+2. Add `https://btrace.io/drydock/updatePlugins.xml`
 3. Install "Drydock" from the Marketplace-style list, or from a release zip.
 
 After that the IDE checks configured repositories on its regular plugin-update
@@ -71,9 +75,10 @@ git tag v0.3.0 && git push origin v0.3.0
 2. Uploads the zip and `updatePlugins.xml` as the build artifact.
 3. The `release` job creates a GitHub Release for the tag with the zip as an
    asset, then commits `updatePlugins.xml` to the `gh-pages` branch.
-   `gh-pages` must be selected as the Pages source once
-   (`Settings | Pages | Build and deployment | Source: Deploy from a branch → gh-pages`),
-   after which `https://btraceio.github.io/drydock/` serves the descriptor.
+   Pages already deploys from the root of `gh-pages`
+   (`Settings | Pages | Build and deployment | Source: Deploy from a branch → gh-pages`);
+   the branch carries a `.nojekyll` file so the descriptor is served as it is,
+   at `https://btrace.io/drydock/updatePlugins.xml`.
 
 Version discipline: the IDE compares versions using component-wise numeric
 ordering, not lexical string ordering (for example, `0.10.0` is newer than
