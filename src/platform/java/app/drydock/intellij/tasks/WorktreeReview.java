@@ -52,6 +52,7 @@ import java.lang.System.Logger.Level;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -177,6 +178,7 @@ public final class WorktreeReview {
 
     private final Background background;
     private final Messenger messenger;
+    private Runnable handOff = () -> { };
 
     public WorktreeReview() {
         this((from, title, body) -> ProgressManager.getInstance().run(new Task.Backgroundable(from, title, true) {
@@ -198,6 +200,26 @@ public final class WorktreeReview {
     WorktreeReview(Background background, Messenger messenger) {
         this.background = background;
         this.messenger = messenger;
+    }
+
+    /**
+     * Has {@code hook} run once this review is handed to an agent: a prompt goes to the session that
+     * owns the checkout, or a new session is about to launch. It does not run for a review that
+     * ends earlier (the model dialog cancelled, no agent, a second start refused) or that only
+     * focuses a running one. Runs on the review's background thread, before the hand-off; a failure
+     * is logged and the review goes on. Call before starting the review.
+     */
+    public WorktreeReview onHandOff(Runnable hook) {
+        this.handOff = Objects.requireNonNull(hook, "hook");
+        return this;
+    }
+
+    private void handOff() {
+        try {
+            handOff.run();
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "The review's hand-off hook failed; the review starts anyway", e);
+        }
     }
 
     /**
@@ -455,6 +477,7 @@ public final class WorktreeReview {
             Optional<ManagedAgentSession> owner = PullRequestReview.runningSessionFor(
                     plugin.stateStore().state().sessions(), worktree);
             if (owner.isPresent()) {
+                handOff();
                 runExplicit(from, plugin, mainRoot, branch, owner.get(), intent.get());
                 return false;
             }
@@ -544,6 +567,7 @@ public final class WorktreeReview {
             // console is hosted there (beside the workbench, for Drydock's own review), never in
             // the window the gesture came from.
             Optional<RaiseOrOpenWindow.Scan> window = Optional.of(RaiseOrOpenWindow.scan(worktree));
+            handOff();
             ApplicationManager.getApplication().invokeLater(() -> openAndLaunch(from, mainRoot, worktree,
                     branch, picked, model, promptTiers, recordedTiers, command, tourKind,
                     Optional.of(current.target()), Optional.of(current), window, intent, settled), ModalityState.nonModal());
@@ -566,6 +590,7 @@ public final class WorktreeReview {
                 // Send into the bound session rather than joining silently:
                 // a console moved here with no review started would look like
                 // a review that never begins.
+                handOff();
                 PullRequestReview.submitSphinxPrompt(from, running.get(), sphinxCommand.orElseThrow());
             } else {
                 joinRunningReview(from, running.get());
@@ -591,6 +616,7 @@ public final class WorktreeReview {
         }
         Optional<PullRequestTarget> targetPullRequest = target;
         Path reused = worktree;
+        handOff();
         ApplicationManager.getApplication().invokeLater(() ->
                 openAndLaunch(from, mainRoot, reused, branch, picked, model, promptTiers, recordedTiers,
                         sphinxCommand,

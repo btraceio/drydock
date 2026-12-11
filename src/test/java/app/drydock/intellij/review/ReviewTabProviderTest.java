@@ -16,6 +16,7 @@ import app.drydock.review.ReviewDataSource;
 import app.drydock.review.ReviewScope;
 import app.drydock.review.Severity;
 import app.drydock.review.Triage;
+import app.drydock.review.tour.ReviewTour;
 import com.intellij.diff.fragments.LineFragment;
 import com.intellij.diff.util.Side;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -45,6 +46,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -678,6 +680,64 @@ class ReviewTabProviderTest {
                 AnnotationStatus.OPEN);
         return new ReviewTabModel.FindingRow(id, Severity.QUESTION, annotation.displayTitle(),
                 startKey, Optional.empty(), Optional.empty(), annotation);
+    }
+
+    // ---- Refresh runs the review again ----------------------------------------
+
+    @Test
+    void refreshRunsTheStoredReviewsOwnKindAgain() {
+        List<ReviewAnnotation> sphinxToo = List.of(sphinx("s1"));
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.TOUR),
+                ReviewTabProvider.regenerated(Optional.of(ReviewTour.Kind.TOUR), sphinxToo, true));
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.SECTIONS),
+                ReviewTabProvider.regenerated(Optional.of(ReviewTour.Kind.SECTIONS), List.of(), false));
+    }
+
+    @Test
+    void refreshRunsSphinxAgainOnlyWhenItsFindingsAreAllTheReviewThereIs() {
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.SPHINX),
+                ReviewTabProvider.regenerated(Optional.empty(), List.of(sphinx("s1")), true));
+        assertEquals(Optional.empty(),
+                ReviewTabProvider.regenerated(Optional.empty(), List.of(sphinx("s1")), false),
+                "a harness that lost the sphinx plugin is not sent its command");
+    }
+
+    @Test
+    void refreshStartsNoFirstReview() {
+        assertEquals(Optional.empty(), ReviewTabProvider.regenerated(Optional.empty(),
+                List.of(finding("f1", "A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN)), true));
+    }
+
+    @Test
+    void aNewRunReplacesItsOwnUntouchedProposalsAndNothingElse() {
+        AnnotationStore findings = new AnnotationStore(temp.resolve("regenerate.json"));
+        try {
+            findings.upsert(finding("untouched", "A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN));
+            findings.upsert(finding("confirmed", "A.java", "n2", Triage.CONFIRMED, AnnotationStatus.OPEN));
+            findings.upsert(finding("sent", "A.java", "n3", Triage.PROPOSED, AnnotationStatus.SENT));
+            findings.upsert(sphinx("s1"));
+
+            ReviewTabProvider.dropSuperseded(findings, "rs_a", ReviewTabOpener.ReviewStart.TOUR);
+            assertEquals(Set.of("confirmed", "sent", "s1"), ids(findings));
+
+            ReviewTabProvider.dropSuperseded(findings, "rs_a", ReviewTabOpener.ReviewStart.SPHINX);
+            assertEquals(Set.of("confirmed", "sent"), ids(findings));
+        } finally {
+            findings.close();
+        }
+    }
+
+    private static Set<String> ids(AnnotationStore findings) {
+        return findings.forScope("rs_a").stream().map(ReviewAnnotation::id).collect(Collectors.toSet());
+    }
+
+    private static ReviewAnnotation sphinx(String id) {
+        return new ReviewAnnotation("rs_a", id, "A.java", "n9", "n9",
+                Severity.QUESTION, Confidence.HIGH, Optional.of("Title " + id), ReviewAnnotation.SPHINX_AUTHOR, AT,
+                List.of(), Optional.empty(), Optional.empty(), List.of(),
+                List.of(new ReviewAnnotation.Message(ReviewAnnotation.SPHINX_AUTHOR, AT, "body of " + id)),
+                Optional.empty(), AnnotationStatus.OPEN, Optional.empty(), false,
+                Triage.PROPOSED, Optional.empty());
     }
 
     private static ReviewAnnotation finding(String id, String file, String startKey, Triage triage,

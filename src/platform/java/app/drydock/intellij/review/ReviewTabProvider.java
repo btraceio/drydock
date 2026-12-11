@@ -36,6 +36,7 @@ import app.drydock.review.ReviewVerdict;
 import app.drydock.review.Sections;
 import app.drydock.review.Severity;
 import app.drydock.review.SubmitPlan;
+import app.drydock.review.SupersededFindings;
 import app.drydock.review.tour.ReviewTour;
 import app.drydock.review.tour.TourRecord;
 import app.drydock.review.tour.TourStore;
@@ -2258,7 +2259,8 @@ final class ReviewTabProvider {
     }
 
     /**
-     * The workbench's Refresh (EDT): a user-triggered load, so open documents
+     * The reload half of the workbench's Refresh (EDT; {@link #regenerate}
+     * is the other): a user-triggered load, so open documents
      * are saved first (Q9). Before a scope is resolved (still loading, or
      * the first load never completed) the whole load path re-runs, showing
      * its own placeholder and terminal state; nothing happens without a live
@@ -2279,6 +2281,65 @@ final class ReviewTabProvider {
             return;
         }
         provider.userReload();
+    }
+
+    /**
+     * The second half of the workbench's Refresh, once its reload ended
+     * (EDT): asks the agent for the review the workbench holds again --
+     * {@link #regenerated} says which -- and, at the moment that review is
+     * handed to an agent, drops the findings it replaces
+     * ({@link SupersededFindings}). The drop waits for the hand-off so a
+     * cancelled model dialog, or a start that is refused, loses nothing.
+     * The start shows its own progress and results. Nothing happens for a
+     * remote review, before a scope is resolved, or when the workbench holds
+     * no agent review to run again.
+     */
+    static void regenerate(Project project) {
+        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
+        String base = project.getBasePath();
+        if (provider == null || provider.disposed.get() || base == null
+                || ReviewTabOpener.remoteContext(project).isPresent()) {
+            return;
+        }
+        ReviewScope scope = provider.scope;
+        ReviewBackend backend = provider.plugin.reviewBackend().orElse(null);
+        if (scope == null || backend == null) {
+            return;
+        }
+        AnnotationStore findings = backend.annotationStore();
+        regenerated(backend.tourStore().forScope(scope.id()).map(record -> record.tour().kind()),
+                findings.forScope(scope.id()), WorktreeReview.sphinxAvailable(scope.repoRoot()))
+                .ifPresent(start -> ReviewTabOpener.startReview(project, Path.of(base), scope, start,
+                        ReviewIntent.Origin.WORKBENCH, () -> dropSuperseded(findings, scope.id(), start)));
+    }
+
+    /**
+     * Which agent review a Refresh runs again (pure): the stored review's own
+     * kind; with none stored, the Sphinx review when the checkout has Sphinx
+     * findings and the harness can still run it. Empty when there is no
+     * agent review to run again -- Refresh never starts a first one.
+     */
+    static Optional<ReviewTabOpener.ReviewStart> regenerated(Optional<ReviewTour.Kind> stored,
+            List<ReviewAnnotation> findings, boolean sphinxAvailable) {
+        if (stored.isPresent()) {
+            return Optional.of(switch (stored.get()) {
+                case TOUR -> ReviewTabOpener.ReviewStart.TOUR;
+                case SECTIONS -> ReviewTabOpener.ReviewStart.SECTIONS;
+            });
+        }
+        return sphinxAvailable && findings.stream().anyMatch(ReviewTabProvider::fromSphinx)
+                ? Optional.of(ReviewTabOpener.ReviewStart.SPHINX)
+                : Optional.empty();
+    }
+
+    /** Removes what a new run of {@code start} replaces: Sphinx's findings for its review, the others for Drydock's. */
+    static void dropSuperseded(AnnotationStore findings, String scopeId, ReviewTabOpener.ReviewStart start) {
+        SupersededFindings.of(findings.forScope(scopeId), start == ReviewTabOpener.ReviewStart.SPHINX)
+                .forEach(findings::remove);
+    }
+
+    private static boolean fromSphinx(ReviewAnnotation finding) {
+        return ReviewAnnotation.SPHINX_AUTHOR.equals(finding.author());
     }
 
     /** A user-triggered re-run (workbench Refresh, Changes link): save first (Q9, EDT), then reload. */

@@ -53,7 +53,8 @@ import java.util.function.Supplier;
  * The review workbench (design A, "Flow"): a file editor tab with a header
  * over the queue | one hunk panes, and the outbox dock under them. The
  * header names the review, its size and how many hunks are seen, and offers
- * Refresh (off, with "Refreshing…" beside it, until the reload ends), the
+ * Refresh (off, with "Refreshing…" beside it, until the reload ends; it then
+ * has the agent run the review again, see {@code ReviewTabProvider.regenerate}), the
  * agent reviews and Finish Review. The queue collapses to a strip; the
  * splitter keeps its proportion per user under {@link #NAV_KEY} (the
  * platform splitter stores a moved divider at once and loads the stored
@@ -78,7 +79,8 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
     /** The header button's text while the finish screen shows: pressing it again closes the review's tab. */
     static final String CLOSE_REVIEW = "Close Review";
     static final String REFRESH = "Refresh";
-    static final String REFRESH_DESCRIPTION = "Save open documents and re-run the review diff";
+    static final String REFRESH_DESCRIPTION = "Re-run the diff, then ask the agent for this review again: "
+            + "findings you have not decided on are replaced, your comments and decisions stay";
     static final String REFRESHING = "Refreshing…";
     static final String REVIEW_MENU = "Agent Review";
     static final String SECTION_REVIEW = "Section Review…";
@@ -149,7 +151,9 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
 
         /**
          * Saves the open documents and re-runs the review's diff; runs
-         * {@code done} on the EDT once the reload ends, whatever its outcome. EDT.
+         * {@code done} on the EDT once the reload ends, whatever its outcome.
+         * The production host then asks the agent for the review the
+         * workbench holds again ({@code ReviewTabProvider.regenerate}). EDT.
          */
         default void refresh(Project project, Runnable done) {
             done.run();
@@ -167,7 +171,7 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
     final JButton finishReview = new JButton(FINISH_REVIEW);
     /** The header's Review ▾: the agent reviews that can be asked for. */
     final DefaultActionGroup reviewActions;
-    /** The header's Refresh: saves the open documents and re-runs the review's diff. */
+    /** The header's Refresh: saves the open documents, re-runs the review's diff, then has the review run again. */
     final AnAction refreshAction;
     /** Shown while a Refresh runs; Refresh is off meanwhile. */
     final JBLabel refreshing = new JBLabel(REFRESHING);
@@ -463,7 +467,10 @@ final class ReviewWorkbenchEditor extends UserDataHolderBase implements FileEdit
 
             @Override
             public void refresh(Project project, Runnable done) {
-                ReviewTabProvider.refresh(project, done);
+                ReviewTabProvider.refresh(project, () -> {
+                    done.run();
+                    ReviewTabProvider.regenerate(project);
+                });
             }
 
             @Override

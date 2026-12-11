@@ -48,6 +48,9 @@ public record ReviewAnnotation(
         Optional<String> withheldBy
 ) {
 
+    /** The author a finding from a Sphinx review's report carries: its cards and the queue name it. */
+    public static final String SPHINX_AUTHOR = "Sphinx";
+
     /**
      * A finding that has been (or needs no) triage: {@link Triage#CONFIRMED},
      * withheld by nothing. Every call site that predates triage -- humans'
