@@ -541,7 +541,8 @@ public final class WorktreeReview {
             }
             Optional<String> command = sphinxSupport.map(support -> support.reviewPullRequestPrompt(current.target().number()));
             // The PR is reviewed in its worktree's own window, whatever the method: the session's
-            // console is hosted there, beside the workbench, never in the window the gesture came from.
+            // console is hosted there (beside the workbench, for Drydock's own review), never in
+            // the window the gesture came from.
             Optional<RaiseOrOpenWindow.Scan> window = Optional.of(RaiseOrOpenWindow.scan(worktree));
             ApplicationManager.getApplication().invokeLater(() -> openAndLaunch(from, mainRoot, worktree,
                     branch, picked, model, promptTiers, recordedTiers, command, tourKind,
@@ -703,7 +704,8 @@ public final class WorktreeReview {
      * {@code window} the worktree's own window, raised or opened FIRST --
      * hosts the review console as a tab there, then starts the session with
      * the review prompt riding the launch, and opens that window's workbench
-     * once armed. The console and the workbench share one window: a PR
+     * once armed (not for a sphinx review of a URL's PR; see below). The
+     * console and the workbench share one window: a PR
      * review's workbench lives in its worktree's window, and a console left
      * behind in the window the gesture came from has to be hunted for. There
      * is nothing to clean up if the window closed meanwhile: the worktree
@@ -722,17 +724,33 @@ public final class WorktreeReview {
             return;
         }
         String displayName = displayName(branch);
-        Optional<Project> hosting = window.isEmpty() ? Optional.of(from)
-                : RaiseOrOpenWindow.raiseOrOpen(from, worktree, displayName, window.get());
+        Optional<Project> hosting;
+        try {
+            hosting = window.isEmpty() ? Optional.of(from)
+                    : RaiseOrOpenWindow.raiseOrOpen(from, worktree, displayName, window.get());
+        } catch (RuntimeException e) {
+            // The open runs before the launch now, so a throw here would otherwise skip every
+            // completion below and leave the worktree's in-flight guard set until the IDE restarts:
+            // each later review of it would be refused without a word.
+            settled.complete(null);
+            SessionDialogs.reportLaunchFailure(from, "open the window of " + displayName, e);
+            return;
+        }
         if (hosting.isEmpty()) {
             settled.complete(null); // raiseOrOpen said why in from: the folder is gone or no window opened
             return;
         }
         Project host = hosting.get();
-        // A window Drydock just opened still has the IDE's README-on-first-open to come.
-        boolean freshWindow = window.filter(scan -> scan.openWindow().isEmpty()).isPresent();
-        // The explicit PR rides with the window to its workbench's Review menu, as the PR row's open does.
-        intent.ifPresent(value -> ReviewTabOpener.recordIntent(host, value));
+        // A window Drydock just opened still has the IDE's README-on-first-open to come. Decided by
+        // what the open did, not by the scan: a scanned window closed meanwhile is opened afresh.
+        boolean freshWindow = openedNow(window.isPresent(), window.flatMap(RaiseOrOpenWindow.Scan::openWindow),
+                host);
+        // The explicit PR rides with the window to its workbench's Review menu, as the PR row's open
+        // does -- for Drydock's own review only. A sphinx review's findings are relayed into the
+        // checkout's unpinned scope, and a recorded PR would point the workbench at a PR-pinned one.
+        if (window.isPresent() && sphinxPrompt.isEmpty()) {
+            intent.ifPresent(value -> ReviewTabOpener.recordIntent(host, value));
+        }
         // The sphinx command takes the fixed-prompt channel: a fixed prompt
         // needs no review backend; the harness runs its own review loop.
         PullRequestReview.ReviewPrompt prompt = sphinxPrompt
@@ -786,15 +804,18 @@ public final class WorktreeReview {
                         ApplicationManager.getApplication().invokeLater(
                                 () -> Messages.showWarningDialog(host, message, "Drydock"),
                                 ModalityState.nonModal(), host.getDisposed()));
-                if (absence.isEmpty()) {
+                if (absence.isEmpty() && (sphinxPrompt.isEmpty() || exactPr.isEmpty())) {
                     // The review is armed: the prompt rode the launch and,
                     // for Drydock's instruction, the session holds the review
                     // tools. The console's window's Review tab is where the
-                    // human watches it -- a sphinx review's findings are
-                    // relayed into it too (SphinxFindingsRelay) -- through the
-                    // sanctioned opener the Changes link uses, without its
-                    // empty-review offer: this session is preparing that
-                    // review, and accepting the offer would start a second.
+                    // human watches it, through the sanctioned opener the
+                    // Changes link uses, without its empty-review offer: this
+                    // session is preparing that review, and accepting the
+                    // offer would start a second. Not for a sphinx review of a
+                    // URL's PR: its findings are relayed into the checkout's
+                    // unpinned scope (SphinxFindingsRelay), while that PR's
+                    // window can hold a PR-pinned scope from an earlier
+                    // Drydock review, which its workbench would show instead.
                     // The workbench shows the exact scope the agent's instruction names: the worktree's,
                     // even when this window is the main checkout's, and in a reused window whose workbench
                     // may still show an earlier scope. A fixed (sphinx) prompt resolved none; the opener
@@ -806,6 +827,14 @@ public final class WorktreeReview {
                 }
             }
         });
+    }
+
+    /**
+     * Whether the review's window was opened just now (pure): a window was asked for
+     * ({@code windowed}) and the one hosting the review is not the window the scan found open.
+     */
+    static <W> boolean openedNow(boolean windowed, Optional<W> scanned, W host) {
+        return windowed && scanned.filter(found -> found == host).isEmpty();
     }
 
     /** The task-tree label of a worktree review: the branch it reviews, never a PR number. */
