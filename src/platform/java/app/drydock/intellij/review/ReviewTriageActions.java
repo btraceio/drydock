@@ -81,6 +81,29 @@ public final class ReviewTriageActions {
                 current.withTriage(Triage.CONFIRMED).withPostToPr(false)));
     }
 
+    /**
+     * Moves an Outbox item to one lane of a pull request review: {@code
+     * postToPr} set to {@code toPr} -- the pull request when true, the session
+     * when false. Unlike {@link #confirm}, an already-confirmed finding moves:
+     * this is the human's explicit choice of lane, and a reviewer's own
+     * comment is born confirmed. Only a finding still an Outbox item moves --
+     * a CONFIRMED {@linkplain #isPendingDecision pending decision}; any other
+     * is left as it is ({@link #movedTo}), because the store may have changed
+     * since the item was drawn: a send that marked it SENT (moving it to the
+     * PR then would post what the agent was already asked to fix), or an
+     * Undo in the inbox.
+     */
+    public CompletableFuture<Optional<ReviewAnnotation>> route(ReviewAnnotation.Key key, boolean toPr) {
+        Objects.requireNonNull(key, "key");
+        return onExecutor(() -> store.mutate(key, current -> movedTo(current, toPr)));
+    }
+
+    /** {@code current} in the lane {@code toPr} names, when it is still an Outbox item; else unchanged (pure). */
+    static ReviewAnnotation movedTo(ReviewAnnotation current, boolean toPr) {
+        return isPendingDecision(current) && current.triage() == Triage.CONFIRMED
+                ? current.withPostToPr(toPr) : current;
+    }
+
     /** Dismisses a finding: triage DISMISSED, every other field untouched. */
     public CompletableFuture<Optional<ReviewAnnotation>> dismiss(ReviewAnnotation.Key key) {
         return setTriage(key, Triage.DISMISSED);

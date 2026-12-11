@@ -55,6 +55,17 @@ class WorktreeReviewTest {
         assertEquals("Review feat/balloon", WorktreeReview.displayName("feat/balloon"));
     }
 
+    /** The README guard follows what the open did: a scanned window that was closed meanwhile is opened afresh. */
+    @Test
+    void aWindowIsFreshWhenTheOpenDidNotReuseTheScannedOne() {
+        Object scanned = new Object();
+        Object opened = new Object();
+        assertFalse(WorktreeReview.openedNow(false, Optional.empty(), scanned), "no window asked for: the caller's own");
+        assertFalse(WorktreeReview.openedNow(true, Optional.of(scanned), scanned), "the scanned window was raised");
+        assertTrue(WorktreeReview.openedNow(true, Optional.empty(), opened), "none was open: opened now");
+        assertTrue(WorktreeReview.openedNow(true, Optional.of(scanned), opened), "the scanned one closed meanwhile");
+    }
+
     /** A URL review joins only a session started as a review of the same PR; a PR-linked task is occupancy. */
     @Test
     void aUrlReviewJoinsOnlyAKnownReviewOfTheSamePullRequest() {

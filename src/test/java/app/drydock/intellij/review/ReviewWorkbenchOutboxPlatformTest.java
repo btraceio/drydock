@@ -6,6 +6,8 @@ import app.drydock.review.Triage;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.components.ActionLink;
+import com.intellij.util.ui.UIUtil;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -150,6 +152,82 @@ public class ReviewWorkbenchOutboxPlatformTest extends BasePlatformTestCase {
         assertFalse("open, the actions sit beside the list", outbox.quickSend.getParent().isVisible());
         outbox.setOpen(false);
         assertTrue(outbox.quickSend.getParent().isVisible());
+    }
+
+    public void testInAPrReviewEachItemCanMoveToTheOtherLane() {
+        List<String> routed = new ArrayList<>();
+        CompletableFuture<Optional<String>> moved = new CompletableFuture<>();
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { return next; }
+            @Override public CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+                routed.add(finding.id() + (toPr ? "->pr" : "->session"));
+                return moved;
+            }
+        });
+        ReviewAnnotation forPr = comment("n5", "Rename it.").withTriage(Triage.CONFIRMED).withPostToPr(true);
+        ReviewAnnotation toFix = comment("n7", "Fix it.").withTriage(Triage.CONFIRMED).withPostToPr(false);
+
+        outbox.render(OutboxModel.snapshot(List.of(forPr, toFix), true, true));
+        outbox.showPrTab(true);
+        ActionLink toSession = link(outbox, ReviewWorkbenchOutbox.TO_SESSION);
+        toSession.doClick();
+        assertEquals(List.of(forPr.id() + "->session"), routed);
+        assertFalse("off while the move runs", toSession.isEnabled());
+        moved.complete(Optional.of("gone"));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(toSession.isEnabled());
+        assertEquals("gone", outbox.notice.getText());
+
+        outbox.showPrTab(false);
+        link(outbox, ReviewWorkbenchOutbox.TO_PR).doClick();
+        assertEquals(List.of(forPr.id() + "->session", toFix.id() + "->pr"), routed);
+
+        outbox.render(OutboxModel.snapshot(List.of(toFix), true, false));
+        assertTrue("a local review has one lane, nothing to move to",
+                UIUtil.findComponentsOfType(outbox, ActionLink.class).stream()
+                        .noneMatch(candidate -> ReviewWorkbenchOutbox.TO_PR.equals(candidate.getText())
+                                || ReviewWorkbenchOutbox.TO_SESSION.equals(candidate.getText())));
+    }
+
+    public void testAMoveAndASendNeverOverlapAndAFailedMoveSaysWhy() {
+        CompletableFuture<Optional<String>> moved = new CompletableFuture<>();
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { sent.add("send"); return next; }
+            @Override public CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+                return moved;
+            }
+        });
+        ReviewAnnotation toFix = comment("n7", "Fix it.").withTriage(Triage.CONFIRMED).withPostToPr(false);
+        outbox.render(OutboxModel.snapshot(List.of(toFix), true, true));
+        outbox.setOpen(true);
+
+        ActionLink toPr = link(outbox, ReviewWorkbenchOutbox.TO_PR);
+        toPr.doClick();
+        assertFalse("a move in flight holds the send back", outbox.send.isEnabled());
+        outbox.send.doClick();
+        assertEquals("no send while the lane is changing", List.of(), sent);
+
+        moved.completeExceptionally(new IllegalStateException("store closed"));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(toPr.isEnabled());
+        assertTrue(outbox.send.isEnabled());
+        assertEquals("Could not move it: store closed", outbox.notice.getText());
+
+        outbox.send.doClick();
+        assertEquals(List.of("send"), sent);
+        assertFalse("no move while a send reads the lanes", toPr.isEnabled());
+        next.complete(Optional.empty());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(toPr.isEnabled());
+    }
+
+    /** The one link labelled {@code text} in the dock's rows. */
+    private static ActionLink link(ReviewWorkbenchOutbox outbox, String text) {
+        List<ActionLink> found = UIUtil.findComponentsOfType(outbox, ActionLink.class).stream()
+                .filter(candidate -> text.equals(candidate.getText()))
+                .toList();
+        assertEquals(text, 1, found.size());
+        return found.get(0);
     }
 
     public void testAnItemsPlaceNamesItsLineOrTheWholeChange() {

@@ -578,6 +578,50 @@ class ReviewTriageActionsTest {
     }
 
     @Test
+    void routeMovesAnAlreadyConfirmedFindingBetweenThePrAndTheSessionLane() {
+        // A reviewer's comment in a pull request review: born confirmed, meant for the PR.
+        store.upsert(finding("f1", Triage.CONFIRMED, true));
+        ReviewAnnotation.Key key = new ReviewAnnotation.Key("rs_a", "f1");
+
+        ReviewAnnotation toSession = await(actions.route(key, false)).orElseThrow();
+        assertEquals(Triage.CONFIRMED, toSession.triage());
+        assertFalse(toSession.postToPr(), "moved to the session lane");
+        assertTrue(ReviewTriageActions.forSession(toSession, true));
+        assertEquals(toSession, stored("f1"));
+
+        ReviewAnnotation toPr = await(actions.route(key, true)).orElseThrow();
+        assertTrue(toPr.postToPr(), "and back: confirm alone would not move an already-confirmed finding");
+        assertFalse(ReviewTriageActions.forSession(toPr, true));
+        assertEquals(toPr, stored("f1"));
+    }
+
+    @Test
+    void routeMovesOnlyAFindingThatIsStillAnOutboxItem() {
+        // Each changed since its Outbox row was drawn: already sent to the agent, undone, dismissed.
+        ReviewAnnotation sent = finding("f1", Triage.CONFIRMED, false).withStatus(AnnotationStatus.SENT);
+        ReviewAnnotation undone = finding("f2", Triage.PROPOSED, false);
+        ReviewAnnotation dismissed = finding("f3", Triage.DISMISSED, false);
+        store.upsert(sent);
+        store.upsert(undone);
+        store.upsert(dismissed);
+
+        await(actions.route(new ReviewAnnotation.Key("rs_a", "f1"), true));
+        await(actions.route(new ReviewAnnotation.Key("rs_a", "f2"), true));
+        await(actions.route(new ReviewAnnotation.Key("rs_a", "f3"), true));
+
+        assertFalse(stored("f1").postToPr(), "a finding the agent was sent is never also posted");
+        assertEquals(Triage.PROPOSED, stored("f2").triage(), "an undo is not re-confirmed");
+        assertFalse(stored("f2").postToPr());
+        assertEquals(Triage.DISMISSED, stored("f3").triage());
+        assertFalse(stored("f3").postToPr());
+    }
+
+    @Test
+    void routeOfAGoneFindingIsEmpty() {
+        assertTrue(await(actions.route(new ReviewAnnotation.Key("rs_a", "nope"), false)).isEmpty());
+    }
+
+    @Test
     void aChallengeAppendsTheMessageThenAsksTheSessionToAnswerIt() {
         store.upsert(finding("f1", Triage.PROPOSED, false));
 

@@ -35,9 +35,12 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.event.ActionListener;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -74,6 +77,10 @@ final class ReviewWorkbenchOutbox extends JPanel {
     static final String CHECKING = "Checking GitHub…";
     static final String NOTHING_FOR_PR = "Comments for the pull request appear here.";
     static final String NOTHING_FOR_SESSION = "Findings to fix appear here.";
+    /** A Pull request item's move to the Session lane. */
+    static final String TO_SESSION = "Fix in Session instead";
+    /** A Session item's move to the Pull request lane, in a pull request review. */
+    static final String TO_PR = "Post to PR instead";
     /** Whether the dock is open; per user. */
     static final String OPEN_KEY = "drydock.review.outbox.open";
     /** The open body's height, unscaled. */
@@ -102,6 +109,14 @@ final class ReviewWorkbenchOutbox extends JPanel {
 
         /** Shows the hunk an item's finding sits on. EDT. */
         default void showFinding(ReviewAnnotation finding) {
+        }
+
+        /**
+         * Moves an item to the Pull request lane ({@code toPr}) or the Session lane, in a pull
+         * request review; completes with the message to show, empty when none.
+         */
+        default CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
+            return CompletableFuture.completedFuture(Optional.empty());
         }
     }
 
@@ -133,6 +148,10 @@ final class ReviewWorkbenchOutbox extends JPanel {
     private OutboxModel.Snapshot rowsLane;
     private boolean rowsPrTab;
     private boolean sending;
+    /** The rows' lane links, rebuilt with the rows; off while a send runs. EDT. */
+    private final List<ActionLink> moveLinks = new ArrayList<>();
+    /** The lane links whose move is in flight; the send waits for them. EDT. */
+    private final Set<ActionLink> moving = new HashSet<>();
     /** Whether the Pull request tab shows; only in a pull request review. EDT. */
     private boolean prTab;
     private boolean open;
@@ -272,6 +291,7 @@ final class ReviewWorkbenchOutbox extends JPanel {
         rowsLane = shown;
         rowsPrTab = prTab;
         rows.removeAll();
+        moveLinks.clear();
         List<OutboxModel.Item> items = prTab ? shown.forPr() : shown.toFix();
         if (items.isEmpty()) {
             JBLabel empty = new JBLabel(prTab ? NOTHING_FOR_PR : shown.countsText().equals("Nothing to send")
@@ -311,12 +331,26 @@ final class ReviewWorkbenchOutbox extends JPanel {
         top.add(source);
         top.add(severity);
         top.add(new ActionLink(place(finding), (ActionListener) e -> actions.showFinding(finding)));
+        JPanel head = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        head.setOpaque(false);
+        head.add(top, BorderLayout.CENTER);
+        // In a pull request review every item -- the reviewer's own comment included, which is
+        // born for the PR -- can change lanes: fixed by the session in place, or posted to the PR.
+        // At the row's end, where a long place cannot push it out of sight.
+        if (shown.prMode()) {
+            boolean toPr = !prTab;
+            ActionLink move = new ActionLink(moveLabel(toPr),
+                    (ActionListener) e -> route((ActionLink) e.getSource(), finding, toPr));
+            move.setEnabled(!sending);
+            moveLinks.add(move);
+            head.add(move, BorderLayout.EAST);
+        }
         JTextArea text = ReviewTypography.prose(ReviewTypography.Role.BODY);
         text.setText(finding.displayTitle() + (item.commented() ? " · " + COMMENTED : ""));
         JPanel card = new JPanel(new BorderLayout(0, JBUI.scale(4)));
         card.setBackground(UIUtil.getTextFieldBackground());
         card.setBorder(JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(8, 10)));
-        card.add(top, BorderLayout.NORTH);
+        card.add(head, BorderLayout.NORTH);
         card.add(ReviewTypography.measured(text), BorderLayout.CENTER);
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
         return card;
@@ -407,6 +441,36 @@ final class ReviewWorkbenchOutbox extends JPanel {
         }
     }
 
+    /** An item's lane move (pure): to the Pull request lane, or to the Session lane. */
+    static String moveLabel(boolean toPr) {
+        return toPr ? TO_PR : TO_SESSION;
+    }
+
+    /** Moves one item; its link is off until the store's change re-renders the lanes. EDT. */
+    private void route(ActionLink move, ReviewAnnotation finding, boolean toPr) {
+        if (sending || !moving.add(move)) {
+            return; // a send reads the lanes now: a move would race its membership
+        }
+        move.setEnabled(false);
+        updateButtons();
+        CompletableFuture<Optional<String>> routed;
+        try {
+            routed = actions.route(finding, toPr);
+        } catch (RuntimeException e) {
+            routed = CompletableFuture.failedFuture(e);
+        }
+        routed.whenComplete((message, error) -> EventQueue.invokeLater(() -> {
+            moving.remove(move);
+            move.setEnabled(!sending);
+            updateButtons();
+            String text = error != null ? "Could not move it: " + ReviewTabProvider.rootMessage(error)
+                    : message == null ? "" : message.orElse("");
+            if (!text.isEmpty()) {
+                notice.setText(text);
+            }
+        }));
+    }
+
     /** The PR lane's counts (pure): "2 comments to post", or "No comments to post". */
     static String prCountsText(OutboxModel.Snapshot lane) {
         int n = lane.waitingForPr();
@@ -440,7 +504,9 @@ final class ReviewWorkbenchOutbox extends JPanel {
 
     private void updateButtons() {
         String label = sending ? SENDING : sendLabel(shown);
-        boolean canSend = !sending && shown.pending() && shown.sessionBound();
+        // A move in flight changes a lane the send would read: the send waits for it.
+        boolean canSend = !sending && moving.isEmpty() && shown.pending() && shown.sessionBound();
+        moveLinks.forEach(link -> link.setEnabled(!sending && !moving.contains(link)));
         send.setText(label);
         send.setEnabled(canSend);
         quickSend.setText(label);
@@ -455,7 +521,7 @@ final class ReviewWorkbenchOutbox extends JPanel {
     }
 
     private void send() {
-        if (sending || !shown.pending() || !shown.sessionBound()) {
+        if (sending || !moving.isEmpty() || !shown.pending() || !shown.sessionBound()) {
             return;
         }
         sending = true;
