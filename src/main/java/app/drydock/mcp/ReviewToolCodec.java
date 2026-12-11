@@ -397,8 +397,8 @@ final class ReviewToolCodec {
      * override and resolution are theirs -- an agent re-stating its finding
      * must not quietly undo them.
      */
-    /** The author a finding from a Sphinx review's report carries: its cards and the queue name it. */
-    public static final String SPHINX_AUTHOR = "Sphinx";
+    /** {@link ReviewAnnotation#SPHINX_AUTHOR}, under the name this codec's callers use. */
+    public static final String SPHINX_AUTHOR = ReviewAnnotation.SPHINX_AUTHOR;
 
     /**
      * Who a finding is shown as found by: {@code reviewer}, or {@link #SPHINX_AUTHOR} for one the

@@ -98,6 +98,28 @@ class ReviewTabScopesTest {
         assertFalse(registry.isAddressableBy(scope.id(), ManagedSessionId.newId()));
     }
 
+    /**
+     * Seen in the IDE: the live review loads with the project and mints the
+     * checkout unbound; the Changes link that came later found that scope
+     * and left it alone, so Challenge beside a running agent answered "no
+     * agent session is bound to this review".
+     */
+    @Test
+    void aScopeNobodyHoldsBindsToTheLinkSessionThatOpensIt(
+            @TempDir Path repoDir, @TempDir Path wtParent) throws Exception {
+        Path repo = initCommittedRepo(repoDir);
+        Path wt = linkedWorktree(repo, wtParent);
+        ReviewScope unbound = tab.resolve(wt, Optional.empty()).get(); // the live review's own load
+        ManagedAgentSession a = session(wt);
+
+        ReviewScope linked = tab.resolve(wt, Optional.of(a)).get();
+
+        assertEquals(unbound.id(), linked.id(), "the same scope: its findings stay addressed");
+        assertEquals(Optional.of(a.id()), linked.sessionId());
+        assertTrue(registry.isAddressableBy(linked.id(), a.id()));
+        assertEquals(linked, tab.resolve(wt, Optional.empty()).get(), "a later direct load keeps the binding");
+    }
+
     @Test
     void anExistingScopeIsReturnedUnchanged(
             @TempDir Path repoDir, @TempDir Path wtParent) throws Exception {

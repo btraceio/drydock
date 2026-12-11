@@ -143,12 +143,12 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
                 children[5] instanceof Separator);
 
         // The sections whose facts do not apply contribute nothing — not even
-        // their separator: unhosted means no OwnProject (A8); a stopped
-        // session means no Changes and no Transfer (their running and
-        // checkout-known cases are T12's pure table).
+        // their separator: unhosted means no OwnProject (A8); an unknown
+        // checkout fact means no Changes, a stopped session no Transfer
+        // (their checkout-known and running cases are T12's pure table).
         for (AnAction child : children) {
             assertNotSame("unhosted: no OwnProject", registered("OwnProject"), child);
-            assertNotSame("stopped: no Changes", registered("Changes"), child);
+            assertNotSame("no checkout fact yet: no Changes", registered("Changes"), child);
             assertNotSame("stopped: no Transfer", registered("Transfer"), child);
         }
     }
@@ -161,9 +161,12 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
                         Optional.of(new SessionPlace("hosted-repo", Optional.empty())), false, false)));
         AnAction[] children = popupGroup().getChildren(popupEvent(fileA, getProject()));
         assertSame("the lifecycle leads whatever else the tab offers", registered("Lifecycle"), children[0]);
+        assertSame("the checkout fact is known, so the stopped session keeps Changes beside the lifecycle",
+                registered("Changes"), children[1]);
         assertSame("hosted by the controller's facts, with no file-keyed seeding: OwnProject, after Rename",
-                registered("OwnProject"), children[4]);
-        assertEquals("Lifecycle, Rename, OwnProject and Done, each section separated", 8, children.length);
+                registered("OwnProject"), children[5]);
+        assertEquals("Lifecycle and Changes, Rename, OwnProject and Done, each section separated",
+                9, children.length);
         assertEquals("B has no hosted facts, so no OwnProject",
                 6, popupGroup().getChildren(popupEvent(fileB, getProject())).length);
     }
@@ -177,11 +180,14 @@ public class AgentTabPopupGroupPlatformTest extends BasePlatformTestCase {
                 new SessionPaneFacts(SessionPaneFacts.State.KNOWN, "", Optional.empty(), true,
                         Optional.empty(), false, false, Optional.of(true))));
         AnAction[] children = popupGroup().getChildren(popupEvent(fileA, getProject()));
+        assertSame("the checkout fact is known, so the stopped session keeps Changes beside the lifecycle",
+                registered("Changes"), children[1]);
         assertSame("the main checkout is another window: MainProject, in the windows section",
-                registered("MainProject"), children[4]);
-        assertEquals("Lifecycle, Rename, MainProject and Done, each section separated", 8, children.length);
+                registered("MainProject"), children[5]);
+        assertEquals("Lifecycle and Changes, Rename, MainProject and Done, each section separated",
+                9, children.length);
         Presentation presentation = new Presentation();
-        children[4].update(AnActionEvent.createEvent(context(fileA, getProject()),
+        children[5].update(AnActionEvent.createEvent(context(fileA, getProject()),
                 presentation, ActionPlaces.EDITOR_TAB_POPUP, ActionUiKind.POPUP, null));
         assertTrue("the real update shows the jump it offered", presentation.isVisible());
         assertEquals("Open Main Project Window", presentation.getText());

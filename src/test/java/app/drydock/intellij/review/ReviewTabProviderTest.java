@@ -5,7 +5,6 @@ import app.drydock.git.ReviewBase;
 import app.drydock.git.UnifiedDiff;
 import app.drydock.intellij.agent.PromptOutcome;
 import app.drydock.intellij.review.workbench.model.FlowModel;
-import app.drydock.intellij.review.workbench.model.InboxModel;
 import app.drydock.intellij.review.workbench.model.OutboxModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import app.drydock.review.AnnotationStatus;
@@ -17,6 +16,7 @@ import app.drydock.review.ReviewDataSource;
 import app.drydock.review.ReviewScope;
 import app.drydock.review.Severity;
 import app.drydock.review.Triage;
+import app.drydock.review.tour.ReviewTour;
 import com.intellij.diff.fragments.LineFragment;
 import com.intellij.diff.util.Side;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -46,6 +46,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -450,10 +451,12 @@ class ReviewTabProviderTest {
         ReviewAnnotation.Key key = finding.key();
         FindingInlayCard triageCard = onEdtGet(() -> new FindingInlayCard(finding, Optional.empty(),
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
+            @Override public void confirmPost() { }
+            @Override public void confirmFix() { }
             @Override public void dismiss() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
+            @Override public void challenge(String text) { }
         }));
 
         onEdt(() -> cards.confirm(key, triageCard));
@@ -679,6 +682,64 @@ class ReviewTabProviderTest {
                 startKey, Optional.empty(), Optional.empty(), annotation);
     }
 
+    // ---- Refresh runs the review again ----------------------------------------
+
+    @Test
+    void refreshRunsTheStoredReviewsOwnKindAgain() {
+        List<ReviewAnnotation> sphinxToo = List.of(sphinx("s1"));
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.TOUR),
+                ReviewTabProvider.regenerated(Optional.of(ReviewTour.Kind.TOUR), sphinxToo, true));
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.SECTIONS),
+                ReviewTabProvider.regenerated(Optional.of(ReviewTour.Kind.SECTIONS), List.of(), false));
+    }
+
+    @Test
+    void refreshRunsSphinxAgainOnlyWhenItsFindingsAreAllTheReviewThereIs() {
+        assertEquals(Optional.of(ReviewTabOpener.ReviewStart.SPHINX),
+                ReviewTabProvider.regenerated(Optional.empty(), List.of(sphinx("s1")), true));
+        assertEquals(Optional.empty(),
+                ReviewTabProvider.regenerated(Optional.empty(), List.of(sphinx("s1")), false),
+                "a harness that lost the sphinx plugin is not sent its command");
+    }
+
+    @Test
+    void refreshStartsNoFirstReview() {
+        assertEquals(Optional.empty(), ReviewTabProvider.regenerated(Optional.empty(),
+                List.of(finding("f1", "A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN)), true));
+    }
+
+    @Test
+    void aNewRunReplacesItsOwnUntouchedProposalsAndNothingElse() {
+        AnnotationStore findings = new AnnotationStore(temp.resolve("regenerate.json"));
+        try {
+            findings.upsert(finding("untouched", "A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN));
+            findings.upsert(finding("confirmed", "A.java", "n2", Triage.CONFIRMED, AnnotationStatus.OPEN));
+            findings.upsert(finding("sent", "A.java", "n3", Triage.PROPOSED, AnnotationStatus.SENT));
+            findings.upsert(sphinx("s1"));
+
+            ReviewTabProvider.dropSuperseded(findings, "rs_a", ReviewTabOpener.ReviewStart.TOUR);
+            assertEquals(Set.of("confirmed", "sent", "s1"), ids(findings));
+
+            ReviewTabProvider.dropSuperseded(findings, "rs_a", ReviewTabOpener.ReviewStart.SPHINX);
+            assertEquals(Set.of("confirmed", "sent"), ids(findings));
+        } finally {
+            findings.close();
+        }
+    }
+
+    private static Set<String> ids(AnnotationStore findings) {
+        return findings.forScope("rs_a").stream().map(ReviewAnnotation::id).collect(Collectors.toSet());
+    }
+
+    private static ReviewAnnotation sphinx(String id) {
+        return new ReviewAnnotation("rs_a", id, "A.java", "n9", "n9",
+                Severity.QUESTION, Confidence.HIGH, Optional.of("Title " + id), ReviewAnnotation.SPHINX_AUTHOR, AT,
+                List.of(), Optional.empty(), Optional.empty(), List.of(),
+                List.of(new ReviewAnnotation.Message(ReviewAnnotation.SPHINX_AUTHOR, AT, "body of " + id)),
+                Optional.empty(), AnnotationStatus.OPEN, Optional.empty(), false,
+                Triage.PROPOSED, Optional.empty());
+    }
+
     private static ReviewAnnotation finding(String id, String file, String startKey, Triage triage,
                                             AnnotationStatus status) {
         return new ReviewAnnotation("rs_a", id, file, startKey, startKey,
@@ -698,10 +759,12 @@ class ReviewTabProviderTest {
     private static FindingInlayCard card(ReviewAnnotation finding) {
         return onEdtGet(() -> new FindingInlayCard(finding, Optional.empty(),
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
-            @Override public void confirm() { }
+            @Override public void confirmPost() { }
+            @Override public void confirmFix() { }
             @Override public void dismiss() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
+            @Override public void challenge(String text) { }
         }));
     }
 
@@ -797,7 +860,7 @@ class ReviewTabProviderTest {
     }
 
     @Test
-    void theInboxFileScopeFollowsTheHunkTheFlowShows() {
+    void theSelectedFileFollowsTheHunkTheFlowShows() {
         FlowModel.Hunk onB = new FlowModel.Hunk("h", "src/B.java", 0, "d", "1", "n1", 0, 1, Set.of("n1"), 0, false);
         assertEquals(Optional.of("src/B.java"), ReviewTabProvider.followedFile(Optional.of(onB), "src/A.java"));
         assertEquals(Optional.of("src/B.java"), ReviewTabProvider.followedFile(Optional.of(onB), null));
@@ -805,15 +868,6 @@ class ReviewTabProviderTest {
                 "the same file rebuilds nothing");
         assertEquals(Optional.empty(), ReviewTabProvider.followedFile(Optional.empty(), "src/A.java"),
                 "the finish screen keeps the last file");
-
-        ReviewAnnotation onA = finding("a", "src/A.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN);
-        ReviewAnnotation onBFinding = finding("b", "src/B.java", "n1", Triage.PROPOSED, AnnotationStatus.OPEN);
-        WorkbenchState state = WorkbenchState.of("repo", WorkbenchState.Mode.LOCAL,
-                new ReviewTabModel.Snapshot(List.of(), 0, 0), WorkbenchState.Filter.ALL,
-                ReviewTabProvider.followedFile(Optional.of(onB), "src/A.java"), WorkbenchState.View.CHANGES_ONLY,
-                List.of(onA, onBFinding),
-                new WorkbenchState.InboxChoice(InboxModel.Tab.TO_TRIAGE, InboxModel.Scope.FILE));
-        assertEquals(List.of(onBFinding), state.inbox().cards().stream().map(InboxModel.Card::finding).toList());
     }
 
     /** The remote half: the provider hands loading/selection/lifecycle to the T71 controller (INV-60, INV-62). */

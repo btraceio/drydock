@@ -34,7 +34,7 @@ import java.util.function.Predicate;
 /**
  * The review diff's gutter "+" (spec §4, "Selection → comment"): while the
  * mouse is over the gutter of a line a comment can go on, that line carries
- * a "+" icon; a click opens the inbox composer for the line, or for the
+ * a "+" icon; a click opens the comment composer under the line, or under the
  * whole selection when the line is inside it. Installed once per viewer, its
  * listeners live as long as the viewer. EDT.
  */

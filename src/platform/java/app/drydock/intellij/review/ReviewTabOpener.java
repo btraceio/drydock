@@ -824,6 +824,16 @@ public final class ReviewTabOpener {
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
                             ReviewIntent.Origin localOrigin) {
+        startReview(project, checkout, scope, start, localOrigin, () -> { });
+    }
+
+    /**
+     * As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent.Origin)};
+     * {@code handOff} runs once the review is handed to an agent, and not for one that ends
+     * before that ({@link WorktreeReview#onHandOff}). EDT.
+     */
+    static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
+                            ReviewIntent.Origin localOrigin, Runnable handOff) {
         if (project.isDisposed() || remoteContext(project).isPresent()) {
             return; // a remote scope has no local checkout to review
         }
@@ -837,7 +847,7 @@ public final class ReviewTabOpener {
             Messages.showErrorDialog(project, e.getMessage(), "Drydock Review");
             return;
         }
-        startReview(project, checkout, scope, start, intent);
+        startReview(project, checkout, scope, start, intent, handOff);
     }
 
     /**
@@ -847,7 +857,14 @@ public final class ReviewTabOpener {
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
                             ReviewIntent intent) {
+        startReview(project, checkout, scope, start, intent, () -> { });
+    }
+
+    /** As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent)}, with the hand-off hook. */
+    static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
+                            ReviewIntent intent, Runnable handOff) {
         Objects.requireNonNull(intent, "intent");
+        Objects.requireNonNull(handOff, "handOff");
         if (remoteContext(project).isPresent()) {
             return;
         }
@@ -876,7 +893,7 @@ public final class ReviewTabOpener {
                     }
                     Path mainRoot = Path.of(rootAndBranch[0]);
                     Path worktree = Path.of(rootAndBranch[1]);
-                    WorktreeReview review = new WorktreeReview();
+                    WorktreeReview review = new WorktreeReview().onHandOff(handOff);
                     switch (start) {
                         case SECTIONS, TOUR -> review.reviewWithModelDialog(project, mainRoot, worktree,
                                 rootAndBranch[2], intent);

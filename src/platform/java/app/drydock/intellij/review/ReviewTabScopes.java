@@ -1,6 +1,7 @@
 package app.drydock.intellij.review;
 
 import app.drydock.domain.ManagedAgentSession;
+import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.PullRequestTarget;
 import app.drydock.git.GitStatusService;
 import app.drydock.git.PrCheckoutService;
@@ -73,11 +74,16 @@ public final class ReviewTabScopes {
      *
      * <p>When the registry already holds this checkout's identity -- kind,
      * repository root, worktree, PR number, the fields {@code
-     * ReviewScopeRegistry.Identity} hashes -- that scope is returned
-     * unchanged, whoever holds it and whatever the Changes link named. Only
-     * an absent scope is minted, bound to {@code linkSession} (the session
-     * whose Changes link opened the tab; empty when the tab was opened
-     * directly, Q7) or to nobody.</p>
+     * ReviewScopeRegistry.Identity} hashes -- and a session holds that
+     * scope, it is returned unchanged, whoever holds it and whatever the
+     * Changes link named. A registered scope that nobody holds is bound to
+     * {@code linkSession} (the session whose Changes link opened the tab;
+     * empty when the tab was opened directly, Q7): the live review mints the
+     * window's checkout unbound when the project opens, so without this a
+     * Changes link never bound anything and Challenge and Send to Session
+     * answered "no agent session is bound to this review" beside a running
+     * agent. An absent scope is minted, bound to {@code linkSession} or to
+     * nobody.</p>
      *
      * <p><strong>Accepted race.</strong> Between the registry scan and the
      * mint, a concurrent mint of the same identity could rebind the scope;
@@ -100,6 +106,13 @@ public final class ReviewTabScopes {
             ReviewScope.Kind kind = kindOf(main, own);
             ReviewScope existing = registered(main, own, kind, explicitTarget);
             if (existing != null) {
+                Optional<ManagedSessionId> link = linkSession.map(ManagedAgentSession::id);
+                if (existing.sessionId().isEmpty() && link.isPresent()) {
+                    // Nobody holds it, so this takes it from nobody: the review of a covered
+                    // project starts with the project and mints its checkout unbound, before
+                    // any Changes link can name a session.
+                    return CompletableFuture.completedFuture(registry.mint(existing.withSession(link.get())));
+                }
                 return CompletableFuture.completedFuture(existing);
             }
             return new SessionReviewScopes(git, registry)

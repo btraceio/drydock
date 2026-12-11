@@ -124,10 +124,26 @@ final class AgentTabCommands {
      * lease) and that session still sits in the primary or held slot — a
      * closed held pane or a released attachment is no target, and nothing
      * else is substituted for it.
+     *
+     * <p>A window that has just opened has activated nothing yet: the host
+     * restores its remembered session into the primary slot passively, with
+     * no current session. The tab then shows that one pane and no other, so
+     * it is the target -- without this the tab's popup carried no session
+     * command at all until something was activated, while the pane's own
+     * strip offered every one of them. Hold moves that pane to the held
+     * slot without activating it, and it is still the only pane: the target
+     * all the same. Two panes with nothing activated (the model has no way
+     * there: a second pane arrives by an intentional show) are two
+     * candidates with nothing to say which was meant: no target.</p>
      */
     static Optional<ManagedSessionId> lastFocusedAttached(SessionHostController.Layout layout, boolean attached) {
         if (!attached) {
             return Optional.empty();
+        }
+        if (layout.current().isEmpty()) {
+            return layout.primary().isPresent() && layout.held().isPresent()
+                    ? Optional.empty()
+                    : layout.primary().or(layout::held);
         }
         return layout.current().filter(id ->
                 layout.primary().filter(id::equals).isPresent() || layout.held().filter(id::equals).isPresent());
@@ -286,15 +302,16 @@ final class AgentTabCommands {
 
     /**
      * Changes, in the tab popup only, with the strip's own semantics
-     * (AgentConsoleStrip's Changes link): a running session whose checkout
-     * fact is known; a move in flight or a gone checkout disables it; an
+     * (AgentConsoleStrip's Changes link): a session, running or stopped,
+     * whose checkout fact is known -- it is the way back to a closed review
+     * workbench; a move in flight or a gone checkout disables it; an
      * unknown fact (no resolved editor) hides it rather than offering a
      * click that could resolve nothing. A hosted session's changes open in
      * its own project window.
      */
     static Shown changes(Optional<Boolean> checkoutGone, boolean hosted,
                          SessionCommands.State state, String name, boolean popup) {
-        if (!popup || !state.running() || checkoutGone.isEmpty()) {
+        if (!popup || checkoutGone.isEmpty()) {
             return Shown.HIDDEN;
         }
         return new Shown(true, !state.moving() && !checkoutGone.get(),

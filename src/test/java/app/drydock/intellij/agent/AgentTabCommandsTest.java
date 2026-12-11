@@ -160,8 +160,8 @@ class AgentTabCommandsTest {
     @Test
     void changesKeepsTheStripSemantics() {
         SessionCommands.State stopped = idle(false, true);
-        assertFalse(AgentTabCommands.changes(Optional.of(false), false, stopped, NAME, true).visible(),
-                "a stopped session has no Changes in the popup");
+        assertTrue(AgentTabCommands.changes(Optional.of(false), false, stopped, NAME, true).enabled(),
+                "a stopped session keeps Changes: it is the way back to a closed review workbench");
         SessionCommands.State running = idle(true, false);
         assertFalse(AgentTabCommands.changes(Optional.empty(), false, running, NAME, true).visible(),
                 "an unknown checkout fact hides Changes rather than offering a blind click");
@@ -320,9 +320,24 @@ class AgentTabCommandsTest {
         assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(null, null, ID), true));
     }
 
+    /**
+     * Seen in the IDE: a freshly opened window restores its remembered
+     * session into the primary slot without activating it, and the tab's
+     * popup then had no Start, Rename, Done or Changes for the one pane it
+     * showed.
+     */
     @Test
-    void aHostWithNothingActivatedHasNoCanonicalTarget() {
-        assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(ID, null, null), true));
+    void aHostWithNothingActivatedTargetsTheOnePaneItShows() {
+        ManagedSessionId other = ManagedSessionId.newId();
+        assertEquals(Optional.of(ID), AgentTabCommands.lastFocusedAttached(layout(ID, null, null), true),
+                "the restored primary is the only pane on the tab");
+        assertEquals(Optional.of(ID), AgentTabCommands.lastFocusedAttached(layout(null, ID, null), true),
+                "held without being activated, it is still the only pane on the tab");
+        assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(ID, other, null), true),
+                "two panes and nothing activated: nothing says which was meant");
+        assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(null, null, null), true));
+        assertEquals(Optional.empty(), AgentTabCommands.lastFocusedAttached(layout(ID, null, null), false),
+                "and never for a host that is not attached");
     }
 
     @Test

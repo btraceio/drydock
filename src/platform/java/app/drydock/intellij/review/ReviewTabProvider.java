@@ -36,6 +36,7 @@ import app.drydock.review.ReviewVerdict;
 import app.drydock.review.Sections;
 import app.drydock.review.Severity;
 import app.drydock.review.SubmitPlan;
+import app.drydock.review.SupersededFindings;
 import app.drydock.review.tour.ReviewTour;
 import app.drydock.review.tour.TourRecord;
 import app.drydock.review.tour.TourStore;
@@ -164,8 +165,8 @@ final class ReviewTabProvider {
     // ---- assembled in start, on the EDT ----
     /** Whether {@link #start} ran since the last {@link #dispose}. */
     private boolean started;
-    /** The workbench inboxes showing this review (EDT only); the selection actions open their composer. */
-    private final List<ReviewWorkbenchInbox> inboxes = new ArrayList<>();
+    /** The hunk diffs' decoration layers (EDT only); a comment's composer opens in the one showing its viewer. */
+    private final List<ReviewDiffInlays> layers = new ArrayList<>();
     /** The workbench flows showing this review (EDT only); finding and file targets land on them. */
     private final List<ReviewWorkbenchFlow> flows = new ArrayList<>();
     /** The flows' seen and flagged marks, in this project's properties. */
@@ -232,10 +233,8 @@ final class ReviewTabProvider {
     /** The status last rendered, empty once READY (EDT only); a newly attached editor starts from it. */
     private Optional<ReviewWorkbenchEditor.LoadStatus> lastStatus =
             Optional.of(new ReviewWorkbenchEditor.LoadStatus(true, ReviewTabStatus.LOADING.message()));
-    /** The file of the hunk a workbench flow shows, if any; the inbox's This File scope follows it. */
+    /** The file of the hunk a workbench flow shows, if any: the state's selected file. */
     private volatile String shownFile;
-    /** The workbench inbox's tab and scope; set on the EDT, read when the state is rebuilt. */
-    private volatile WorkbenchState.InboxChoice inboxChoice = WorkbenchState.InboxChoice.DEFAULT;
     /** The latest workbench state, for a view that attaches after it was built. */
     private volatile WorkbenchState workbenchState;
     /** The queue's Sections | Files tab; set on the EDT, read when the state is rebuilt. */
@@ -350,7 +349,7 @@ final class ReviewTabProvider {
         // A clean slate, so a platform re-init of this content rebuilds everything.
         started = false;
         flows.clear(); // each ends with its workbench editor
-        inboxes.clear();
+        layers.clear();
         contentParent = null;
         debounce = null;
         worktrees = null;
@@ -1184,20 +1183,18 @@ final class ReviewTabProvider {
     }
 
     /**
-     * The card factory with the scope's triage labels: a pull-request
-     * review confirms findings into the posted review ("Confirm"), a local
-     * review only agrees the finding is valid ("Agree") — the same store
-     * state either way, named for what the click means where there is no
-     * submission target. The wrapper runs on the EDT at decoration time,
-     * where the volatile scope read is fine.
+     * The card factory for the scope's shape: in a pull-request review a
+     * card also offers Confirm Post and a confirmed finding says which lane
+     * it waits in; a local review has only the session to hand a finding to.
+     * The wrapper runs on the EDT at decoration time, where the volatile
+     * scope read is fine.
      */
     private ReviewDiffInlays.CardFactory labeledCards(ReviewDiffInlays.CardFactory cards) {
         return (finding, driftHint) -> {
             JComponent component = cards.card(finding, driftHint);
             ReviewScope current = scope;
             if (component instanceof FindingInlayCard card) {
-                boolean prReview = current != null && current.pr().isPresent();
-                card.setTriageLabels(prReview ? "Confirm" : "Agree", "Won't fix");
+                card.setPullRequestReview(current != null && current.pr().isPresent());
             }
             return component;
         };
@@ -1251,6 +1248,7 @@ final class ReviewTabProvider {
         /** The failure messages, one prefix per action: synchronous scheduling rejections and asynchronous failures surface the same words. */
         private static final String UPDATING_FAILED = "Updating the finding failed: ";
         private static final String COMMENT_FAILED = "Saving the comment failed: ";
+        private static final String CHALLENGE_FAILED = "Asking the agent failed: ";
 
         TriageCards(Supplier<ReviewTriageActions> triage, Supplier<ReviewScope> scope,
                     Supplier<AnnotationStore> store, Surface surface) {
@@ -1302,6 +1300,41 @@ final class ReviewTabProvider {
             }
             schedule(card, COMMENT_FAILED, () -> actions.comment(key, text),
                     (outcome, error) -> reportComment(card, outcome, error));
+        }
+
+        @Override
+        public void requestFix(ReviewAnnotation.Key key, FindingInlayCard card) {
+            ReviewTriageActions actions = triage.get();
+            if (actions == null) {
+                onEdt(card::complete);
+                return;
+            }
+            schedule(card, UPDATING_FAILED, () -> actions.requestFix(key),
+                    (updated, error) -> reportTriage(card, updated, error));
+        }
+
+        /**
+         * The question is appended to the finding's thread and the scope's
+         * session is asked to answer it. A delivered question needs no
+         * message (the thread shows it, and later the answer); every way it
+         * was not delivered is said, since the card alone cannot show it.
+         */
+        @Override
+        public void challenge(ReviewAnnotation.Key key, FindingInlayCard card, String text) {
+            ReviewTriageActions actions = triage.get();
+            ReviewScope current = scope.get();
+            if (actions == null || current == null) {
+                onEdt(card::complete);
+                return;
+            }
+            schedule(card, CHALLENGE_FAILED, () -> actions.challenge(key, text, current), (outcome, error) -> {
+                card.complete();
+                if (error != null) {
+                    surface.show(Notice.ERROR, CHALLENGE_FAILED + rootMessage(error));
+                } else if (outcome.state() != ReviewTriageActions.ChallengeOutcome.State.DELIVERED) {
+                    challengeMessage(outcome.state()).ifPresent(message -> surface.show(Notice.WARNING, message));
+                }
+            });
         }
 
         /**
@@ -1615,7 +1648,7 @@ final class ReviewTabProvider {
         Optional<String> base = this.reviewBase;
         WorkbenchState state = WorkbenchState.of(subjectOf(scope), modeOf(scope), current,
                 WorkbenchState.Filter.ALL, Optional.ofNullable(shownFile), WorkbenchState.View.CHANGES_ONLY,
-                findings, inboxChoice,
+                findings,
                 sectionsOf(scope, current, verdicts, findings), sectionsChoice,
                 SectionsModel.approvedDigests(verdicts, base == null ? Optional.empty() : base))
                 .withOutbox(OutboxModel.snapshot(findings, scope.sessionId().isPresent(), scope.pr().isPresent())
@@ -1724,12 +1757,12 @@ final class ReviewTabProvider {
     }
 
 
-    /** What the inbox says when a finding is no longer in the store. */
+    /** What a card's owner says when a finding is no longer in the store. */
     static final String FINDING_GONE = "The finding is gone: the review changed since it was shown.";
-    /** What the inbox says before the review's backend is wired. */
+    /** What an action says before the review's backend is wired. */
     static final String STILL_LOADING = "The review is still loading: nothing was changed.";
 
-    /** The inbox's text for a challenge outcome (pure); empty when there is nothing to report. */
+    /** The text for a challenge outcome (pure); empty when there is nothing to report. */
     static Optional<String> challengeMessage(ReviewTriageActions.ChallengeOutcome.State state) {
         return switch (state) {
             case DELIVERED -> Optional.of("Asked the agent. Its answer will appear in the thread.");
@@ -1745,24 +1778,6 @@ final class ReviewTabProvider {
     static Optional<ReviewScope> liveScope(Project project) {
         ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
         return provider == null || provider.disposed.get() ? Optional.empty() : Optional.ofNullable(provider.scope);
-    }
-
-    /**
-     * A findings inbox over the live review for a new workbench editor,
-     * rendered from every {@link WorkbenchState} until {@code parent} is
-     * disposed. Empty when the project has no live Review content. EDT.
-     */
-    static Optional<JComponent> hostedInbox(Project project, Disposable parent) {
-        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
-        if (provider == null || provider.disposed.get()) {
-            return Optional.empty();
-        }
-        ReviewWorkbenchInbox inbox = new ReviewWorkbenchInbox(provider.new InboxActions(), Clock.systemDefaultZone());
-        Disposer.register(parent, inbox);
-        provider.attachWorkbenchView(inbox::render, parent);
-        provider.inboxes.add(inbox);
-        Disposer.register(parent, () -> provider.inboxes.remove(inbox));
-        return Optional.of(inbox);
     }
 
     /**
@@ -1837,6 +1852,11 @@ final class ReviewTabProvider {
         return Optional.of(outbox);
     }
 
+    /** The refusal for a change whose finding left the store meanwhile; empty when the change landed. */
+    private static Optional<String> goneIfEmpty(Optional<ReviewAnnotation> updated) {
+        return updated.isEmpty() ? Optional.of(FINDING_GONE) : Optional.empty();
+    }
+
     /**
      * The flow review over the live review for a new workbench editor: its
      * controller, fed every {@link WorkbenchState} until {@code parent} is
@@ -1865,8 +1885,8 @@ final class ReviewTabProvider {
 
     /**
      * A flow showed another hunk (EDT): when its file differs from the one
-     * recorded, the state is rebuilt, so the inbox's This File scope
-     * follows the hunk shown. The finish screen keeps the last file.
+     * recorded, the state is rebuilt with it as the selected file. The
+     * finish screen keeps the last file.
      */
     private void flowMoved(ReviewWorkbenchFlow flow) {
         followedFile(flow.current(), shownFile).ifPresent(file -> {
@@ -1875,7 +1895,7 @@ final class ReviewTabProvider {
         });
     }
 
-    /** The file the inbox's This File scope moves to (pure): {@code current}'s, when it is not {@code shown}. */
+    /** The file the state's selection moves to (pure): {@code current}'s, when it is not {@code shown}. */
     static Optional<String> followedFile(Optional<FlowModel.Hunk> current, String shown) {
         return current.map(FlowModel.Hunk::file).filter(file -> !file.equals(shown));
     }
@@ -2023,12 +2043,14 @@ final class ReviewTabProvider {
             ReviewSymbolNavigation symbolNavigation = new ReviewSymbolNavigation();
             ReviewGutterComments gutter = new ReviewGutterComments(
                     target -> resolve(target).isPresent(),
-                    target -> compose(project, Optional.of(target)));
+                    target -> composeIn(layer, Optional.of(target)));
+            layers.add(layer);
             AtomicBoolean ended = new AtomicBoolean();
             // Refreshes can finish out of order on the executor: only the latest one started applies.
             AtomicLong latest = new AtomicLong();
             Disposer.register(lifetime, () -> {
                 ended.set(true);
+                layers.remove(layer);
                 layer.dispose();
             });
             Runnable refresh = () -> {
@@ -2067,6 +2089,13 @@ final class ReviewTabProvider {
                 symbolNavigation.viewerChanged(viewer);
             };
         }
+
+        /** A card for a finding about the whole change, with the hunk cards' own write side. */
+        @Override
+        public Optional<JComponent> findingCard(ReviewAnnotation finding) {
+            return Optional.of(labeledCards(ReviewDiffInlays.triageCards(Clock.systemDefaultZone(), cardActions))
+                    .card(finding, Optional.empty()));
+        }
     }
 
     /** What the flow says when a hunk to comment on is no longer in the review. */
@@ -2095,25 +2124,58 @@ final class ReviewTabProvider {
                 });
     }
 
-    /** What the inbox says for a selection with no reviewable range. */
+    /** What a selection with no reviewable range is told. */
     static final String NO_RANGE =
             "Select changed lines of the diff: a review comment goes on the lines the change touches.";
+    /** What a comment asked for in a diff the review no longer shows is told. */
+    static final String NOT_SHOWN = "This diff is no longer part of the review: refresh the review.";
 
     /**
-     * Opens the inbox composer for a diff selection (the selection actions):
-     * the selection is resolved within one hunk of the shown file's diff; a
-     * selection with no range says why instead. EDT.
+     * Opens the comment composer for a diff selection (the selection
+     * action), in the diff itself: under the last line of the selection,
+     * resolved within one hunk of the file's diff, in the hunk diff that
+     * shows {@code viewer}. Returns why no composer opened: the selection
+     * has no reviewable range, or no live hunk diff shows the viewer; empty
+     * when it opened. EDT.
      */
-    static void compose(Project project, Optional<ReviewSelection.Target> target) {
+    static Optional<String> compose(Project project, FrameDiffTool.DiffViewer viewer,
+                                    Optional<ReviewSelection.Target> target) {
         ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
         if (provider == null || provider.disposed.get()) {
-            return;
+            return Optional.of(NOT_SHOWN);
         }
-        Optional<DiffSelection.Range> range = target.flatMap(provider::resolve);
-        for (ReviewWorkbenchInbox inbox : List.copyOf(provider.inboxes)) {
-            range.ifPresentOrElse(r -> inbox.openComposer(new ReviewWorkbenchInbox.Composer(r)),
-                    () -> inbox.notice(NO_RANGE));
+        return provider.layers.stream().filter(layer -> layer.shows(viewer)).findFirst()
+                .map(layer -> provider.composeIn(layer, target))
+                .orElse(Optional.of(NOT_SHOWN));
+    }
+
+    /**
+     * Opens the composer for {@code target} in {@code layer}'s diff; its
+     * Add Comment stores the comment ({@link #addComment}), after which the
+     * store change draws it there as a finding card. Returns
+     * {@link #NO_RANGE} when the target resolves to no range. EDT.
+     */
+    private Optional<String> composeIn(ReviewDiffInlays layer, Optional<ReviewSelection.Target> target) {
+        Optional<DiffSelection.Range> resolved = target.flatMap(this::resolve);
+        if (resolved.isEmpty()) {
+            return Optional.of(NO_RANGE);
         }
+        DiffSelection.Range range = resolved.get();
+        ReviewCommentComposer composer = new ReviewCommentComposer(range, new ReviewCommentComposer.Actions() {
+            @Override
+            public CompletableFuture<Optional<String>> submit(String text, Severity severity) {
+                return addComment(range, text, severity)
+                        .thenApply(message -> message.filter(shown -> !COMMENT_ADDED.equals(shown)));
+            }
+
+            @Override
+            public void close() {
+                layer.closeComposer();
+            }
+        });
+        layer.openComposer(new ReviewDiffInlays.Composer(range.file(), range.endKey(), composer));
+        composer.focusText();
+        return Optional.empty();
     }
 
     /** A selection target's range in the latest snapshot's file diff; empty when the file or the range is not there. */
@@ -2156,99 +2218,8 @@ final class ReviewTabProvider {
                 new ReviewAnnotation.Message("You", at, text), severity).withPostToPr(scope.pr().isPresent());
     }
 
-    /** What the inbox says once a comment is stored. */
+    /** {@link #addComment}'s answer once a comment is stored. */
     static final String COMMENT_ADDED = "Comment added to the Outbox.";
-
-    /** The inbox's actions on the live review: the triage write side, the flows, the inbox choice. */
-    private final class InboxActions implements ReviewWorkbenchInbox.Actions {
-
-        @Override
-        public CompletableFuture<Optional<String>> postToPr(ReviewAnnotation finding) {
-            ReviewTriageActions actions = triage;
-            return actions == null ? loading() : actions.confirm(finding.key()).thenApply(ReviewTabProvider::goneIfEmpty);
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> requestFix(ReviewAnnotation finding) {
-            ReviewTriageActions actions = triage;
-            return actions == null ? loading() : actions.requestFix(finding.key()).thenApply(ReviewTabProvider::goneIfEmpty);
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> dismiss(ReviewAnnotation finding) {
-            ReviewTriageActions actions = triage;
-            return actions == null ? loading() : actions.dismiss(finding.key()).thenApply(ReviewTabProvider::goneIfEmpty);
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> undo(ReviewAnnotation finding) {
-            ReviewTriageActions actions = triage;
-            return actions == null ? loading() : actions.undo(finding.key()).thenApply(ReviewTabProvider::goneIfEmpty);
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> comment(ReviewAnnotation finding, String text) {
-            ReviewTriageActions actions = triage;
-            return actions == null ? loading() : actions.comment(finding.key(), text).thenApply(outcome ->
-                    outcome.state() == ReviewTriageActions.CommentOutcome.State.MISSING
-                            ? Optional.of(FINDING_GONE)
-                            : Optional.empty());
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> challenge(ReviewAnnotation finding, String text) {
-            ReviewTriageActions actions = triage;
-            ReviewScope current = scope;
-            return actions == null || current == null
-                    ? loading()
-                    : actions.challenge(finding.key(), text, current).thenApply(outcome -> challengeMessage(outcome.state()));
-        }
-
-        @Override
-        public void showInDiff(ReviewAnnotation finding) {
-            showLine(finding.file(), finding.startKey());
-        }
-
-        @Override
-        public void choose(WorkbenchState.InboxChoice choice) {
-            inboxChoice = Objects.requireNonNull(choice, "choice");
-            submitWorkbenchState();
-        }
-
-        @Override
-        public boolean canStartReview() {
-            return scope != null && project.getBasePath() != null;
-        }
-
-        @Override
-        public boolean sphinxReviewAvailable() {
-            ReviewScope current = scope;
-            return current != null && WorktreeReview.sphinxAvailable(current.repoRoot());
-        }
-
-        @Override
-        public void startReview(ReviewTabOpener.ReviewStart start) {
-            ReviewScope current = scope;
-            String base = project.getBasePath();
-            if (current != null && base != null) {
-                ReviewTabOpener.startReview(project, Path.of(base), current, start);
-            }
-        }
-
-        @Override
-        public CompletableFuture<Optional<String>> submit(ReviewWorkbenchInbox.Composer composer, String text,
-                                                          Severity severity) {
-            return addComment(composer.range(), text, severity);
-        }
-
-        private CompletableFuture<Optional<String>> loading() {
-            return CompletableFuture.completedFuture(Optional.of(STILL_LOADING));
-        }
-    }
-
-    private static Optional<String> goneIfEmpty(Optional<ReviewAnnotation> updated) {
-        return updated.isEmpty() ? Optional.of(FINDING_GONE) : Optional.empty();
-    }
 
     /** The live review's checkout root and latest snapshot, for the review search scope. */
     record ReviewFiles(Path root, ReviewTabModel.Snapshot snapshot) {
@@ -2288,7 +2259,8 @@ final class ReviewTabProvider {
     }
 
     /**
-     * The workbench's Refresh (EDT): a user-triggered load, so open documents
+     * The reload half of the workbench's Refresh (EDT; {@link #regenerate}
+     * is the other): a user-triggered load, so open documents
      * are saved first (Q9). Before a scope is resolved (still loading, or
      * the first load never completed) the whole load path re-runs, showing
      * its own placeholder and terminal state; nothing happens without a live
@@ -2309,6 +2281,65 @@ final class ReviewTabProvider {
             return;
         }
         provider.userReload();
+    }
+
+    /**
+     * The second half of the workbench's Refresh, once its reload ended
+     * (EDT): asks the agent for the review the workbench holds again --
+     * {@link #regenerated} says which -- and, at the moment that review is
+     * handed to an agent, drops the findings it replaces
+     * ({@link SupersededFindings}). The drop waits for the hand-off so a
+     * cancelled model dialog, or a start that is refused, loses nothing.
+     * The start shows its own progress and results. Nothing happens for a
+     * remote review, before a scope is resolved, or when the workbench holds
+     * no agent review to run again.
+     */
+    static void regenerate(Project project) {
+        ReviewTabProvider provider = project.getUserData(LIVE_PROVIDER);
+        String base = project.getBasePath();
+        if (provider == null || provider.disposed.get() || base == null
+                || ReviewTabOpener.remoteContext(project).isPresent()) {
+            return;
+        }
+        ReviewScope scope = provider.scope;
+        ReviewBackend backend = provider.plugin.reviewBackend().orElse(null);
+        if (scope == null || backend == null) {
+            return;
+        }
+        AnnotationStore findings = backend.annotationStore();
+        regenerated(backend.tourStore().forScope(scope.id()).map(record -> record.tour().kind()),
+                findings.forScope(scope.id()), WorktreeReview.sphinxAvailable(scope.repoRoot()))
+                .ifPresent(start -> ReviewTabOpener.startReview(project, Path.of(base), scope, start,
+                        ReviewIntent.Origin.WORKBENCH, () -> dropSuperseded(findings, scope.id(), start)));
+    }
+
+    /**
+     * Which agent review a Refresh runs again (pure): the stored review's own
+     * kind; with none stored, the Sphinx review when the checkout has Sphinx
+     * findings and the harness can still run it. Empty when there is no
+     * agent review to run again -- Refresh never starts a first one.
+     */
+    static Optional<ReviewTabOpener.ReviewStart> regenerated(Optional<ReviewTour.Kind> stored,
+            List<ReviewAnnotation> findings, boolean sphinxAvailable) {
+        if (stored.isPresent()) {
+            return Optional.of(switch (stored.get()) {
+                case TOUR -> ReviewTabOpener.ReviewStart.TOUR;
+                case SECTIONS -> ReviewTabOpener.ReviewStart.SECTIONS;
+            });
+        }
+        return sphinxAvailable && findings.stream().anyMatch(ReviewTabProvider::fromSphinx)
+                ? Optional.of(ReviewTabOpener.ReviewStart.SPHINX)
+                : Optional.empty();
+    }
+
+    /** Removes what a new run of {@code start} replaces: Sphinx's findings for its review, the others for Drydock's. */
+    static void dropSuperseded(AnnotationStore findings, String scopeId, ReviewTabOpener.ReviewStart start) {
+        SupersededFindings.of(findings.forScope(scopeId), start == ReviewTabOpener.ReviewStart.SPHINX)
+                .forEach(findings::remove);
+    }
+
+    private static boolean fromSphinx(ReviewAnnotation finding) {
+        return ReviewAnnotation.SPHINX_AUTHOR.equals(finding.author());
     }
 
     /** A user-triggered re-run (workbench Refresh, Changes link): save first (Q9, EDT), then reload. */

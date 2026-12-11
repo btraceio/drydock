@@ -4,6 +4,7 @@ import app.drydock.intellij.review.ReviewTriageActions;
 import app.drydock.review.ReviewAnnotation;
 import app.drydock.review.Triage;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
@@ -94,7 +95,7 @@ public final class OutboxModel {
         List<Item> toFix = findings.stream()
                 .filter(finding -> ReviewTriageActions.forSession(finding, prMode))
                 .filter(finding -> finding.triage() == Triage.CONFIRMED)
-                .sorted(InboxModel.REVIEW_ORDER)
+                .sorted(REVIEW_ORDER)
                 .map(finding -> new Item(finding, commented(finding)))
                 .toList();
         int dismissed = (int) findings.stream()
@@ -104,7 +105,7 @@ public final class OutboxModel {
         List<Item> forPr = findings.stream()
                 .filter(ReviewTriageActions::isPendingDecision)
                 .filter(finding -> !ReviewTriageActions.forSession(finding, prMode))
-                .sorted(InboxModel.REVIEW_ORDER)
+                .sorted(REVIEW_ORDER)
                 .map(finding -> new Item(finding, commented(finding)))
                 .toList();
         return new Snapshot(toFix, dismissed, sessionBound, forPr, prMode, false);
@@ -114,5 +115,22 @@ public final class OutboxModel {
     private static boolean commented(ReviewAnnotation finding) {
         return finding.thread().stream()
                 .anyMatch(message -> HUMAN.equals(message.author()) && !message.text().isBlank());
+    }
+
+    /** Review order: file path, then start line, then id. */
+    static final Comparator<ReviewAnnotation> REVIEW_ORDER = Comparator.comparing(ReviewAnnotation::file)
+            .thenComparingInt((ReviewAnnotation finding) -> line(finding.startKey()))
+            .thenComparing(ReviewAnnotation::id);
+
+    /** A line key's number for ordering; a malformed key sorts first. */
+    private static int line(String key) {
+        if (key == null || key.length() < 2) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(key.substring(1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }

@@ -3,6 +3,7 @@ package app.drydock.intellij.review.workbench.model;
 import app.drydock.intellij.review.ReviewTabModel;
 import app.drydock.review.ReviewAnnotation;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -20,8 +21,8 @@ import java.util.Set;
  * @param filter   the navigator's file filter
  * @param selected the path the diff shows, if any
  * @param view     how much of the file the diff shows
- * @param inbox    the findings inbox over the scope's full finding list (dismissed and resolved
- *                 included, which the file rows leave out)
+ * @param wholeChange the unresolved findings about the whole change, which have no line to sit
+ *                 under in a diff: the finish screen lists them
  * @param navigator which navigator tab shows
  * @param sections the Sections tab and the section view
  * @param section  the selected section's key, when it is one of {@code sections}
@@ -34,7 +35,7 @@ import java.util.Set;
  */
 public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot review,
                              ReviewTabModel.Snapshot files, Filter filter, Optional<String> selected,
-                             View view, InboxModel.Snapshot inbox, Navigator navigator,
+                             View view, List<ReviewAnnotation> wholeChange, Navigator navigator,
                              SectionsModel.Snapshot sections, Optional<String> section,
                              OutboxModel.Snapshot outbox, Optional<String> prDescription,
                              Optional<String> baseNotice, FlowModel.Queue flow) {
@@ -72,7 +73,7 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
         Objects.requireNonNull(filter, "filter");
         Objects.requireNonNull(selected, "selected");
         Objects.requireNonNull(view, "view");
-        Objects.requireNonNull(inbox, "inbox");
+        wholeChange = List.copyOf(wholeChange);
         Objects.requireNonNull(navigator, "navigator");
         Objects.requireNonNull(sections, "sections");
         Objects.requireNonNull(section, "section");
@@ -84,35 +85,25 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
 
     /** This state with the pull request's description. */
     public WorkbenchState withPrDescription(Optional<String> description) {
-        return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
+        return new WorkbenchState(subject, mode, review, files, filter, selected, view, wholeChange, navigator, sections,
                 section, outbox, description, baseNotice, flow);
     }
 
     /** This state with {@code notice} as the header's base caveat (empty clears it). */
     public WorkbenchState withBaseNotice(Optional<String> notice) {
-        return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
+        return new WorkbenchState(subject, mode, review, files, filter, selected, view, wholeChange, navigator, sections,
                 section, outbox, prDescription, notice, flow);
     }
 
     /** This state with {@code next} as the outbox's session lane. */
     public WorkbenchState withOutbox(OutboxModel.Snapshot next) {
-        return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
+        return new WorkbenchState(subject, mode, review, files, filter, selected, view, wholeChange, navigator, sections,
                 section, next, prDescription, baseNotice, flow);
     }
 
     private WorkbenchState withFlow(FlowModel.Queue queue) {
-        return new WorkbenchState(subject, mode, review, files, filter, selected, view, inbox, navigator, sections,
+        return new WorkbenchState(subject, mode, review, files, filter, selected, view, wholeChange, navigator, sections,
                 section, outbox, prDescription, baseNotice, queue);
-    }
-
-    /** The inbox choices a state is built with: which tab, under which scope. */
-    public record InboxChoice(InboxModel.Tab tab, InboxModel.Scope scope) {
-        public static final InboxChoice DEFAULT = new InboxChoice(InboxModel.Tab.TO_TRIAGE, InboxModel.Scope.ALL);
-
-        public InboxChoice {
-            Objects.requireNonNull(tab, "tab");
-            Objects.requireNonNull(scope, "scope");
-        }
     }
 
     /**
@@ -130,24 +121,22 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
 
     /** As the full {@link #of}, with no sections and the default navigator choice. */
     public static WorkbenchState of(String subject, Mode mode, ReviewTabModel.Snapshot review, Filter filter,
-                                    Optional<String> selected, View view, List<ReviewAnnotation> findings,
-                                    InboxChoice inbox) {
-        return of(subject, mode, review, filter, selected, view, findings, inbox, SectionsModel.Snapshot.EMPTY,
+                                    Optional<String> selected, View view, List<ReviewAnnotation> findings) {
+        return of(subject, mode, review, filter, selected, view, findings, SectionsModel.Snapshot.EMPTY,
                 SectionsChoice.DEFAULT);
     }
 
     /** As the full {@link #of}, with no approved digests. */
     public static WorkbenchState of(String subject, Mode mode, ReviewTabModel.Snapshot review, Filter filter,
                                     Optional<String> selected, View view, List<ReviewAnnotation> findings,
-                                    InboxChoice inbox, SectionsModel.Snapshot sections, SectionsChoice choice) {
-        return of(subject, mode, review, filter, selected, view, findings, inbox, sections, choice, Set.of());
+                                    SectionsModel.Snapshot sections, SectionsChoice choice) {
+        return of(subject, mode, review, filter, selected, view, findings, sections, choice, Set.of());
     }
 
     /**
      * Builds the state: the navigator's files are the review's under
-     * {@code filter}, keeping the selected file; the inbox lists
-     * {@code findings} under {@code inbox}'s tab and scope, the file scope
-     * following the selected file. The navigator shows the user's tab, else
+     * {@code filter}, keeping the selected file; of {@code findings}, the
+     * unresolved ones about the whole change are kept, in id order. The navigator shows the user's tab, else
      * Sections when the agent's tour gives them, else Files; a selected
      * section that {@code sections} no longer has is dropped. The flow's
      * queue is built here ({@link FlowModel#of}), {@code approved} being the
@@ -156,11 +145,11 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
      */
     public static WorkbenchState of(String subject, Mode mode, ReviewTabModel.Snapshot review, Filter filter,
                                     Optional<String> selected, View view, List<ReviewAnnotation> findings,
-                                    InboxChoice inbox, SectionsModel.Snapshot sections, SectionsChoice choice,
+                                    SectionsModel.Snapshot sections, SectionsChoice choice,
                                     Set<String> approved) {
         Objects.requireNonNull(review, "review");
         Objects.requireNonNull(filter, "filter");
-        Objects.requireNonNull(inbox, "inbox");
+        Objects.requireNonNull(findings, "findings");
         Objects.requireNonNull(sections, "sections");
         Objects.requireNonNull(choice, "choice");
         ReviewTabModel.Snapshot files = filter == Filter.WITH_FINDINGS ? review.withFindingsOnly(selected) : review;
@@ -168,9 +157,15 @@ public record WorkbenchState(String subject, Mode mode, ReviewTabModel.Snapshot 
                 sections.source() == SectionsModel.Source.TOUR ? Navigator.SECTIONS : Navigator.FILES);
         Optional<String> section = choice.section().filter(key -> sections.section(key).isPresent());
         WorkbenchState state = new WorkbenchState(subject, mode, review, files, filter, selected, view,
-                InboxModel.snapshot(findings, inbox.tab(), inbox.scope(), selected), navigator, sections, section,
+                wholeChange(findings), navigator, sections, section,
                 OutboxModel.Snapshot.EMPTY, Optional.empty(), Optional.empty(), FlowModel.Queue.EMPTY);
         return state.withFlow(FlowModel.of(state, approved));
+    }
+
+    /** The unresolved findings about the whole change, in id order (pure). */
+    static List<ReviewAnnotation> wholeChange(List<ReviewAnnotation> findings) {
+        return findings.stream().filter(finding -> finding.wholePr() && !finding.resolved())
+                .sorted(Comparator.comparing(ReviewAnnotation::id)).toList();
     }
 
     /** The selected section, when the Sections tab shows and one is selected. */
