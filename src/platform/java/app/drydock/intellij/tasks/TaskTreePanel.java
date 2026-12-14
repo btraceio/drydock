@@ -837,6 +837,29 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 }
             }
         };
+        AnAction tendToIssue = new DumbAwareAction("Tend to Issue…",
+                "Start a collaborative session to discuss, clarify, and brainstorm requirements for this issue",
+                AllIcons.Actions.Execute) {
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                TaskActions.present(e, e.getData(SELECTED_NODE) instanceof IssueRow
+                        || e.getData(SELECTED_NODE) instanceof JiraIssueRow);
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.BGT;
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                if (e.getData(SELECTED_NODE) instanceof IssueRow issue) {
+                    TaskLauncher.tend(project, issue.mainRoot(), issue.issue());
+                } else if (e.getData(SELECTED_NODE) instanceof JiraIssueRow jira) {
+                    TaskLauncher.tend(project, jira.mainRoot(), jira.issue());
+                }
+            }
+        };
         AnAction implement = new DumbAwareAction("Implement…",
                 "Create a writable task and worktree for this issue", AllIcons.Actions.Execute) {
             @Override
@@ -1066,6 +1089,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         menuActions.put(TaskMenu.Item.QUICK_REVIEW, quickReview);
         menuActions.put(TaskMenu.Item.REVIEW, review);
         menuActions.put(TaskMenu.Item.REVIEW_IN_SPHINX, reviewInSphinx);
+        menuActions.put(TaskMenu.Item.TEND_TO_ISSUE, tendToIssue);
         menuActions.put(TaskMenu.Item.IMPLEMENT, implement);
         menuActions.put(TaskMenu.Item.TRIAGE, triage);
         menuActions.put(TaskMenu.Item.TRIAGE_ALL, triageAll);

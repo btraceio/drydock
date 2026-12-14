@@ -334,4 +334,17 @@ class NewTaskPresetTest {
         assertEquals(Optional.of(WorkflowTarget.ISSUE_TRIAGE),
                 NewTaskPreset.triage(gh).withPullRequest(pr).workflowTarget());
     }
+
+    @Test
+    void tendGitHubIssuePresetBuildsIdentityAndCollaborativeInstructions() {
+        OpenIssue issue = new OpenIssue(42, "Fix allocation profile",
+                Optional.of("https://github.com/DataDog/profiling-backend/issues/42"),
+                List.of(), List.of(), Optional.empty());
+        NewTaskPreset preset = NewTaskPreset.tend(issue);
+        assertEquals("Tend to #42 Fix allocation profile", preset.name());
+        assertEquals(Optional.of("Tend to GitHub issue #42: Fix allocation profile\n\nhttps://github.com/DataDog/profiling-backend/issues/42"),
+                preset.identity());
+        assertTrue(preset.instructions().orElseThrow().contains("collaborative discussion and analysis"));
+        assertEquals(Optional.empty(), preset.workflowTarget());
+    }
 }
