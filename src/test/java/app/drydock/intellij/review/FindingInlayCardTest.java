@@ -173,9 +173,10 @@ class FindingInlayCardTest {
         assertEquals(List.of(FindingInlayCard.Action.MOVE_TO_POST, FindingInlayCard.Action.MOVE_TO_FIX,
                         FindingInlayCard.Action.DELETE),
                 FindingInlayCard.actionsFor(ownComment(Triage.PROPOSED, true), true), "left proposed by an Undo");
-        assertEquals(List.of(FindingInlayCard.Action.DELETE),
-                FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false)
-                        .withStatus(AnnotationStatus.SENT), true), "the session already has it");
+        assertEquals(List.of(), FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false)
+                .withStatus(AnnotationStatus.SENT), true), "posted or handed to the session: it left");
+        assertEquals(List.of(), FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false)
+                .withStatus(AnnotationStatus.ADDRESSED), true), "the agent addressed it: it left");
         assertEquals(List.of(), FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, true)
                 .withGithub(new ReviewAnnotation.GitHubComment(7, "https://example.test/c/7", false)), true),
                 "a posted comment lives on the pull request");
@@ -189,6 +190,8 @@ class FindingInlayCardTest {
         onEdt(() -> {
             assertEquals(List.of("Fix in Session", "Delete"), buttonTexts(card));
             assertFalse(commentField(card).isVisible());
+            assertTrue(commentField(card(finding(Triage.PROPOSED, AnnotationStatus.OPEN), new Recording()))
+                    .isVisible(), "an agent's finding keeps its reply box");
             button(card, "Fix in Session").doClick();
         });
         onEdt(card::complete);

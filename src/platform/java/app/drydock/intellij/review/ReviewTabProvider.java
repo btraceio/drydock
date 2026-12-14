@@ -813,7 +813,8 @@ final class ReviewTabProvider {
     /**
      * A hunk diff's decorations (pure): every unresolved finding of the file
      * whose home is this hunk ({@link #homeHunk}), CONFIRMED and DISMISSED
-     * included so Undo stays reachable. A finding on one of the hunk's rows
+     * included so their card's links (Undo, or the reviewer's own comment's
+     * lane links and Delete) stay reachable. A finding on one of the hunk's rows
      * places exactly; one anchored to a line no hunk shows (agents may
      * anchor out-of-diff code or a line the diff since moved) is still
      * shown, on its nearest hunk, at the hunk's fallback with the drift hint
@@ -1327,8 +1328,9 @@ final class ReviewTabProvider {
 
         /**
          * A deleted comment needs no message: the store change drops its
-         * card. A comment that was not deleted -- gone already, or posted to
-         * the pull request since the card was drawn -- is said.
+         * card. A comment that was not deleted -- gone already, or no longer
+         * a draft since the card was drawn ({@link ReviewTriageActions#isDraft})
+         * -- is said.
          */
         @Override
         public void delete(ReviewAnnotation.Key key, FindingInlayCard card) {
@@ -1343,7 +1345,7 @@ final class ReviewTabProvider {
                     surface.show(Notice.ERROR, DELETE_FAILED + rootMessage(error));
                 } else if (removed.isEmpty()) {
                     surface.show(Notice.WARNING, "This comment was not deleted: it no longer exists,"
-                            + " or it is on the pull request.");
+                            + " or it was already posted or sent to the session.");
                 }
             });
         }
@@ -1408,7 +1410,7 @@ final class ReviewTabProvider {
             future.whenComplete((outcome, error) -> onEdt(() -> report.accept(outcome, error)));
         }
 
-        /** The triage completions: confirm, dismiss, undo. */
+        /** The triage completions: confirm, dismiss, undo, request fix, post to PR. */
         private void reportTriage(FindingInlayCard card, Optional<ReviewAnnotation> updated,
                                  Throwable error) {
             card.complete();
@@ -2021,9 +2023,9 @@ final class ReviewTabProvider {
 
         /**
          * The reviewer's comment on the hunk, stored as a human finding on
-         * its changed lines ({@link #addComment}): the added lines, or the
-         * removed ones for a hunk that only removes. Refused when the
-         * snapshot no longer lists the hunk.
+         * its changed lines ({@link #addComment}) in the lane {@code toPr}
+         * names: the added lines, or the removed ones for a hunk that only
+         * removes. Refused when the snapshot no longer lists the hunk.
          */
         @Override
         public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {

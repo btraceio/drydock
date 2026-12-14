@@ -46,8 +46,8 @@ import java.util.concurrent.CompletableFuture;
  * text, and Add Comment stores it; the stored comment then shows in the same
  * place as a finding card with its thread. In a pull request review the
  * reviewer picks the lane as they add it: Post to PR (the default button)
- * or Fix in Session. Cancel and Escape close it; Ctrl+Enter adds through
- * the default button.
+ * or Fix in Session. Cancel and Escape close it; Ctrl+Enter or Cmd+Enter
+ * submits in the default button's lane.
  *
  * <p>The composer stores nothing itself: {@link Actions#submit} does, off
  * the EDT. The click shows "Saving…" and turns the controls off at once; a
@@ -136,8 +136,8 @@ final class ReviewCommentComposer extends JPanel {
         add.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
         add.setText(addLabel());
         add.setToolTipText(pullRequestReview
-                ? "Post the comment on the pull request when the review is submitted (Ctrl+Enter)"
-                : "Store the comment on these lines for the session (Ctrl+Enter)");
+                ? "Post the comment on the pull request when the review is submitted (Ctrl+Enter or Cmd+Enter)"
+                : "Store the comment on these lines for the session (Ctrl+Enter or Cmd+Enter)");
         add.addActionListener(e -> submit(pullRequestReview));
         fix.setToolTipText("Hand the comment to the session with the next decisions hand-off;"
                 + " it is not posted to the pull request");

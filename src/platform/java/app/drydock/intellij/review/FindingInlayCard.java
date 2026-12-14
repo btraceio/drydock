@@ -68,7 +68,8 @@ import java.util.Optional;
  * finding says so instead of pretending a reply. The reviewer's own comment
  * is not a finding to triage: it offers the lane it is not in yet (Fix in
  * Session, or Post to PR in a pull request review) and Delete, and no reply
- * box; once it is on the pull request it offers nothing.
+ * box; once it left (posted, handed to the session, or marked addressed by
+ * the agent) it offers nothing.
  *
  * <p>Every piece is the platform's: {@link CodeReviewChatItemUIUtil} lays
  * out each item exactly as the bundled GitHub plugin lays out an inline
@@ -165,24 +166,23 @@ public final class FindingInlayCard extends JPanel {
      * lane, so it offers the other lane: Fix in Session for one waiting to be
      * posted, Post to PR for one waiting for the session (a pull request
      * review only), and both for one left proposed or dismissed by an earlier
-     * Undo. A comment the session already received offers no lane. Delete is
-     * offered until the comment is on the pull request; after that, nothing.
+     * Undo, each with Delete. A comment that left ({@link
+     * ReviewTriageActions#isDraft}: posted, handed to the session, or marked
+     * addressed) offers nothing: neither lane nor Delete can take it back.
      */
     private static List<Action> ownActions(ReviewAnnotation finding, boolean pullRequestReview) {
-        if (finding.github().isPresent()) {
+        if (!ReviewTriageActions.isDraft(finding)) {
             return List.of();
         }
         List<Action> links = new ArrayList<>();
-        if (finding.status() != AnnotationStatus.SENT) {
-            boolean confirmed = finding.triage() == Triage.CONFIRMED;
-            boolean toPost = confirmed && pullRequestReview && finding.postToPr();
-            boolean toFix = confirmed && !toPost;
-            if (pullRequestReview && !toPost) {
-                links.add(Action.MOVE_TO_POST);
-            }
-            if (!toFix) {
-                links.add(Action.MOVE_TO_FIX);
-            }
+        boolean confirmed = finding.triage() == Triage.CONFIRMED;
+        boolean toPost = confirmed && pullRequestReview && finding.postToPr();
+        boolean toFix = confirmed && !toPost;
+        if (pullRequestReview && !toPost) {
+            links.add(Action.MOVE_TO_POST);
+        }
+        if (!toFix) {
+            links.add(Action.MOVE_TO_FIX);
         }
         links.add(Action.DELETE);
         return links;

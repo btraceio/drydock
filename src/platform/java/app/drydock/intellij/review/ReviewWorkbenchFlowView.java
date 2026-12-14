@@ -196,6 +196,12 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     final JBLabel notice = new JBLabel();
     private final JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(6)));
     private final JBLabel composerLabel = new JBLabel();
+    /**
+     * Whether the open composer offers the PR lane: read once when it opens,
+     * so the lane a button sends to is always the lane its label names, even
+     * if the review's state changes while the reviewer types.
+     */
+    private boolean composerPr;
     final JBTextArea draft = new JBTextArea(3, 40);
     /** The default button: Add to Outbox &amp; Next, or Post to PR &amp; Next in a pull request review. */
     final JButton addAndNext = new JButton(ADD_AND_NEXT);
@@ -282,7 +288,7 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         JButton cancel = new JButton(CANCEL);
         cancel.addActionListener(e -> closeComposer());
         addAndNext.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
-        addAndNext.addActionListener(e -> submitComment(prReview()));
+        addAndNext.addActionListener(e -> submitComment(composerPr));
         fixAndNext.setToolTipText("Hand the comment to the session with the next decisions hand-off;"
                 + " it is not posted to the pull request");
         fixAndNext.addActionListener(e -> submitComment(false));
@@ -694,14 +700,29 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         if (flow.finishing() || flow.current().isEmpty()) {
             return;
         }
+        if (composer.isVisible()) {
+            // Already open (perhaps saving): keep its lane and labels.
+            draft.requestFocusInWindow();
+            return;
+        }
         // The lane buttons follow the review's shape as it is when the composer opens.
-        boolean pr = prReview();
-        addAndNext.setText(addLabel(pr));
-        addAndNext.setToolTipText(pr ? "Post the comment on the pull request when the review is submitted" : null);
-        fixAndNext.setVisible(pr);
+        composerPr = prReview();
+        addAndNext.setText(addLabel(composerPr));
+        addAndNext.setToolTipText(composerPr
+                ? "Post the comment on the pull request when the review is submitted" : null);
+        fixAndNext.setVisible(composerPr);
         composer.setVisible(true);
         revalidate();
         draft.requestFocusInWindow();
+    }
+
+    /** The composer's buttons back to their labels and enabled, after a save on any path. */
+    private void endSaving() {
+        saving = false;
+        addAndNext.setText(addLabel(composerPr));
+        fixAndNext.setText(FIX_AND_NEXT);
+        addAndNext.setEnabled(true);
+        fixAndNext.setEnabled(true);
     }
 
     /** Whether the review has a pull request to post to: the composer then offers both lanes. */
@@ -728,18 +749,22 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
             return;
         }
         saving = true;
-        boolean pr = prReview();
-        JButton clicked = toPr || !pr ? addAndNext : fixAndNext;
+        JButton clicked = toPr || !composerPr ? addAndNext : fixAndNext;
         clicked.setText(SAVING);
         addAndNext.setEnabled(false);
         fixAndNext.setEnabled(false);
         notice.setText("");
-        actions.comment(hunk.get(), text, toPr).whenComplete((refusal, error) -> onEdt(() -> {
-            saving = false;
-            addAndNext.setText(addLabel(pr));
-            fixAndNext.setText(FIX_AND_NEXT);
-            addAndNext.setEnabled(true);
-            fixAndNext.setEnabled(true);
+        CompletableFuture<Optional<String>> stored;
+        try {
+            stored = actions.comment(hunk.get(), text, toPr);
+        } catch (RuntimeException e) {
+            // Scheduling itself was refused (the executor is gone): no future will ever report it.
+            endSaving();
+            notice.setText("The comment was not saved: " + ReviewTabProvider.rootMessage(e));
+            return;
+        }
+        stored.whenComplete((refusal, error) -> onEdt(() -> {
+            endSaving();
             if (error != null) {
                 notice.setText("The comment was not saved: " + ReviewTabProvider.rootMessage(error));
             } else if (refusal.isPresent()) {

@@ -926,9 +926,31 @@ class ReviewDiffInlaysTest {
         assertEquals(card[0], actions.card);
     }
 
+    @Test
+    void theTriageCardFactoryWiresTheOwnCommentsPostAndDelete() {
+        RecordingActions actions = new RecordingActions();
+        ReviewAnnotation own = ReviewAnnotation.human("s1", "src/A.java", "n2", "n2",
+                new ReviewAnnotation.Message("You", NOW, "Rename it")).withPostToPr(false);
+        FindingInlayCard[] card = new FindingInlayCard[1];
+
+        onEdt(() -> {
+            card[0] = (FindingInlayCard) ReviewDiffInlays.triageCards(
+                    Clock.fixed(NOW, ZoneOffset.UTC), actions).card(own, Optional.empty());
+            card[0].setPullRequestReview(true);
+        });
+        onEdt(() -> button(card[0], "Post to PR").doClick());
+        onEdt(card[0]::complete);
+        onEdt(() -> button(card[0], "Delete").doClick());
+
+        assertEquals(List.of("requestPost", "delete"), actions.calls);
+        assertEquals(own.key(), actions.key);
+        assertEquals(card[0], actions.card);
+    }
+
     private static final class RecordingActions implements ReviewDiffInlays.CardActions {
         ReviewAnnotation.Key key;
         FindingInlayCard card;
+        final List<String> calls = new ArrayList<>();
 
         @Override
         public void confirm(ReviewAnnotation.Key key, FindingInlayCard card) {
@@ -958,10 +980,16 @@ class ReviewDiffInlaysTest {
 
         @Override
         public void requestPost(ReviewAnnotation.Key key, FindingInlayCard card) {
+            calls.add("requestPost");
+            this.key = key;
+            this.card = card;
         }
 
         @Override
         public void delete(ReviewAnnotation.Key key, FindingInlayCard card) {
+            calls.add("delete");
+            this.key = key;
+            this.card = card;
         }
     }
 

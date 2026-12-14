@@ -485,6 +485,29 @@ class ReviewTabProviderTest {
     }
 
     @Test
+    void anOwnCommentsPostToPrAndDeleteRoundTripThroughTheStoreAndClearTheCard() {
+        ReviewAnnotation own = ReviewAnnotation.human("rs_a", "src/Main.java", "n10", "n10",
+                new ReviewAnnotation.Message("You", NOW, "Rename it")).withPostToPr(false);
+        store.upsert(own);
+        FindingInlayCard card = card(own);
+
+        onEdt(() -> cards.requestPost(own.key(), card));
+        assertTrue(store.byKey(own.key()).orElseThrow().postToPr());
+        assertFalse(card.isBusy());
+        assertTrue(messages.isEmpty(), "a successful lane move needs no message");
+
+        onEdt(() -> cards.delete(own.key(), card));
+        assertTrue(store.byKey(own.key()).isEmpty());
+        assertFalse(card.isBusy());
+        assertTrue(messages.isEmpty(), "a deleted comment needs no message: its card goes");
+
+        onEdt(() -> cards.delete(own.key(), card));
+        assertFalse(card.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.WARNING), notices);
+        assertTrue(messages.get(0).startsWith("This comment was not deleted"), messages.get(0));
+    }
+
+    @Test
     void aMissingFindingSurfacesDistinctlyForBothTriageAndComment() {
         ReviewAnnotation gone = finding("gone", "src/Main.java", "n10", Triage.PROPOSED,
                 AnnotationStatus.OPEN);
@@ -568,6 +591,23 @@ class ReviewTabProviderTest {
         assertTrue(messages.get(0).endsWith("executor is shut down"), messages.get(0));
         assertEquals(1, store.byKey(finding.key()).orElseThrow().thread().size(),
                 "the comment was not written");
+
+        notices.clear();
+        messages.clear();
+        FindingInlayCard posting = card(finding);
+        onEdt(() -> rejectingCards.requestPost(finding.key(), posting));
+        assertFalse(posting.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.ERROR), notices);
+        assertTrue(messages.get(0).startsWith("Updating the finding failed: "), messages.get(0));
+
+        notices.clear();
+        messages.clear();
+        FindingInlayCard deleting = card(finding);
+        onEdt(() -> rejectingCards.delete(finding.key(), deleting));
+        assertFalse(deleting.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.ERROR), notices);
+        assertTrue(messages.get(0).startsWith("Deleting the comment failed: "), messages.get(0));
+        assertTrue(store.byKey(finding.key()).isPresent(), "nothing was deleted");
     }
 
     /**

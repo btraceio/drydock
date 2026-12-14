@@ -65,7 +65,8 @@ import kotlin.jvm.functions.Function1;
  * isolation so one failing release is logged and never strands the rest;
  * store-driven rebuild bursts coalesce into one pending rebuild; cards are
  * built for every unresolved finding of the decorated file, including
- * CONFIRMED/DISMISSED (Undo stays reachable). No timers; listeners are owned
+ * CONFIRMED/DISMISSED (Undo, or the reviewer's own comment's links, stay
+ * reachable). No timers; listeners are owned
  * by the viewer they watch.
  */
 public final class ReviewDiffInlays {
@@ -459,7 +460,7 @@ public final class ReviewDiffInlays {
         Set<String> redrawn = new HashSet<>(); // "side:line" slots where a card changed
         for (ReviewAnnotation finding : current.findings()) {
             if (finding.resolved() || !finding.file().equals(current.path())) {
-                continue; // every unresolved finding of this file, any triage (Undo stays reachable)
+                continue; // every unresolved finding of this file, any triage (its card's links stay reachable)
             }
             ReviewFindingPlacement.Placement placement = ReviewFindingPlacement.placement(
                     finding.startKey(), current.rowKeys(), current.firstHunkFallback());

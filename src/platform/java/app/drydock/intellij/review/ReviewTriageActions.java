@@ -23,7 +23,9 @@ import java.util.function.Supplier;
 
 /**
  * The write side of findings triage (spec P3, AC2–AC4): Confirm, Dismiss,
- * Undo, human comments and ask-the-agent-to-fix, all asynchronous over an
+ * Undo, human comments and ask-the-agent-to-fix, plus Post to PR
+ * ({@link #requestPost}) and Delete ({@link #delete}) for the reviewer's own
+ * comments, all asynchronous over an
  * injected {@link AnnotationStore}, executor, clock and prompt submitter.
  *
  * <p>Every store mutation and every prompt submission runs on the injected
@@ -38,7 +40,9 @@ import java.util.function.Supplier;
  *
  * <p>The triage semantics: Confirm
  * promotes {@code postToPr} only on the transition into CONFIRMED (see
- * {@link #confirmedForPosting}), a comment is a
+ * {@link #confirmedForPosting}) and never moves a confirmed finding's lane,
+ * which {@link #requestFix}, {@link #requestPost} and {@link #route} do; a
+ * comment is a
  * {@code Message(author="You")} appended to the finding's thread, and only
  * a {@link PromptOutcome#DELIVERED} hand-off marks findings
  * {@link AnnotationStatus#SENT} -- only a written prompt counts.</p>
@@ -82,26 +86,37 @@ public final class ReviewTriageActions {
     }
 
     /**
-     * Post to PR for the reviewer's own comment: triage CONFIRMED with
+     * Post to PR, offered on the reviewer's own comment: triage CONFIRMED with
      * {@code postToPr} true, whatever it was -- unlike {@link #confirm}, which
-     * never moves an already-confirmed finding's lane. A comment the session
-     * already received, or one already on the pull request, is left as it is
-     * ({@link #postedLane}).
+     * never moves an already-confirmed finding's lane. It does not check the
+     * author; any finding that is no longer a {@linkplain #isDraft draft} is
+     * left as it is ({@link #postedLane}).
      */
     public CompletableFuture<Optional<ReviewAnnotation>> requestPost(ReviewAnnotation.Key key) {
         Objects.requireNonNull(key, "key");
         return onExecutor(() -> store.mutate(key, ReviewTriageActions::postedLane));
     }
 
-    /** {@code current} confirmed for the pull request, unless it already left for the session or the PR (pure). */
+    /** {@code current} confirmed for the pull request while it is a {@linkplain #isDraft draft}; else unchanged (pure). */
     static ReviewAnnotation postedLane(ReviewAnnotation current) {
-        return current.status() == AnnotationStatus.SENT || current.github().isPresent()
-                ? current : current.withTriage(Triage.CONFIRMED).withPostToPr(true);
+        return isDraft(current) ? current.withTriage(Triage.CONFIRMED).withPostToPr(true) : current;
+    }
+
+    /**
+     * Whether {@code finding} has not left the review yet (pure): its status
+     * is still OPEN and GitHub holds no comment for it. Posting marks a
+     * finding SENT ({@code PrSubmission.recordPosted}) just as a session
+     * hand-off does, and an agent's {@code review_resolve} marks it ADDRESSED
+     * from either; a finding in any of those states has been read by someone
+     * and its lane or existence is no longer the reviewer's to change.
+     */
+    static boolean isDraft(ReviewAnnotation finding) {
+        return finding.status() == AnnotationStatus.OPEN && finding.github().isEmpty();
     }
 
     /**
      * Deletes the reviewer's own comment: removed from the store when it is
-     * authored by "You" and not on the pull request ({@link #deletable}). The
+     * authored by "You" and still a {@linkplain #isDraft draft} ({@link #deletable}). The
      * future's value is the removed comment; empty when no finding lives under
      * {@code key} or it may not be deleted, and the store is left untouched.
      */
@@ -114,9 +129,9 @@ public final class ReviewTriageActions {
         });
     }
 
-    /** Whether {@code finding} may be deleted: the reviewer's own comment, not posted to the pull request (pure). */
+    /** Whether {@code finding} may be deleted: the reviewer's own comment, still a draft (pure). */
     static boolean deletable(ReviewAnnotation finding) {
-        return "You".equals(finding.author()) && finding.github().isEmpty();
+        return "You".equals(finding.author()) && isDraft(finding);
     }
 
     /**
