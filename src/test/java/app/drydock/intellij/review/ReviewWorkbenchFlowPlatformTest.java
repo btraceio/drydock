@@ -398,7 +398,7 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         }
 
         @Override
-        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
+        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
 
@@ -476,8 +476,8 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
             }
 
             @Override
-            public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
-                return ReviewWorkbenchEditorPlatformTest.NO_ACTIONS.comment(hunk, text);
+            public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
+                return ReviewWorkbenchEditorPlatformTest.NO_ACTIONS.comment(hunk, text, toPr);
             }
 
             @Override

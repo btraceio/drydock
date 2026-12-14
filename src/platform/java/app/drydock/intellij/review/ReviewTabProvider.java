@@ -2026,12 +2026,12 @@ final class ReviewTabProvider {
          * snapshot no longer lists the hunk.
          */
         @Override
-        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
+        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
             ReviewTabModel.Snapshot rows = snapshot;
             Optional<DiffSelection.Range> range = rows == null ? Optional.empty() : hunkRange(rows, hunk);
             return range.isEmpty()
                     ? CompletableFuture.completedFuture(Optional.of(FINDING_GONE_HUNK))
-                    : addComment(range.get(), text, Severity.QUESTION)
+                    : addComment(range.get(), text, Severity.QUESTION, toPr)
                             .thenApply(message -> message.filter(shown -> !COMMENT_ADDED.equals(shown)));
         }
 
@@ -2186,7 +2186,8 @@ final class ReviewTabProvider {
 
     /**
      * Opens the composer for {@code target} in {@code layer}'s diff; its
-     * Add Comment stores the comment ({@link #addComment}), after which the
+     * buttons store the comment in the lane they name ({@link #addComment}),
+     * after which the
      * store change draws it there as a finding card. Returns
      * {@link #NO_RANGE} when the target resolves to no range. EDT.
      */
@@ -2196,10 +2197,13 @@ final class ReviewTabProvider {
             return Optional.of(NO_RANGE);
         }
         DiffSelection.Range range = resolved.get();
-        ReviewCommentComposer composer = new ReviewCommentComposer(range, new ReviewCommentComposer.Actions() {
+        ReviewScope current = scope;
+        boolean pullRequestReview = current != null && current.pr().isPresent();
+        ReviewCommentComposer composer = new ReviewCommentComposer(range, pullRequestReview,
+                new ReviewCommentComposer.Actions() {
             @Override
-            public CompletableFuture<Optional<String>> submit(String text, Severity severity) {
-                return addComment(range, text, severity)
+            public CompletableFuture<Optional<String>> submit(String text, Severity severity, boolean toPr) {
+                return addComment(range, text, severity, toPr)
                         .thenApply(message -> message.filter(shown -> !COMMENT_ADDED.equals(shown)));
             }
 
@@ -2227,30 +2231,34 @@ final class ReviewTabProvider {
 
     /**
      * Stores the reviewer's comment as a human finding at the range
-     * ({@link #humanComment}). Off the EDT, on the plugin's executor.
+     * ({@link #humanComment}), in the lane {@code toPr} names. Off the EDT,
+     * on the plugin's executor.
      */
-    private CompletableFuture<Optional<String>> addComment(DiffSelection.Range range, String text, Severity severity) {
+    private CompletableFuture<Optional<String>> addComment(DiffSelection.Range range, String text, Severity severity,
+                                                           boolean toPr) {
         AnnotationStore annotations = store;
         ReviewScope current = scope;
         if (annotations == null || current == null) {
             return CompletableFuture.completedFuture(Optional.of(STILL_LOADING));
         }
         return CompletableFuture.supplyAsync(() -> {
-            annotations.upsert(humanComment(current, range, text, severity, Instant.now()));
+            annotations.upsert(humanComment(current, range, text, severity, Instant.now(), toPr));
             return Optional.of(COMMENT_ADDED);
         }, plugin.executor());
     }
 
     /**
      * The reviewer's comment at {@code range} as a human finding (pure):
-     * confirmed, and posted to the PR exactly in a pull request review, so
-     * it waits in the outbox's PR lane there; in a local review it is an
-     * instruction for the session.
+     * confirmed, and posted to the PR when the reviewer chose that lane
+     * ({@code toPr}) in a pull request review, so it waits in the outbox's
+     * PR lane there; otherwise it is an instruction for the session. A local
+     * review has no PR lane, whatever {@code toPr} says.
      */
     static ReviewAnnotation humanComment(ReviewScope scope, DiffSelection.Range range, String text,
-                                         Severity severity, Instant at) {
+                                         Severity severity, Instant at, boolean toPr) {
         return ReviewAnnotation.human(scope.id(), range.file(), range.startKey(), range.endKey(),
-                new ReviewAnnotation.Message("You", at, text), severity).withPostToPr(scope.pr().isPresent());
+                new ReviewAnnotation.Message("You", at, text), severity)
+                .withPostToPr(toPr && scope.pr().isPresent());
     }
 
     /** {@link #addComment}'s answer once a comment is stored. */

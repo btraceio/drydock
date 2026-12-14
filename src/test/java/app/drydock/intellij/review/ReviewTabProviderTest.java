@@ -843,7 +843,7 @@ class ReviewTabProviderTest {
     }
 
     @Test
-    void aHunkCommentWaitsForThePrInAPullRequestReviewAndGoesToTheSessionInALocalOne() {
+    void aHunkCommentGoesToTheLaneChosenInAPullRequestReviewAndToTheSessionInALocalOne() {
         ReviewScope local = scope(Optional.of(SESSION));
         ReviewScope pr = new ReviewScope("rs_a", ReviewScope.Kind.WORKTREE, Path.of("/repo"),
                 Optional.of(Path.of("/repo/.wt/a")), "base0", "head0",
@@ -851,12 +851,19 @@ class ReviewTabProviderTest {
                 Optional.empty());
         DiffSelection.Range range = new DiffSelection.Range("src/A.java", "n2", "n3", false);
 
-        ReviewAnnotation inPr = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT);
+        ReviewAnnotation inPr = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT, true);
         OutboxModel.Snapshot prLane = OutboxModel.snapshot(List.of(inPr), true, true);
         assertEquals(List.of(inPr), prLane.forPr().stream().map(OutboxModel.Item::finding).toList());
-        assertTrue(prLane.toFix().isEmpty(), "a PR review's comment is not sent to the session");
+        assertTrue(prLane.toFix().isEmpty(), "a comment posted to the PR is not sent to the session");
 
-        ReviewAnnotation inLocal = ReviewTabProvider.humanComment(local, range, "Rename it", Severity.QUESTION, AT);
+        ReviewAnnotation toFix = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT, false);
+        OutboxModel.Snapshot fixLane = OutboxModel.snapshot(List.of(toFix), true, true);
+        assertEquals(List.of(toFix), fixLane.toFix().stream().map(OutboxModel.Item::finding).toList(),
+                "a PR review's comment can go to the session from the start");
+        assertTrue(fixLane.forPr().isEmpty());
+
+        ReviewAnnotation inLocal = ReviewTabProvider.humanComment(local, range, "Rename it", Severity.QUESTION, AT,
+                true);
         OutboxModel.Snapshot localLane = OutboxModel.snapshot(List.of(inLocal), true, false);
         assertEquals(List.of(inLocal), localLane.toFix().stream().map(OutboxModel.Item::finding).toList());
         assertFalse(inLocal.postToPr());
