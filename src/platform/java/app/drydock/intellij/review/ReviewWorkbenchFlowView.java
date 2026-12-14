@@ -110,6 +110,9 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     static final String CHANGED_SINCE = "This file changed since the review was read: refresh the review.";
     static final String NOTHING = "Nothing to review.";
     static final String ADD_AND_NEXT = "Add to Outbox & Next";
+    /** A pull request review's two lanes: the default button posts, the other hands the comment to the session. */
+    static final String POST_AND_NEXT = "Post to PR & Next";
+    static final String FIX_AND_NEXT = "Fix in Session & Next";
     static final String CANCEL = "Cancel";
     static final String SAVING = "Saving…";
     static final String FINISH_TITLE = "Finish the review";
@@ -137,8 +140,11 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         /** Decorates the hunk's viewers with its finding cards, marks and gutter "+" until {@code lifetime} ends. EDT. */
         Consumer<FrameDiffTool.DiffViewer> decorator(String path, int hunkIndex, Disposable lifetime);
 
-        /** Stores the reviewer's comment on the hunk's changed lines; completes with a refusal, empty when stored. */
-        CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text);
+        /**
+         * Stores the reviewer's comment on the hunk's changed lines, for the pull request when
+         * {@code toPr} and for the session otherwise; completes with a refusal, empty when stored.
+         */
+        CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr);
 
         /** Opens the pull request's submit dialog; completes with the message to show when none opens. */
         CompletableFuture<Optional<String>> submitReview();
@@ -190,8 +196,17 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
     final JBLabel notice = new JBLabel();
     private final JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(6)));
     private final JBLabel composerLabel = new JBLabel();
+    /**
+     * Whether the open composer offers the PR lane: read once when it opens,
+     * so the lane a button sends to is always the lane its label names, even
+     * if the review's state changes while the reviewer types.
+     */
+    private boolean composerPr;
     final JBTextArea draft = new JBTextArea(3, 40);
+    /** The default button: Add to Outbox &amp; Next, or Post to PR &amp; Next in a pull request review. */
     final JButton addAndNext = new JButton(ADD_AND_NEXT);
+    /** Fix in Session &amp; Next, shown in a pull request review only. */
+    final JButton fixAndNext = new JButton(FIX_AND_NEXT);
     private final JBLabel seenStat = new JBLabel();
     private final JBLabel postStat = new JBLabel();
     private final JBLabel flaggedStat = new JBLabel();
@@ -273,10 +288,15 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         JButton cancel = new JButton(CANCEL);
         cancel.addActionListener(e -> closeComposer());
         addAndNext.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
-        addAndNext.addActionListener(e -> submitComment());
+        addAndNext.addActionListener(e -> submitComment(composerPr));
+        fixAndNext.setToolTipText("Hand the comment to the session with the next decisions hand-off;"
+                + " it is not posted to the pull request");
+        fixAndNext.addActionListener(e -> submitComment(false));
+        fixAndNext.setVisible(false);
         JPanel composerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0));
         composerButtons.setOpaque(false);
         composerButtons.add(cancel);
+        composerButtons.add(fixAndNext);
         composerButtons.add(addAndNext);
         composer.setBorder(JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()),
                 JBUI.Borders.empty(10, 16)));
@@ -680,9 +700,40 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         if (flow.finishing() || flow.current().isEmpty()) {
             return;
         }
+        if (composer.isVisible()) {
+            // Already open (perhaps saving): keep its lane and labels.
+            draft.requestFocusInWindow();
+            return;
+        }
+        // The lane buttons follow the review's shape as it is when the composer opens.
+        composerPr = prReview();
+        addAndNext.setText(addLabel(composerPr));
+        addAndNext.setToolTipText(composerPr
+                ? "Post the comment on the pull request when the review is submitted" : null);
+        fixAndNext.setVisible(composerPr);
         composer.setVisible(true);
         revalidate();
         draft.requestFocusInWindow();
+    }
+
+    /** The composer's buttons back to their labels and enabled, after a save on any path. */
+    private void endSaving() {
+        saving = false;
+        addAndNext.setText(addLabel(composerPr));
+        fixAndNext.setText(FIX_AND_NEXT);
+        addAndNext.setEnabled(true);
+        fixAndNext.setEnabled(true);
+    }
+
+    /** Whether the review has a pull request to post to: the composer then offers both lanes. */
+    private boolean prReview() {
+        WorkbenchState state = flow.state();
+        return state != null && state.outbox().prMode();
+    }
+
+    /** The default button's label (pure): Post to PR &amp; Next in a pull request review, Add to Outbox &amp; Next otherwise. */
+    static String addLabel(boolean prReview) {
+        return prReview ? POST_AND_NEXT : ADD_AND_NEXT;
     }
 
     private void closeComposer() {
@@ -691,20 +742,29 @@ final class ReviewWorkbenchFlowView extends JPanel implements Disposable {
         revalidate();
     }
 
-    private void submitComment() {
+    private void submitComment(boolean toPr) {
         Optional<FlowModel.Hunk> hunk = flow.current();
         String text = draft.getText().strip();
         if (saving || hunk.isEmpty() || text.isEmpty()) {
             return;
         }
         saving = true;
-        addAndNext.setText(SAVING);
+        JButton clicked = toPr || !composerPr ? addAndNext : fixAndNext;
+        clicked.setText(SAVING);
         addAndNext.setEnabled(false);
+        fixAndNext.setEnabled(false);
         notice.setText("");
-        actions.comment(hunk.get(), text).whenComplete((refusal, error) -> onEdt(() -> {
-            saving = false;
-            addAndNext.setText(ADD_AND_NEXT);
-            addAndNext.setEnabled(true);
+        CompletableFuture<Optional<String>> stored;
+        try {
+            stored = actions.comment(hunk.get(), text, toPr);
+        } catch (RuntimeException e) {
+            // Scheduling itself was refused (the executor is gone): no future will ever report it.
+            endSaving();
+            notice.setText("The comment was not saved: " + ReviewTabProvider.rootMessage(e));
+            return;
+        }
+        stored.whenComplete((refusal, error) -> onEdt(() -> {
+            endSaving();
             if (error != null) {
                 notice.setText("The comment was not saved: " + ReviewTabProvider.rootMessage(error));
             } else if (refusal.isPresent()) {

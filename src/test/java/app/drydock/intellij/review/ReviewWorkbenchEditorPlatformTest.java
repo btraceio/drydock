@@ -297,7 +297,7 @@ public class ReviewWorkbenchEditorPlatformTest extends BasePlatformTestCase {
         }
 
         @Override
-        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
+        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
 

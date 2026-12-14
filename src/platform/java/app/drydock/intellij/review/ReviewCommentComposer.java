@@ -44,8 +44,10 @@ import java.util.concurrent.CompletableFuture;
  * last line of the selected range, in the diff itself, like a finding's card
  * and the Ask Agent thread. It names the lines, takes the severity and the
  * text, and Add Comment stores it; the stored comment then shows in the same
- * place as a finding card with its thread. Cancel and Escape close it;
- * Ctrl+Enter adds.
+ * place as a finding card with its thread. In a pull request review the
+ * reviewer picks the lane as they add it: Post to PR (the default button)
+ * or Fix in Session. Cancel and Escape close it; Ctrl+Enter or Cmd+Enter
+ * submits in the default button's lane.
  *
  * <p>The composer stores nothing itself: {@link Actions#submit} does, off
  * the EDT. The click shows "Saving…" and turns the controls off at once; a
@@ -57,6 +59,8 @@ final class ReviewCommentComposer extends JPanel {
     static final String SEVERITY = "Severity:";
     static final String HINT = "What should change?";
     static final String ADD = "Add Comment";
+    static final String POST = "Post to PR";
+    static final String FIX = "Fix in Session";
     static final String SAVING = "Saving…";
     static final String CANCEL = "Cancel";
     /** The bubble's widest, in unscaled px: a comfortable box to type in, not the whole editor's width. */
@@ -66,10 +70,11 @@ final class ReviewCommentComposer extends JPanel {
     interface Actions {
         /**
          * Stores {@code text} (never blank) at the composer's range with
-         * {@code severity}; completes with the refusal to show, empty when
+         * {@code severity}, for the pull request when {@code toPr} and for the
+         * session otherwise; completes with the refusal to show, empty when
          * the comment is stored.
          */
-        CompletableFuture<Optional<String>> submit(String text, Severity severity);
+        CompletableFuture<Optional<String>> submit(String text, Severity severity, boolean toPr);
 
         /** The composer is done (stored or cancelled): take it out of the diff. EDT. */
         void close();
@@ -77,7 +82,11 @@ final class ReviewCommentComposer extends JPanel {
 
     private final Actions actions;
     final JBTextArea text = new JBTextArea(4, 20);
+    /** The default button: Add Comment, or Post to PR in a pull request review. */
     final JButton add = new JButton(ADD);
+    /** Fix in Session, shown in a pull request review only. */
+    final JButton fix = new JButton(FIX);
+    private final boolean pullRequestReview;
     final JButton cancel = new JButton(CANCEL);
     final JBLabel notice = new JBLabel();
     /** A comment's severity, one chip each; Question until the reviewer picks another. */
@@ -85,10 +94,12 @@ final class ReviewCommentComposer extends JPanel {
     private boolean saving;
     private boolean closed;
 
-    ReviewCommentComposer(DiffSelection.Range range, Actions actions) {
+    /** {@code pullRequestReview}: the review has a pull request to post to, so the reviewer picks the lane. */
+    ReviewCommentComposer(DiffSelection.Range range, boolean pullRequestReview, Actions actions) {
         super(new BorderLayout());
         Objects.requireNonNull(range, "range");
         this.actions = Objects.requireNonNull(actions, "actions");
+        this.pullRequestReview = pullRequestReview;
         setOpaque(false);
 
         JPanel labels = new JPanel(new VerticalLayout(JBUI.scale(ReviewTypography.S)));
@@ -123,14 +134,22 @@ final class ReviewCommentComposer extends JPanel {
                 JBUI.Borders.customLine(JBColor.namedColor("Component.borderColor", JBColor.border()), 1)));
 
         add.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true);
-        add.setToolTipText("Store the comment on these lines (Ctrl+Enter)");
-        add.addActionListener(e -> submit());
+        add.setText(addLabel());
+        add.setToolTipText(pullRequestReview
+                ? "Post the comment on the pull request when the review is submitted (Ctrl+Enter or Cmd+Enter)"
+                : "Store the comment on these lines for the session (Ctrl+Enter or Cmd+Enter)");
+        add.addActionListener(e -> submit(pullRequestReview));
+        fix.setToolTipText("Hand the comment to the session with the next decisions hand-off;"
+                + " it is not posted to the pull request");
+        fix.addActionListener(e -> submit(false));
+        fix.setVisible(pullRequestReview);
         cancel.addActionListener(e -> close());
         ReviewTypography.apply(notice, ReviewTypography.Role.META);
         notice.setVisible(false);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(ReviewTypography.M), 0));
         buttons.setOpaque(false);
         buttons.add(cancel);
+        buttons.add(fix);
         buttons.add(add);
         JPanel south = new JPanel(new BorderLayout(JBUI.scale(ReviewTypography.M), 0));
         south.setOpaque(false);
@@ -161,9 +180,9 @@ final class ReviewCommentComposer extends JPanel {
 
         bind(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "drydock.review.composer.cancel", this::close);
         bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), "drydock.review.composer.add",
-                this::submit);
+                () -> submit(pullRequestReview));
         bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.META_DOWN_MASK), "drydock.review.composer.add",
-                this::submit);
+                () -> submit(pullRequestReview));
     }
 
     private void bind(KeyStroke key, String name, Runnable run) {
@@ -233,19 +252,24 @@ final class ReviewCommentComposer extends JPanel {
         text.requestFocusInWindow();
     }
 
-    private void submit() {
+    /** The default button's label: Post to PR in a pull request review, Add Comment otherwise. */
+    private String addLabel() {
+        return pullRequestReview ? POST : ADD;
+    }
+
+    private void submit(boolean toPr) {
         String written = text.getText().strip();
         if (saving || closed || written.isEmpty()) {
             return;
         }
-        setSaving(true);
+        setSaving(true, toPr || !pullRequestReview ? add : fix);
         notice.setVisible(false);
         CompletableFuture<Optional<String>> stored;
         try {
-            stored = actions.submit(written, chosenSeverity());
+            stored = actions.submit(written, chosenSeverity(), toPr);
         } catch (RuntimeException e) {
             // Scheduling itself was refused (the executor is gone): no future will ever report it.
-            setSaving(false);
+            setSaving(false, null);
             say("The comment was not saved: " + ReviewTabProvider.rootMessage(e));
             return;
         }
@@ -253,7 +277,7 @@ final class ReviewCommentComposer extends JPanel {
             if (closed) {
                 return;
             }
-            setSaving(false);
+            setSaving(false, null);
             if (error != null) {
                 say("The comment was not saved: " + ReviewTabProvider.rootMessage(error));
             } else if (refusal != null && refusal.isPresent()) {
@@ -264,10 +288,13 @@ final class ReviewCommentComposer extends JPanel {
         }));
     }
 
-    private void setSaving(boolean now) {
+    private void setSaving(boolean now, JButton clicked) {
         saving = now;
-        add.setText(now ? SAVING : ADD);
+        // "Saving…" goes on the button that was clicked; both stay off while it saves.
+        add.setText(now && clicked == add ? SAVING : addLabel());
+        fix.setText(now && clicked == fix ? SAVING : FIX);
         add.setEnabled(!now);
+        fix.setEnabled(!now);
         text.setEnabled(!now);
         severities.values().forEach(chip -> chip.setEnabled(!now));
     }

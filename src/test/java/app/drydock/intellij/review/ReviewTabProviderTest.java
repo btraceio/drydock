@@ -453,7 +453,9 @@ class ReviewTabProviderTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
             @Override public void confirmPost() { }
             @Override public void confirmFix() { }
+            @Override public void post() { }
             @Override public void dismiss() { }
+            @Override public void delete() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
             @Override public void challenge(String text) { }
@@ -480,6 +482,29 @@ class ReviewTabProviderTest {
         assertEquals(Triage.PROPOSED, store.byKey(key).orElseThrow().triage());
         assertFalse(triageCard.isBusy());
         assertTrue(messages.isEmpty(), "no outcome was surfaced along the whole round trip");
+    }
+
+    @Test
+    void anOwnCommentsPostToPrAndDeleteRoundTripThroughTheStoreAndClearTheCard() {
+        ReviewAnnotation own = ReviewAnnotation.human("rs_a", "src/Main.java", "n10", "n10",
+                new ReviewAnnotation.Message("You", NOW, "Rename it")).withPostToPr(false);
+        store.upsert(own);
+        FindingInlayCard card = card(own);
+
+        onEdt(() -> cards.requestPost(own.key(), card));
+        assertTrue(store.byKey(own.key()).orElseThrow().postToPr());
+        assertFalse(card.isBusy());
+        assertTrue(messages.isEmpty(), "a successful lane move needs no message");
+
+        onEdt(() -> cards.delete(own.key(), card));
+        assertTrue(store.byKey(own.key()).isEmpty());
+        assertFalse(card.isBusy());
+        assertTrue(messages.isEmpty(), "a deleted comment needs no message: its card goes");
+
+        onEdt(() -> cards.delete(own.key(), card));
+        assertFalse(card.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.WARNING), notices);
+        assertTrue(messages.get(0).startsWith("This comment was not deleted"), messages.get(0));
     }
 
     @Test
@@ -566,6 +591,23 @@ class ReviewTabProviderTest {
         assertTrue(messages.get(0).endsWith("executor is shut down"), messages.get(0));
         assertEquals(1, store.byKey(finding.key()).orElseThrow().thread().size(),
                 "the comment was not written");
+
+        notices.clear();
+        messages.clear();
+        FindingInlayCard posting = card(finding);
+        onEdt(() -> rejectingCards.requestPost(finding.key(), posting));
+        assertFalse(posting.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.ERROR), notices);
+        assertTrue(messages.get(0).startsWith("Updating the finding failed: "), messages.get(0));
+
+        notices.clear();
+        messages.clear();
+        FindingInlayCard deleting = card(finding);
+        onEdt(() -> rejectingCards.delete(finding.key(), deleting));
+        assertFalse(deleting.isBusy());
+        assertEquals(List.of(ReviewTabProvider.TriageCards.Notice.ERROR), notices);
+        assertTrue(messages.get(0).startsWith("Deleting the comment failed: "), messages.get(0));
+        assertTrue(store.byKey(finding.key()).isPresent(), "nothing was deleted");
     }
 
     /**
@@ -761,7 +803,9 @@ class ReviewTabProviderTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
             @Override public void confirmPost() { }
             @Override public void confirmFix() { }
+            @Override public void post() { }
             @Override public void dismiss() { }
+            @Override public void delete() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
             @Override public void challenge(String text) { }
@@ -839,7 +883,7 @@ class ReviewTabProviderTest {
     }
 
     @Test
-    void aHunkCommentWaitsForThePrInAPullRequestReviewAndGoesToTheSessionInALocalOne() {
+    void aHunkCommentGoesToTheLaneChosenInAPullRequestReviewAndToTheSessionInALocalOne() {
         ReviewScope local = scope(Optional.of(SESSION));
         ReviewScope pr = new ReviewScope("rs_a", ReviewScope.Kind.WORKTREE, Path.of("/repo"),
                 Optional.of(Path.of("/repo/.wt/a")), "base0", "head0",
@@ -847,12 +891,19 @@ class ReviewTabProviderTest {
                 Optional.empty());
         DiffSelection.Range range = new DiffSelection.Range("src/A.java", "n2", "n3", false);
 
-        ReviewAnnotation inPr = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT);
+        ReviewAnnotation inPr = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT, true);
         OutboxModel.Snapshot prLane = OutboxModel.snapshot(List.of(inPr), true, true);
         assertEquals(List.of(inPr), prLane.forPr().stream().map(OutboxModel.Item::finding).toList());
-        assertTrue(prLane.toFix().isEmpty(), "a PR review's comment is not sent to the session");
+        assertTrue(prLane.toFix().isEmpty(), "a comment posted to the PR is not sent to the session");
 
-        ReviewAnnotation inLocal = ReviewTabProvider.humanComment(local, range, "Rename it", Severity.QUESTION, AT);
+        ReviewAnnotation toFix = ReviewTabProvider.humanComment(pr, range, "Rename it", Severity.QUESTION, AT, false);
+        OutboxModel.Snapshot fixLane = OutboxModel.snapshot(List.of(toFix), true, true);
+        assertEquals(List.of(toFix), fixLane.toFix().stream().map(OutboxModel.Item::finding).toList(),
+                "a PR review's comment can go to the session from the start");
+        assertTrue(fixLane.forPr().isEmpty());
+
+        ReviewAnnotation inLocal = ReviewTabProvider.humanComment(local, range, "Rename it", Severity.QUESTION, AT,
+                true);
         OutboxModel.Snapshot localLane = OutboxModel.snapshot(List.of(inLocal), true, false);
         assertEquals(List.of(inLocal), localLane.toFix().stream().map(OutboxModel.Item::finding).toList());
         assertFalse(inLocal.postToPr());

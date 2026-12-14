@@ -65,7 +65,8 @@ import kotlin.jvm.functions.Function1;
  * isolation so one failing release is logged and never strands the rest;
  * store-driven rebuild bursts coalesce into one pending rebuild; cards are
  * built for every unresolved finding of the decorated file, including
- * CONFIRMED/DISMISSED (Undo stays reachable). No timers; listeners are owned
+ * CONFIRMED/DISMISSED (Undo, or the reviewer's own comment's links, stay
+ * reachable). No timers; listeners are owned
  * by the viewer they watch.
  */
 public final class ReviewDiffInlays {
@@ -169,6 +170,12 @@ public final class ReviewDiffInlays {
 
         /** Challenge: {@code text} is appended to the thread and the session is asked to answer it. */
         void challenge(ReviewAnnotation.Key key, FindingInlayCard card, String text);
+
+        /** Post to PR (the reviewer's own comment): confirmed for the pull request, whatever its lane. */
+        void requestPost(ReviewAnnotation.Key key, FindingInlayCard card);
+
+        /** Delete (the reviewer's own comment): removed from the store. */
+        void delete(ReviewAnnotation.Key key, FindingInlayCard card);
     }
 
     /**
@@ -246,7 +253,9 @@ public final class ReviewDiffInlays {
             FindingInlayCard.Callbacks callbacks = new FindingInlayCard.Callbacks() {
                 @Override public void confirmPost() { actions.confirm(key, card[0]); }
                 @Override public void confirmFix() { actions.requestFix(key, card[0]); }
+                @Override public void post() { actions.requestPost(key, card[0]); }
                 @Override public void dismiss() { actions.dismiss(key, card[0]); }
+                @Override public void delete() { actions.delete(key, card[0]); }
                 @Override public void undo() { actions.undo(key, card[0]); }
                 @Override public void comment(String text) { actions.comment(key, card[0], text); }
                 @Override public void challenge(String text) { actions.challenge(key, card[0], text); }
@@ -451,7 +460,7 @@ public final class ReviewDiffInlays {
         Set<String> redrawn = new HashSet<>(); // "side:line" slots where a card changed
         for (ReviewAnnotation finding : current.findings()) {
             if (finding.resolved() || !finding.file().equals(current.path())) {
-                continue; // every unresolved finding of this file, any triage (Undo stays reachable)
+                continue; // every unresolved finding of this file, any triage (its card's links stay reachable)
             }
             ReviewFindingPlacement.Placement placement = ReviewFindingPlacement.placement(
                     finding.startKey(), current.rowKeys(), current.firstHunkFallback());

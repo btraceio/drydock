@@ -184,6 +184,77 @@ class ReviewTriageActionsTest {
         assertFalse(confirmed.postToPr(), "only the transition into CONFIRMED promotes");
     }
 
+    private static ReviewAnnotation ownComment(String id, boolean postToPr) {
+        return ReviewAnnotation.human("rs_a", "src/Main.java", "n10", "n12",
+                new ReviewAnnotation.Message("You", AT, "rename it")).withPostToPr(postToPr);
+    }
+
+    @Test
+    void requestPostMovesAConfirmedCommentFromTheSessionLaneToThePullRequest() {
+        ReviewAnnotation comment = ownComment("c1", false);
+        store.upsert(comment);
+
+        ReviewAnnotation moved = await(actions.requestPost(comment.key())).orElseThrow();
+
+        assertEquals(Triage.CONFIRMED, moved.triage());
+        assertTrue(moved.postToPr(), "unlike confirm, an already-confirmed comment changes lane");
+        assertTrue(store.byKey(comment.key()).orElseThrow().postToPr());
+    }
+
+    @Test
+    void requestPostLeavesACommentTheSessionAlreadyReceived() {
+        ReviewAnnotation sent = ownComment("c1", false).withStatus(AnnotationStatus.SENT);
+        store.upsert(sent);
+
+        assertFalse(await(actions.requestPost(sent.key())).orElseThrow().postToPr());
+    }
+
+    /**
+     * Posting marks a comment SENT with postToPr cleared (PrSubmission.recordPosted) and the
+     * agent's review_resolve marks it ADDRESSED: neither may be posted again or deleted.
+     */
+    @Test
+    void aCommentThatLeftIsNeitherPostedAgainNorDeleted() {
+        ReviewAnnotation posted = ownComment("c1", false).withStatus(AnnotationStatus.SENT);
+        ReviewAnnotation addressed = ownComment("c2", false).withStatus(AnnotationStatus.ADDRESSED);
+        store.upsert(posted);
+        store.upsert(addressed);
+
+        assertFalse(await(actions.requestPost(addressed.key())).orElseThrow().postToPr(),
+                "an addressed comment is not queued for a second post");
+        assertTrue(await(actions.delete(posted.key())).isEmpty());
+        assertTrue(await(actions.delete(addressed.key())).isEmpty());
+        assertTrue(store.byKey(posted.key()).isPresent() && store.byKey(addressed.key()).isPresent());
+    }
+
+    @Test
+    void requestPostLeavesACommentGitHubAlreadyHolds() {
+        ReviewAnnotation onGitHub = ownComment("c1", false)
+                .withGithub(new ReviewAnnotation.GitHubComment(7, "https://example.test/c/7", false));
+        store.upsert(onGitHub);
+
+        assertFalse(await(actions.requestPost(onGitHub.key())).orElseThrow().postToPr());
+    }
+
+    @Test
+    void deleteRemovesOnlyTheReviewersOwnUnpostedComment() {
+        ReviewAnnotation own = ownComment("c1", true);
+        ReviewAnnotation posted = ownComment("c2", true)
+                .withGithub(new ReviewAnnotation.GitHubComment(7, "https://example.test/c/7", false));
+        ReviewAnnotation agents = finding("f1", Triage.PROPOSED, false);
+        store.upsert(own);
+        store.upsert(posted);
+        store.upsert(agents);
+
+        assertEquals(Optional.of(own), await(actions.delete(own.key())));
+        assertTrue(store.byKey(own.key()).isEmpty());
+        assertTrue(await(actions.delete(posted.key())).isEmpty(), "a posted comment lives on the pull request");
+        assertTrue(store.byKey(posted.key()).isPresent());
+        assertTrue(await(actions.delete(agents.key())).isEmpty(), "an agent's finding is triaged, not deleted");
+        assertTrue(store.byKey(agents.key()).isPresent());
+        assertTrue(await(actions.delete(own.key())).isEmpty(), "a second delete finds nothing");
+    }
+
     @Test
     void dismissKeepsEveryUnrelatedField() {
         ReviewAnnotation original = finding("f1", Triage.PROPOSED, true);

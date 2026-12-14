@@ -3,6 +3,7 @@ package app.drydock.intellij.review;
 import app.drydock.git.UnifiedDiff;
 import app.drydock.git.UnifiedDiff.Line;
 import app.drydock.intellij.review.workbench.model.FlowModel;
+import app.drydock.intellij.review.workbench.model.OutboxModel;
 import app.drydock.intellij.review.workbench.model.SectionsModel;
 import app.drydock.intellij.review.workbench.model.WorkbenchState;
 import app.drydock.review.DiffSelection;
@@ -330,6 +331,63 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         }
     }
 
+    /**
+     * In a pull request review the composer offers both lanes; the lane each button sends is the one
+     * its label names, read when the composer opened, even after the state stops being a PR review.
+     */
+    public void testThePullRequestComposersButtonsSendTheLaneTheyName() {
+        ReviewWorkbenchFlow flow = flow();
+        WorkbenchState pr = state().withOutbox(OutboxModel.snapshot(List.of(), true, true));
+        flow.render(pr);
+        List<Boolean> lanes = new ArrayList<>();
+        CompletableFuture<Optional<String>> stored = new CompletableFuture<>();
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                new ReviewWorkbenchFlowViewActions(new ArrayList<>(), new CompletableFuture<>()) {
+                    @Override
+                    public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text,
+                                                                       boolean toPr) {
+                        lanes.add(toPr);
+                        return stored;
+                    }
+                });
+        try {
+            view.openComposer();
+            assertEquals(ReviewWorkbenchFlowView.POST_AND_NEXT, view.addAndNext.getText());
+            assertTrue(view.fixAndNext.isVisible());
+
+            flow.render(state()); // no longer a PR review while the composer is open
+            view.draft.setText("Rename it");
+            view.fixAndNext.doClick();
+            assertEquals(List.of(false), lanes);
+            assertEquals(ReviewWorkbenchFlowView.SAVING, view.fixAndNext.getText());
+            assertEquals(ReviewWorkbenchFlowView.POST_AND_NEXT, view.addAndNext.getText());
+            view.addAndNext.doClick();
+            assertEquals("a running save is not started twice", 1, lanes.size());
+
+            stored.complete(Optional.of("refused, so the composer stays open"));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEquals(ReviewWorkbenchFlowView.FIX_AND_NEXT, view.fixAndNext.getText());
+            view.addAndNext.doClick();
+            assertEquals("the default button still posts, as its label says", List.of(false, true), lanes);
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
+    public void testALocalReviewsComposerHasOneButtonForTheSession() {
+        ReviewWorkbenchFlow flow = flow();
+        flow.render(state());
+        ReviewWorkbenchFlowView view = new ReviewWorkbenchFlowView(getProject(), flow,
+                new ReviewWorkbenchFlowViewActions(new ArrayList<>(), new CompletableFuture<>()));
+        try {
+            view.openComposer();
+            assertEquals(ReviewWorkbenchFlowView.ADD_AND_NEXT, view.addAndNext.getText());
+            assertFalse(view.fixAndNext.isVisible());
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
     public void testAnApprovalTheNextStateDoesNotShowIsReportedWithWhatToDo() {
         ReviewWorkbenchFlow flow = flow();
         flow.render(state());
@@ -376,7 +434,7 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
     }
 
     /** Flow centre actions that record approvals and complete them with {@code written}. */
-    private static final class ReviewWorkbenchFlowViewActions implements ReviewWorkbenchFlowView.Actions {
+    private static class ReviewWorkbenchFlowViewActions implements ReviewWorkbenchFlowView.Actions {
         private final List<List<String>> asked;
         private final CompletableFuture<Optional<String>> written;
 
@@ -398,7 +456,7 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
         }
 
         @Override
-        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
+        public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
 
@@ -476,8 +534,8 @@ public class ReviewWorkbenchFlowPlatformTest extends BasePlatformTestCase {
             }
 
             @Override
-            public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text) {
-                return ReviewWorkbenchEditorPlatformTest.NO_ACTIONS.comment(hunk, text);
+            public CompletableFuture<Optional<String>> comment(FlowModel.Hunk hunk, String text, boolean toPr) {
+                return ReviewWorkbenchEditorPlatformTest.NO_ACTIONS.comment(hunk, text, toPr);
             }
 
             @Override
