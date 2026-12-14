@@ -453,7 +453,9 @@ class ReviewTabProviderTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
             @Override public void confirmPost() { }
             @Override public void confirmFix() { }
+            @Override public void post() { }
             @Override public void dismiss() { }
+            @Override public void delete() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
             @Override public void challenge(String text) { }
@@ -761,7 +763,9 @@ class ReviewTabProviderTest {
                 Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
             @Override public void confirmPost() { }
             @Override public void confirmFix() { }
+            @Override public void post() { }
             @Override public void dismiss() { }
+            @Override public void delete() { }
             @Override public void undo() { }
             @Override public void comment(String text) { }
             @Override public void challenge(String text) { }

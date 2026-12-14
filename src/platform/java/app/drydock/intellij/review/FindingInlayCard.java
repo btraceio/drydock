@@ -65,7 +65,10 @@ import java.util.Optional;
  * only: the finding goes into the posted review) and Confirm Fix (the
  * session fixes it) — with Won't fix and Challenge; CONFIRMED and DISMISSED
  * keep the card, carry their state as a tag and expose Undo, and a SENT
- * finding says so instead of pretending a reply.
+ * finding says so instead of pretending a reply. The reviewer's own comment
+ * is not a finding to triage: it offers the lane it is not in yet (Fix in
+ * Session, or Post to PR in a pull request review) and Delete, and no reply
+ * box; once it is on the pull request it offers nothing.
  *
  * <p>Every piece is the platform's: {@link CodeReviewChatItemUIUtil} lays
  * out each item exactly as the bundled GitHub plugin lays out an inline
@@ -106,7 +109,13 @@ public final class FindingInlayCard extends JPanel {
         /** Confirm Fix: confirmed for the session to fix, not for the pull request. */
         void confirmFix();
 
+        /** Post to PR (the reviewer's own comment): confirmed into the review's submission, whatever its lane. */
+        void post();
+
         void dismiss();
+
+        /** Delete (the reviewer's own comment, not yet on the pull request): it leaves the store. */
+        void delete();
 
         void undo();
 
@@ -117,13 +126,16 @@ public final class FindingInlayCard extends JPanel {
     }
 
     /** The links a card offers. */
-    enum Action { CONFIRM_POST, CONFIRM_FIX, DISMISS, UNDO, CHALLENGE }
+    enum Action { CONFIRM_POST, CONFIRM_FIX, DISMISS, UNDO, CHALLENGE, MOVE_TO_POST, MOVE_TO_FIX, DELETE }
 
     static final String CONFIRM_POST = "Confirm Post";
     static final String CONFIRM_FIX = "Confirm Fix";
     static final String DISMISS = "Won't fix";
     static final String CHALLENGE = "Challenge";
     static final String UNDO = "Undo";
+    static final String MOVE_TO_POST = "Post to PR";
+    static final String MOVE_TO_FIX = "Fix in Session";
+    static final String DELETE = "Delete";
     /** The state tags of a confirmed finding: which of the two lanes it waits in. */
     static final String TO_POST_TAG = "To post";
     static final String TO_FIX_TAG = "To fix";
@@ -133,15 +145,52 @@ public final class FindingInlayCard extends JPanel {
     /**
      * The links a card shows (pure). A proposed finding offers Confirm Fix,
      * Won't fix and Challenge, and in a pull request review Confirm Post
-     * first; a decided one offers Undo.
+     * first; a decided one offers Undo. The reviewer's own comment is
+     * {@linkplain #ownActions handled apart}.
      */
     static List<Action> actionsFor(ReviewAnnotation finding, boolean pullRequestReview) {
+        if (isOwn(finding)) {
+            return ownActions(finding, pullRequestReview);
+        }
         if (finding.triage() != Triage.PROPOSED) {
             return List.of(Action.UNDO);
         }
         return pullRequestReview
                 ? List.of(Action.CONFIRM_POST, Action.CONFIRM_FIX, Action.DISMISS, Action.CHALLENGE)
                 : List.of(Action.CONFIRM_FIX, Action.DISMISS, Action.CHALLENGE);
+    }
+
+    /**
+     * The reviewer's own comment's links (pure). It is born confirmed in its
+     * lane, so it offers the other lane: Fix in Session for one waiting to be
+     * posted, Post to PR for one waiting for the session (a pull request
+     * review only), and both for one left proposed or dismissed by an earlier
+     * Undo. A comment the session already received offers no lane. Delete is
+     * offered until the comment is on the pull request; after that, nothing.
+     */
+    private static List<Action> ownActions(ReviewAnnotation finding, boolean pullRequestReview) {
+        if (finding.github().isPresent()) {
+            return List.of();
+        }
+        List<Action> links = new ArrayList<>();
+        if (finding.status() != AnnotationStatus.SENT) {
+            boolean confirmed = finding.triage() == Triage.CONFIRMED;
+            boolean toPost = confirmed && pullRequestReview && finding.postToPr();
+            boolean toFix = confirmed && !toPost;
+            if (pullRequestReview && !toPost) {
+                links.add(Action.MOVE_TO_POST);
+            }
+            if (!toFix) {
+                links.add(Action.MOVE_TO_FIX);
+            }
+        }
+        links.add(Action.DELETE);
+        return links;
+    }
+
+    /** Whether {@code finding} is the reviewer's own comment: authored by "You" (the store's convention). */
+    static boolean isOwn(ReviewAnnotation finding) {
+        return HUMAN_AUTHOR.equals(finding.author());
     }
 
     private static final String PROGRESS_TEXT = "Working…";
@@ -599,8 +648,15 @@ public final class FindingInlayCard extends JPanel {
                         + " agent as a decision with the next hand-off, and left out of the review submission.");
                 case UNDO -> link(UNDO, callbacks::undo, "Back to proposed.");
                 case CHALLENGE -> challengeLink();
+                case MOVE_TO_POST -> link(MOVE_TO_POST, callbacks::post, "Post this comment on the pull request"
+                        + " when the review is submitted, instead of handing it to the session.");
+                case MOVE_TO_FIX -> link(MOVE_TO_FIX, callbacks::confirmFix, "Hand this comment to the session"
+                        + " with the next decisions hand-off. It is not posted to a pull request.");
+                case DELETE -> link(DELETE, callbacks::delete, "Delete this comment. It was not posted.");
             });
         }
+        // A reply box under the reviewer's own words only invites talking to oneself.
+        comment.setVisible(!isOwn(finding));
         ReviewTypography.apply(progress, ReviewTypography.Role.META);
         actions.add(progress);
         setControlsEnabled(!busy && !disposed);

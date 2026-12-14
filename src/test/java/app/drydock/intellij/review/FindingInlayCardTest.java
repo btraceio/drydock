@@ -119,7 +119,9 @@ class FindingInlayCardTest {
 
         @Override public void confirmPost() { record("confirmPost"); }
         @Override public void confirmFix() { record("confirmFix"); }
+        @Override public void post() { record("post"); }
         @Override public void dismiss() { record("dismiss"); }
+        @Override public void delete() { record("delete"); }
         @Override public void undo() { record("undo"); }
         @Override public void comment(String text) { record("comment:" + text); }
         @Override public void challenge(String text) { record("challenge:" + text); }
@@ -152,6 +154,49 @@ class FindingInlayCardTest {
                 FindingInlayCard.actionsFor(proposed, true), "a pull request review can post it or have it fixed");
         assertEquals(List.of(FindingInlayCard.Action.UNDO), FindingInlayCard.actionsFor(decided, false));
         assertEquals(List.of(FindingInlayCard.Action.UNDO), FindingInlayCard.actionsFor(decided, true));
+    }
+
+    private static ReviewAnnotation ownComment(Triage triage, boolean postToPr) {
+        return ReviewAnnotation.human("s1", "src/A.java", "n3", "n3",
+                new ReviewAnnotation.Message("You", NOW, "Rename it")).withPostToPr(postToPr).withTriage(triage);
+    }
+
+    @Test
+    void theReviewersOwnCommentOffersTheOtherLaneAndDelete() {
+        assertEquals(List.of(FindingInlayCard.Action.MOVE_TO_FIX, FindingInlayCard.Action.DELETE),
+                FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, true), true), "waiting to be posted");
+        assertEquals(List.of(FindingInlayCard.Action.MOVE_TO_POST, FindingInlayCard.Action.DELETE),
+                FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false), true), "waiting for the session");
+        assertEquals(List.of(FindingInlayCard.Action.DELETE),
+                FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false), false),
+                "a local review has only the session lane");
+        assertEquals(List.of(FindingInlayCard.Action.MOVE_TO_POST, FindingInlayCard.Action.MOVE_TO_FIX,
+                        FindingInlayCard.Action.DELETE),
+                FindingInlayCard.actionsFor(ownComment(Triage.PROPOSED, true), true), "left proposed by an Undo");
+        assertEquals(List.of(FindingInlayCard.Action.DELETE),
+                FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, false)
+                        .withStatus(AnnotationStatus.SENT), true), "the session already has it");
+        assertEquals(List.of(), FindingInlayCard.actionsFor(ownComment(Triage.CONFIRMED, true)
+                .withGithub(new ReviewAnnotation.GitHubComment(7, "https://example.test/c/7", false)), true),
+                "a posted comment lives on the pull request");
+    }
+
+    @Test
+    void theReviewersOwnCommentHasNoReplyBoxAndItsLinksCallTheOwner() {
+        Recording owner = new Recording();
+        FindingInlayCard card = prCard(ownComment(Triage.CONFIRMED, true), owner);
+
+        onEdt(() -> {
+            assertEquals(List.of("Fix in Session", "Delete"), buttonTexts(card));
+            assertFalse(commentField(card).isVisible());
+            button(card, "Fix in Session").doClick();
+        });
+        onEdt(card::complete);
+        onEdt(() -> button(card, "Delete").doClick());
+        onEdt(card::complete);
+        onEdt(() -> card.update(ownComment(Triage.CONFIRMED, false)));
+        onEdt(() -> button(card, "Post to PR").doClick());
+        assertEquals(List.of("confirmFix", "delete", "post"), owner.calls);
     }
 
     @Test

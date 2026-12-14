@@ -1249,6 +1249,7 @@ final class ReviewTabProvider {
         private static final String UPDATING_FAILED = "Updating the finding failed: ";
         private static final String COMMENT_FAILED = "Saving the comment failed: ";
         private static final String CHALLENGE_FAILED = "Asking the agent failed: ";
+        private static final String DELETE_FAILED = "Deleting the comment failed: ";
 
         TriageCards(Supplier<ReviewTriageActions> triage, Supplier<ReviewScope> scope,
                     Supplier<AnnotationStore> store, Surface surface) {
@@ -1311,6 +1312,40 @@ final class ReviewTabProvider {
             }
             schedule(card, UPDATING_FAILED, () -> actions.requestFix(key),
                     (updated, error) -> reportTriage(card, updated, error));
+        }
+
+        @Override
+        public void requestPost(ReviewAnnotation.Key key, FindingInlayCard card) {
+            ReviewTriageActions actions = triage.get();
+            if (actions == null) {
+                onEdt(card::complete);
+                return;
+            }
+            schedule(card, UPDATING_FAILED, () -> actions.requestPost(key),
+                    (updated, error) -> reportTriage(card, updated, error));
+        }
+
+        /**
+         * A deleted comment needs no message: the store change drops its
+         * card. A comment that was not deleted -- gone already, or posted to
+         * the pull request since the card was drawn -- is said.
+         */
+        @Override
+        public void delete(ReviewAnnotation.Key key, FindingInlayCard card) {
+            ReviewTriageActions actions = triage.get();
+            if (actions == null) {
+                onEdt(card::complete);
+                return;
+            }
+            schedule(card, DELETE_FAILED, () -> actions.delete(key), (removed, error) -> {
+                card.complete();
+                if (error != null) {
+                    surface.show(Notice.ERROR, DELETE_FAILED + rootMessage(error));
+                } else if (removed.isEmpty()) {
+                    surface.show(Notice.WARNING, "This comment was not deleted: it no longer exists,"
+                            + " or it is on the pull request.");
+                }
+            });
         }
 
         /**

@@ -251,7 +251,9 @@ class ReviewDiffInlaysTest {
                     Clock.fixed(NOW, ZoneOffset.UTC), new FindingInlayCard.Callbacks() {
                         @Override public void confirmPost() { }
                         @Override public void confirmFix() { }
+                        @Override public void post() { }
                         @Override public void dismiss() { }
+                        @Override public void delete() { }
                         @Override public void undo() { }
                         @Override public void comment(String text) { }
                         @Override public void challenge(String text) { }
@@ -952,6 +954,14 @@ class ReviewDiffInlaysTest {
 
         @Override
         public void comment(ReviewAnnotation.Key key, FindingInlayCard card, String text) {
+        }
+
+        @Override
+        public void requestPost(ReviewAnnotation.Key key, FindingInlayCard card) {
+        }
+
+        @Override
+        public void delete(ReviewAnnotation.Key key, FindingInlayCard card) {
         }
     }
 

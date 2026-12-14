@@ -82,6 +82,44 @@ public final class ReviewTriageActions {
     }
 
     /**
+     * Post to PR for the reviewer's own comment: triage CONFIRMED with
+     * {@code postToPr} true, whatever it was -- unlike {@link #confirm}, which
+     * never moves an already-confirmed finding's lane. A comment the session
+     * already received, or one already on the pull request, is left as it is
+     * ({@link #postedLane}).
+     */
+    public CompletableFuture<Optional<ReviewAnnotation>> requestPost(ReviewAnnotation.Key key) {
+        Objects.requireNonNull(key, "key");
+        return onExecutor(() -> store.mutate(key, ReviewTriageActions::postedLane));
+    }
+
+    /** {@code current} confirmed for the pull request, unless it already left for the session or the PR (pure). */
+    static ReviewAnnotation postedLane(ReviewAnnotation current) {
+        return current.status() == AnnotationStatus.SENT || current.github().isPresent()
+                ? current : current.withTriage(Triage.CONFIRMED).withPostToPr(true);
+    }
+
+    /**
+     * Deletes the reviewer's own comment: removed from the store when it is
+     * authored by "You" and not on the pull request ({@link #deletable}). The
+     * future's value is the removed comment; empty when no finding lives under
+     * {@code key} or it may not be deleted, and the store is left untouched.
+     */
+    public CompletableFuture<Optional<ReviewAnnotation>> delete(ReviewAnnotation.Key key) {
+        Objects.requireNonNull(key, "key");
+        return onExecutor(() -> {
+            Optional<ReviewAnnotation> current = store.byKey(key).filter(ReviewTriageActions::deletable);
+            current.ifPresent(found -> store.remove(key));
+            return current;
+        });
+    }
+
+    /** Whether {@code finding} may be deleted: the reviewer's own comment, not posted to the pull request (pure). */
+    static boolean deletable(ReviewAnnotation finding) {
+        return "You".equals(finding.author()) && finding.github().isEmpty();
+    }
+
+    /**
      * Moves an Outbox item to one lane of a pull request review: {@code
      * postToPr} set to {@code toPr} -- the pull request when true, the session
      * when false. Unlike {@link #confirm}, an already-confirmed finding moves:

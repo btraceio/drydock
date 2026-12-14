@@ -169,6 +169,12 @@ public final class ReviewDiffInlays {
 
         /** Challenge: {@code text} is appended to the thread and the session is asked to answer it. */
         void challenge(ReviewAnnotation.Key key, FindingInlayCard card, String text);
+
+        /** Post to PR (the reviewer's own comment): confirmed for the pull request, whatever its lane. */
+        void requestPost(ReviewAnnotation.Key key, FindingInlayCard card);
+
+        /** Delete (the reviewer's own comment): removed from the store. */
+        void delete(ReviewAnnotation.Key key, FindingInlayCard card);
     }
 
     /**
@@ -246,7 +252,9 @@ public final class ReviewDiffInlays {
             FindingInlayCard.Callbacks callbacks = new FindingInlayCard.Callbacks() {
                 @Override public void confirmPost() { actions.confirm(key, card[0]); }
                 @Override public void confirmFix() { actions.requestFix(key, card[0]); }
+                @Override public void post() { actions.requestPost(key, card[0]); }
                 @Override public void dismiss() { actions.dismiss(key, card[0]); }
+                @Override public void delete() { actions.delete(key, card[0]); }
                 @Override public void undo() { actions.undo(key, card[0]); }
                 @Override public void comment(String text) { actions.comment(key, card[0], text); }
                 @Override public void challenge(String text) { actions.challenge(key, card[0], text); }
