@@ -132,6 +132,7 @@ final class TaskMenu {
         SHOW_PULL_REQUEST,
         /** Reveal and select the session a row belongs to; only when the tree shows it. */
         SHOW_SESSION,
+        TEND_TO_ISSUE,
         IMPLEMENT,
         TRIAGE,
         /** Batch-triage every untriaged issue of the section; only an Issues node offers it. */
@@ -277,13 +278,13 @@ final class TaskMenu {
             // An issue: the work on it, then where it leads (its task, its
             // page), then the project's settings, apart from the row's own.
             case IssueRow ignored -> nonEmpty(List.of(
-                    List.of(Item.IMPLEMENT, Item.TRIAGE),
+                    List.of(Item.TEND_TO_ISSUE, Item.IMPLEMENT, Item.TRIAGE),
                     section(facts.showTask() != null ? Item.SHOW_TASK : null,
                             facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null,
                             urlOf(node).isPresent() ? Item.OPEN_IN_GITHUB : null),
                     List.of(Item.REPOSITORY_SETTINGS)));
             case JiraIssueRow ignored -> nonEmpty(List.of(
-                    List.of(Item.IMPLEMENT, Item.TRIAGE),
+                    List.of(Item.TEND_TO_ISSUE, Item.IMPLEMENT, Item.TRIAGE),
                     section(facts.showTask() != null ? Item.SHOW_TASK : null,
                             facts.mirroredTask() ? Item.OPEN_MIRRORED_TASK : null,
                             Item.OPEN_IN_JIRA),

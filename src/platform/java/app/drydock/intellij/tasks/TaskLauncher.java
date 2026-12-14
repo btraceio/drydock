@@ -843,6 +843,11 @@ public final class TaskLauncher {
         open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.mainCheckout());
     }
 
+    /** Opens a writable new-worktree task prefilled to tend to a GitHub issue. */
+    static void tend(Project from, Path mainRoot, OpenIssue issue) {
+        open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.tend(issue));
+    }
+
     /** Opens a writable new-worktree task prefilled from a GitHub issue. */
     static void implement(Project from, Path mainRoot, OpenIssue issue) {
         open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.implement(issue));
@@ -851,6 +856,11 @@ public final class TaskLauncher {
     /** Opens a main-checkout task prefilled to validate and prioritize a GitHub issue. */
     static void triage(Project from, Path mainRoot, OpenIssue issue) {
         open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.triage(issue));
+    }
+
+    /** Opens a writable new-worktree task prefilled to tend to a Jira issue. */
+    static void tend(Project from, Path mainRoot, JiraIssue issue) {
+        open(from, Optional.of(mainRoot), Optional.empty(), NewTaskPreset.tend(issue));
     }
 
     /** Opens a writable new-worktree task prefilled from a Jira issue. */

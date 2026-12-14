@@ -81,7 +81,7 @@ static Set<TaskMenu.Item> panelMenuItems() {
             TaskMenu.Item.SHOW_TASK, TaskMenu.Item.SHOW_PULL_REQUEST, TaskMenu.Item.SHOW_SESSION,
             TaskMenu.Item.OPEN_IN_WORKBENCH, TaskMenu.Item.RESOLVE_CONFLICTS,
             TaskMenu.Item.QUICK_REVIEW, TaskMenu.Item.REVIEW, TaskMenu.Item.REVIEW_IN_SPHINX,
-            TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE, TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG,
+            TaskMenu.Item.TEND_TO_ISSUE, TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE, TaskMenu.Item.PROCESS_BACKLOG, TaskMenu.Item.CANCEL_BACKLOG,
             TaskMenu.Item.REPOSITORY_SETTINGS,
             TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP,
             TaskMenu.Item.ADD_PR_GROUP, TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP,

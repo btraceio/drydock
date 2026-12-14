@@ -441,22 +441,22 @@ class TaskMenuTest {
     }
 
     @Test
-    void issueRowOffersImplementTriageThenGitHubSettings() {
+    void issueRowOffersTendImplementTriageThenGitHubSettings() {
         assertEquals(List.of(
-                List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
+                List.of(TaskMenu.Item.TEND_TO_ISSUE, TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
                 List.of(TaskMenu.Item.OPEN_IN_GITHUB),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 sectionsOf(issue(Optional.of("https://github.com/DataDog/profiling-backend/issues/42"))));
         assertEquals(List.of(
-                List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
+                List.of(TaskMenu.Item.TEND_TO_ISSUE, TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 sectionsOf(issue(Optional.empty())));
     }
 
     @Test
-    void jiraRowOffersImplementTriageThenOpenInJiraAndSettings() {
+    void jiraRowOffersTendImplementTriageThenOpenInJiraAndSettings() {
         assertEquals(List.of(
-                List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
+                List.of(TaskMenu.Item.TEND_TO_ISSUE, TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
                 List.of(TaskMenu.Item.OPEN_IN_JIRA),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 sectionsOf(jiraIssue()));
@@ -637,7 +637,7 @@ class TaskMenuTest {
     void aMirroredIssueOffersItsTaskFirstAndAPlainOneDoesNot() {
         TaskMenu.MenuFacts mirrored = new TaskMenu.MenuFacts(false, false, true);
         assertEquals(List.of(
-                List.of(TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
+                List.of(TaskMenu.Item.TEND_TO_ISSUE, TaskMenu.Item.IMPLEMENT, TaskMenu.Item.TRIAGE),
                 List.of(TaskMenu.Item.OPEN_MIRRORED_TASK, TaskMenu.Item.OPEN_IN_JIRA),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS)),
                 TaskMenu.sections(jiraIssue(), List.of(jiraIssue()), mirrored));

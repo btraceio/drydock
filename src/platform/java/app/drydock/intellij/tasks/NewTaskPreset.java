@@ -359,6 +359,40 @@ public record NewTaskPreset(String name, Optional<String> instructions, Optional
                 Optional.empty(), Optional.empty(), Optional.of(WorkflowTarget.ISSUE_TRIAGE));
     }
 
+    private static final String TEND_STEPS = """
+            Tend to this issue through collaborative discussion and analysis:
+            1. Pull the issue description, comments, and relevant repository context into your working context.
+            2. Review the requirements and acceptance criteria against the current codebase state.
+            3. Identify what is still unclear, ambiguous, or missing.
+            4. Initiate a discussion and brainstorming process with the operator to explore viable approaches, resolve ambiguities, and fill in the missing gaps before writing code.
+            """;
+
+    static String tendIdentity(OpenIssue issue) {
+        String identity = "Tend to GitHub issue #" + issue.number() + ": " + issue.title();
+        return issue.url().map(url -> identity + "\n\n" + url).orElse(identity);
+    }
+
+    static String tendIdentity(JiraIssue issue) {
+        return "Tend to Jira issue " + issue.key() + ": " + issue.summary() + "\n\n" + issue.url();
+    }
+
+    static NewTaskPreset tend(OpenIssue issue) {
+        String reference = "#" + issue.number();
+        String name = "Tend to " + reference + " " + issue.title();
+        return new NewTaskPreset(name, Optional.of(TEND_STEPS.strip()),
+                Optional.of(tendIdentity(issue)), Optional.empty(),
+                Optional.empty(), true, OpenIn.THIS_WINDOW, Optional.of(IMPLEMENT_TIER_ROLES),
+                Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    static NewTaskPreset tend(JiraIssue issue) {
+        String name = "Tend to " + issue.key() + " " + issue.summary();
+        return new NewTaskPreset(name, Optional.of(TEND_STEPS.strip()),
+                Optional.of(tendIdentity(issue)), Optional.empty(),
+                Optional.empty(), true, OpenIn.THIS_WINDOW, Optional.of(IMPLEMENT_TIER_ROLES),
+                Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
     SessionMode mode(boolean readOnlySelected) {
         return fixedMode.orElse(readOnlySelected ? SessionMode.READ_ONLY : SessionMode.WRITES);
     }
