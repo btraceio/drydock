@@ -535,12 +535,14 @@ public final class WorktreeReview {
                     report(from, "Sphinx cannot safely identify this PR from the checkout's GitHub remotes.");
                     return false;
                 }
-                if (exactPr.isEmpty()) {
-                    // A rerun from the workbench carries the URL, not the previously fetched commits.
-                    created = checkout.prepare(mainRoot, worktree, current, indicator::checkCanceled);
-                } else {
-                    checkout.verify(mainRoot, worktree, current);
+                // Both first runs and reruns prepare here: the PR may have moved since the checkout
+                // was made, and it then gets the same reuse-or-delete resolution as a first run.
+                Optional<Boolean> prepared = PrCheckoutConflicts.prepareResolvingConflicts(from, checkout,
+                        mainRoot, worktree, current, indicator);
+                if (prepared.isEmpty()) {
+                    return false; // the user cancelled the conflict dialog: no review
                 }
+                created = prepared.get();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;

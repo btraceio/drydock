@@ -200,7 +200,12 @@ public final class ReviewPullRequestByUrlAction extends DumbAwareAction {
             if (review.focusOrRefuse(from, worktree, pr.target())) {
                 return Optional.<Path>empty();
             }
-            if (git.prepare(mainRoot, worktree, pr, indicator::checkCanceled)) {
+            Optional<Boolean> prepared = PrCheckoutConflicts.prepareResolvingConflicts(from, git, mainRoot,
+                    worktree, pr, indicator);
+            if (prepared.isEmpty()) {
+                return Optional.<Path>empty(); // the user cancelled the conflict dialog: no review
+            }
+            if (prepared.get()) {
                 created.set(worktree);
             }
             return Optional.of(worktree);
