@@ -28,11 +28,16 @@ public final class EditorAskPorts {
     /**
      * One confirmed question, fully resolved and immutable: the canonical
      * checkout (symlinks resolved, the partition key), the candidate marked
-     * READ_ONLY row to insert if the checkout has none, and the captured
-     * selection. The coordinator never re-reads a document or the disk.
+     * READ_ONLY row to bind if the checkout has none, and the captured
+     * selection. {@code catalogRow} says where that row lives: true binds it
+     * in the session catalog (the session pipeline), false holds it only in
+     * memory with its durable binding in the history partition (the
+     * structured transport, which mints no catalog row). The coordinator
+     * never re-reads a document or the disk.
      */
     public record Submission(String canonicalRoot, ManagedAgentSession candidateRow, String relativeFile,
-                             TextRange range, String selectedText, String question, JsonValue anchor) {
+                             TextRange range, String selectedText, String question, JsonValue anchor,
+                             boolean catalogRow) {
         public Submission {
             EditorAskLimits.checkRoot(Objects.requireNonNull(canonicalRoot, "canonicalRoot"));
             Objects.requireNonNull(candidateRow, "candidateRow");

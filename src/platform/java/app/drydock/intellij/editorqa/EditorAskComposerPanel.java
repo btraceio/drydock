@@ -46,7 +46,13 @@ public final class EditorAskComposerPanel extends JPanel {
      * selection or anchor (nothing is fabricated; no editor inlay is restored).
      */
     public static Submission tabSubmission(String canonicalRoot, ManagedAgentSession candidateRow, String question) {
-        return new Submission(canonicalRoot, candidateRow, null, null, null, question, null);
+        return tabSubmission(canonicalRoot, candidateRow, question, true);
+    }
+
+    /** As the three-argument form, with the row's catalog/transport provenance made explicit. */
+    public static Submission tabSubmission(String canonicalRoot, ManagedAgentSession candidateRow, String question,
+                                           boolean catalogRow) {
+        return new Submission(canonicalRoot, candidateRow, null, null, null, question, null, catalogRow);
     }
 
     private final Sink sink;

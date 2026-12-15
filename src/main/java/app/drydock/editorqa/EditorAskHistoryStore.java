@@ -1,6 +1,7 @@
 package app.drydock.editorqa;
 
 import app.drydock.process.OwnerOnlyFiles;
+import app.drydock.domain.ManagedSessionId;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -122,9 +123,16 @@ public final class EditorAskHistoryStore implements AutoCloseable {
     }
 
     /** A loaded partition: its records ascending by sequence, and the problem if it is bad. */
-    public record LoadResult(List<EditorAskRecord> records, long lastSequence, String problem, boolean interruptionSaveFailed) {
+    public record LoadResult(List<EditorAskRecord> records, long lastSequence, String problem,
+                             boolean interruptionSaveFailed, EditorAskRowBinding binding) {
         public LoadResult {
             records = List.copyOf(records);
+        }
+
+        /** Convenience for the no-binding case (tests, healthy-empty loads). */
+        public LoadResult(List<EditorAskRecord> records, long lastSequence, String problem,
+                          boolean interruptionSaveFailed) {
+            this(records, lastSequence, problem, interruptionSaveFailed, null);
         }
 
         public boolean ok() {
@@ -142,6 +150,7 @@ public final class EditorAskHistoryStore implements AutoCloseable {
         List<EditorAskRecord> records = new ArrayList<>();
         long lastSequence = -1;
         long revision;
+        EditorAskRowBinding binding;
         // Guarded by writeLock:
         long writtenRevision;
         // Guarded by `this`; the latest unlanded failure, cleared on a landed write.
@@ -153,6 +162,10 @@ public final class EditorAskHistoryStore implements AutoCloseable {
             this.root = root;
             this.file = file;
         }
+
+        // Set by forget(); a forgotten partition refuses every mutation, so a
+        // straggler holding the pre-forget reference cannot resurrect the file.
+        boolean forgotten;
     }
 
     private final Path directory;
@@ -232,7 +245,8 @@ public final class EditorAskHistoryStore implements AutoCloseable {
         synchronized (p) {
             return p.problem != null
                     ? new LoadResult(List.of(), p.lastSequence, p.problem, false)
-                    : new LoadResult(p.records, p.lastSequence, null, interruptedSaveFailed || p.saveFailure != null);
+                    : new LoadResult(p.records, p.lastSequence, null, interruptedSaveFailed || p.saveFailure != null,
+                            p.binding);
         }
     }
 
@@ -254,6 +268,69 @@ public final class EditorAskHistoryStore implements AutoCloseable {
     /** The most recent write failure not yet cleared by a landed write, if any. */
     public Optional<IOException> lastSaveFailure(String root) {
         return Optional.ofNullable(partition(root).saveFailure);
+    }
+
+    /**
+     * The durable ask binding of {@code root}'s partition, or empty when
+     * none is recorded (a version-1 partition, or no ask ever). Loading the
+     * partition marks interrupted records settled, so a binding read after
+     * a load never guards a live turn of a previous process. Blocking:
+     * background thread only.
+     */
+    public Optional<EditorAskRowBinding> binding(String root) {
+        return Optional.ofNullable(load(root).binding());
+    }
+
+    /**
+     * Records {@code binding} as {@code root}'s durable ask binding and
+     * persists the partition. Completes after the write lands; fails with
+     * {@link Kind#WRITE_FAILED} when it did not, or {@link Kind#CLOSED} on a
+     * forgotten or closed store. Blocking: background thread only.
+     */
+    public CompletableFuture<Void> saveBinding(String root, EditorAskRowBinding binding) {
+        try {
+            Partition p = readyPartition(root);
+            synchronized (p) {
+                checkOpen();
+                checkUsable(p);
+                p.binding = Objects.requireNonNull(binding, "binding");
+                return scheduleWriteLocked(p);
+            }
+        } catch (StoreException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    /**
+     * Adopts {@code root}'s history for {@code newOwner}: every record's
+     * owner is rewritten and the durable binding rebinds with a fresh
+     * conversation context (the proven conversation belonged to the
+     * previous owner's harness). Refuses with {@link Kind#ILLEGAL_UPDATE}
+     * while any record is unsettled — an in-flight turn belongs to its
+     * owner, and the caller retries once it settles. Completes after the
+     * write lands. Blocking: background thread only.
+     */
+    public CompletableFuture<Void> adopt(String root, ManagedSessionId newOwner) {
+        try {
+            Partition p = readyPartition(root);
+            synchronized (p) {
+                checkOpen();
+                checkUsable(p);
+                if (p.records.stream().anyMatch(r -> !r.isSettled())) {
+                    throw new StoreException(Kind.ILLEGAL_UPDATE,
+                            "the checkout has unfinished questions owned by another session; "
+                                    + "retry once they settle", null);
+                }
+                for (int i = 0; i < p.records.size(); i++) {
+                    p.records.set(i, p.records.get(i).withOwner(newOwner));
+                }
+                p.binding = (p.binding == null ? new EditorAskRowBinding(newOwner, null, null)
+                        : p.binding.adoptedBy(newOwner));
+                return scheduleWriteLocked(p);
+            }
+        } catch (StoreException e) {
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     /**
@@ -354,7 +431,7 @@ public final class EditorAskHistoryStore implements AutoCloseable {
      * then the file is removed and the in-memory partition dropped, so a
      * later {@link #load} of the same root starts empty. A failed delete is
      * a visible {@link StoreException} (Kind#WRITE_FAILED), never a silent
-     * success -- the caller must not remove a row whose history survives.
+     * success — the caller must not remove a row whose history survives.
      * Blocking: background thread only.
      */
     public void forget(String root) {
@@ -362,7 +439,11 @@ public final class EditorAskHistoryStore implements AutoCloseable {
         Partition p = partitions.computeIfAbsent(root, r -> new Partition(r, partitionFile(r)));
         synchronized (p) {
             checkOpen();
-            for (CompletableFuture<Void> f : List.copyOf(inFlight)) {
+            List<CompletableFuture<Void>> pending;
+            synchronized (inFlight) {
+                pending = List.copyOf(inFlight);
+            }
+            for (CompletableFuture<Void> f : pending) {
                 try {
                     f.join();
                 } catch (RuntimeException ignored) {
@@ -386,7 +467,12 @@ public final class EditorAskHistoryStore implements AutoCloseable {
                 p.latestRevision = 0;
                 p.writtenRevision = 0;
                 p.revision = 0;
+                p.binding = null;
                 p.loaded = true;
+                // Mutations through any straggler reference are refused from
+                // here on; only a fresh load(root) (a new Partition object)
+                // can write this root again.
+                p.forgotten = true;
             } finally {
                 p.writeLock.unlock();
             }
@@ -425,6 +511,9 @@ public final class EditorAskHistoryStore implements AutoCloseable {
     private static void checkUsable(Partition p) {
         if (p.problem != null) {
             throw new StoreException(Kind.BAD_PARTITION, p.problem, null);
+        }
+        if (p.forgotten) {
+            throw new StoreException(Kind.CLOSED, "the Q&A history of " + p.root + " has been deleted", null);
         }
     }
 
@@ -466,7 +555,7 @@ public final class EditorAskHistoryStore implements AutoCloseable {
         long rev = ++p.revision;
         byte[] bytes;
         try {
-            bytes = EditorAskPartitionCodec.encode(p.root, p.lastSequence, p.records);
+            bytes = EditorAskPartitionCodec.encode(p.root, p.lastSequence, p.records, p.binding);
         } catch (IllegalArgumentException e) {
             IOException failure = new IOException("history partition cannot be encoded: " + e.getMessage(), e);
             p.saveFailure = failure;
@@ -558,6 +647,7 @@ public final class EditorAskHistoryStore implements AutoCloseable {
             EditorAskPartitionCodec.Partition decoded = EditorAskPartitionCodec.decode(bytes, p.root);
             p.records = new ArrayList<>(decoded.records());
             p.lastSequence = decoded.lastSequence();
+            p.binding = decoded.binding();
             p.writtenRevision = 0;
         } catch (NoSuchFileException e) {
             // raced a delete: treat as absent

@@ -3,10 +3,12 @@ package app.drydock.intellij.editorqa;
 import app.drydock.agent.api.AgentKind;
 import app.drydock.agent.api.AgentRegistry;
 import app.drydock.app.ApplicationStateStore;
+import app.drydock.domain.AgentBinding;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedAgentSession.SessionPurpose;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.SessionMode;
+import app.drydock.domain.SessionWorkspace;
 import app.drydock.editorqa.EditorAskClock;
 import app.drydock.editorqa.EditorAskCoordinator;
 import app.drydock.editorqa.EditorAskDiffOrigin;
@@ -61,6 +63,7 @@ import org.jetbrains.annotations.NotNull;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -153,7 +156,7 @@ public final class EditorAskService implements AutoCloseable {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.io = Objects.requireNonNull(io, "io");
         this.history = new EditorAskHistoryStore(Objects.requireNonNull(baseDir, "baseDir"));
-        this.rows = new EditorAskRowBinder(Objects.requireNonNull(catalog, "catalog"));
+        this.rows = new EditorAskRowBinder(Objects.requireNonNull(catalog, "catalog"), this.history);
         this.reviewSetup = new EditorAskReviewSetup(EditorAskCheckoutResolver.production(), history, model);
         // The rpc transport path accepts its own generation space for answer commits; the
         // session pipeline keeps validating against the MCP credential registry.
@@ -307,11 +310,37 @@ public final class EditorAskService implements AutoCloseable {
                     "This checkout's Q&A session is being finished; ask again once it is gone."));
         }
         return CompletableFuture.supplyAsync(this::candidateKind, io)
-                .thenCompose(kind -> host.sessions().prepareSession(where.checkout(), where.catalogRoot(), kind,
-                        "Drydock Q&A — " + where.checkout().getFileName(), SessionMode.READ_ONLY))
-                .thenComposeAsync(row -> coordinator.submit(new Submission(root,
-                        row.withPurpose(SessionPurpose.EDITOR_QA), where.relativePath(), draft.range(),
-                        draft.selectedText(), question, draft.anchor().get())), io);
+                .thenCompose(kind -> candidateRow(project, host, where, kind))
+                .thenComposeAsync(candidate -> coordinator.submit(new Submission(root,
+                        candidate.row().withPurpose(SessionPurpose.EDITOR_QA), where.relativePath(), draft.range(),
+                        draft.selectedText(), question, draft.anchor().get(), candidate.catalogRow())), io);
+    }
+
+    /** One ask's candidate row and where it is bound: the catalog (pipeline) or only the partition (transport). */
+    private record Candidate(ManagedAgentSession row, boolean catalogRow) {
+    }
+
+    /**
+     * The candidate row of one ask: a catalog row minted by the session
+     * service (the pipeline path), or — when the structured transport will
+     * serve the launch — a transport row bound to no catalog at all, with
+     * its stable per-checkout identity and READ_ONLY posture. The transport
+     * decision is read here, at submission, so a checkout switches
+     * transports only between turns, never mid-turn.
+     */
+    private CompletableFuture<Candidate> candidateRow(Project project, Attached host,
+                                                      EditorAskCheckoutResolver.Resolution where, AgentKind kind) {
+        if (!useTransport(kind)) {
+            return host.sessions().prepareSession(where.checkout(), where.catalogRoot(), kind,
+                            "Drydock Q&A — " + where.checkout().getFileName(), SessionMode.READ_ONLY)
+                    .thenApply(row -> new Candidate(row, true));
+        }
+        ManagedSessionId id = EditorAskRowBinder.ephemeralId(where.checkout().toString());
+        return DrydockStartupActivity.repositories(project).repositoryIdFor(where.checkout())
+                .thenApply(repositoryId -> new Candidate(new ManagedAgentSession.Builder(
+                        id, repositoryId, "Drydock Q&A — " + where.checkout().getFileName(),
+                        AgentBinding.unlaunched(kind, SessionMode.READ_ONLY),
+                        SessionWorkspace.inRepository(where.checkout()), Instant.now()).build(), false));
     }
 
     /** Swing key/button handlers do not hold IntelliJ read access just because they run on the EDT. */
@@ -675,7 +704,8 @@ public final class EditorAskService implements AutoCloseable {
         return coordinator.submit(new Submission(root, current.get(),
                 record == null ? null : record.relativeFile(), record == null ? null : record.range(),
                 record == null ? null : record.selectedText(), question,
-                record != null && EditorAskDiffOrigin.fromJson(record.anchor()).isPresent() ? record.anchor() : null));
+                record != null && EditorAskDiffOrigin.fromJson(record.anchor()).isPresent() ? record.anchor() : null,
+                !rows.isEphemeral(row)));
     }
 
     private final class NavigationSource implements EditorAskNavigation.Source {
@@ -721,7 +751,8 @@ public final class EditorAskService implements AutoCloseable {
                     .thenCompose(row -> row.isEmpty()
                             ? CompletableFuture.completedFuture(new Result(false, null, -1, null,
                                     "The Q&A session no longer exists."))
-                            : coordinator.submit(EditorAskComposerPanel.tabSubmission(checkout, row.get(), question)));
+                            : coordinator.submit(EditorAskComposerPanel.tabSubmission(checkout, row.get(), question,
+                                    !rows.isEphemeral(session))));
         }
     }
 

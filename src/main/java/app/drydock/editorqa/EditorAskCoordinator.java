@@ -216,8 +216,11 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
             if (loaded.problem() != null) {
                 return recovery(c, "The Q&A history for this checkout is unusable: " + loaded.problem());
             }
-            row = rows.reserve(s.candidateRow());
-            rows.checkOwner(row.id(), loaded.records());
+            row = rows.reserve(s.candidateRow(), s.catalogRow());
+            // After reserve: the reservation may have adopted the history for
+            // this row (rewriting ownership), so the guard reads the records
+            // as they stand now, not the pre-adoption snapshot.
+            rows.checkOwner(row.id(), history.records(c.root));
         } catch (RowException e) {
             return recovery(c, e.getMessage());
         }
