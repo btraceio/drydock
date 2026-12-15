@@ -677,25 +677,34 @@ public final class ReviewTabOpener {
 
     /**
      * The intent a review start carries. A recorded intent for the same checkout is the explicit
-     * context and wins (with the kind this start asks for); anything else — no context, or context
-     * recorded for another checkout — is explicit local changes, with {@code localOrigin}. The
-     * scope's PR metadata and the branch name are deliberately not inputs. Throws when there is
-     * neither a recorded intent nor a registered repository to name.
+     * context and names what is reviewed (with the kind this start asks for); anything else — no
+     * context, or context recorded for another checkout — is explicit local changes. The scope's
+     * PR metadata and the branch name are deliberately not inputs. Throws when there is neither a
+     * recorded intent nor a registered repository to name.
+     *
+     * <p>{@code origin} is the gesture that started this review, and the intent carries it even
+     * over recorded context: a workbench Run in a PR row's window must stay a workbench Run, or
+     * {@link WorktreeReview} only focuses the review session already running there instead of
+     * sending it the new review. The one exception is a recorded {@code PULL_REQUEST_URL}, kept
+     * because the launch re-verifies the URL's pull request from that origin; the workbench's Run
+     * of such a review is told apart by {@link WorktreeReview#asWorkbenchRun} instead.</p>
      */
     static ReviewIntent resolveIntent(Optional<ReviewIntent> recorded, Path checkout, ReviewStart start,
-                                      ReviewIntent.Origin localOrigin,
+                                      ReviewIntent.Origin origin,
                                       Supplier<Optional<RepositoryId>> registeredRepository) {
         ReviewTour.Kind kind = start == ReviewStart.SECTIONS ? ReviewTour.Kind.SECTIONS : ReviewTour.Kind.TOUR;
         Optional<ReviewIntent> explicit = recorded.filter(intent ->
                 intent.checkout() instanceof ReviewIntent.Local local && samePath(local.path(), checkout));
         if (explicit.isPresent()) {
             ReviewIntent intent = explicit.get();
+            ReviewIntent.Origin carried = intent.origin() == ReviewIntent.Origin.PULL_REQUEST_URL
+                    ? intent.origin() : origin;
             return new ReviewIntent(intent.repository(), intent.checkout(), intent.session(), intent.target(),
-                    intent.origin(), kind);
+                    carried, kind);
         }
         RepositoryId repository = registeredRepository.get().orElseThrow(() -> new IllegalStateException(
                 "The repository of " + checkout + " is not registered with Drydock, so its review has no target."));
-        return ReviewIntent.local(repository, new ReviewIntent.Local(checkout), Optional.empty(), localOrigin, kind);
+        return ReviewIntent.local(repository, new ReviewIntent.Local(checkout), Optional.empty(), origin, kind);
     }
 
     /** The production host calls: the live review started, the workbench opened, the diff re-run. */
@@ -816,15 +825,14 @@ public final class ReviewTabOpener {
     }
 
     /**
-     * As {@link #startReview(Project, Path, ReviewScope, ReviewStart)}; {@code localOrigin} is the
-     * origin of the explicit local intent used when the project has no recorded PR context. The
-     * intent is resolved here, from the context recorded for this checkout
-     * ({@link #recordIntent}) and the registered repository, never from the scope's PR metadata
-     * or the branch name. EDT.
+     * As {@link #startReview(Project, Path, ReviewScope, ReviewStart)}; {@code origin} is the
+     * gesture that started the review ({@link #resolveIntent}). The intent is resolved here, from
+     * the context recorded for this checkout ({@link #recordIntent}) and the registered
+     * repository, never from the scope's PR metadata or the branch name. EDT.
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
-                            ReviewIntent.Origin localOrigin) {
-        startReview(project, checkout, scope, start, localOrigin, () -> { });
+                            ReviewIntent.Origin origin) {
+        startReview(project, checkout, scope, start, origin, () -> { });
     }
 
     /**
@@ -833,13 +841,13 @@ public final class ReviewTabOpener {
      * before that ({@link WorktreeReview#onHandOff}). EDT.
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
-                            ReviewIntent.Origin localOrigin, Runnable handOff) {
+                            ReviewIntent.Origin origin, Runnable handOff) {
         if (project.isDisposed() || remoteContext(project).isPresent()) {
             return; // a remote scope has no local checkout to review
         }
         ReviewIntent intent;
         try {
-            intent = resolveIntent(recordedIntent(project), checkout, start, localOrigin, () ->
+            intent = resolveIntent(recordedIntent(project), checkout, start, origin, () ->
                     DrydockPluginService.getInstance().sharedProjects().byRoot(scope.repoRoot())
                             .map(registered -> registered.id()));
         } catch (IllegalStateException e) {
@@ -847,7 +855,7 @@ public final class ReviewTabOpener {
             Messages.showErrorDialog(project, e.getMessage(), "Drydock Review");
             return;
         }
-        startReview(project, checkout, scope, start, intent, handOff);
+        startReview(project, checkout, scope, start, intent, origin == ReviewIntent.Origin.WORKBENCH, handOff);
     }
 
     /**
@@ -857,12 +865,17 @@ public final class ReviewTabOpener {
      */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
                             ReviewIntent intent) {
-        startReview(project, checkout, scope, start, intent, () -> { });
+        startReview(project, checkout, scope, start, intent, intent.origin() == ReviewIntent.Origin.WORKBENCH,
+                () -> { });
     }
 
-    /** As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent)}, with the hand-off hook. */
+    /**
+     * As {@link #startReview(Project, Path, ReviewScope, ReviewStart, ReviewIntent)}, with the hand-off hook;
+     * {@code workbenchRun} says the workbench asked, even when the intent keeps a URL review's origin
+     * ({@link WorktreeReview#asWorkbenchRun}).
+     */
     static void startReview(Project project, Path checkout, ReviewScope scope, ReviewStart start,
-                            ReviewIntent intent, Runnable handOff) {
+                            ReviewIntent intent, boolean workbenchRun, Runnable handOff) {
         Objects.requireNonNull(intent, "intent");
         Objects.requireNonNull(handOff, "handOff");
         if (remoteContext(project).isPresent()) {
@@ -893,7 +906,7 @@ public final class ReviewTabOpener {
                     }
                     Path mainRoot = Path.of(rootAndBranch[0]);
                     Path worktree = Path.of(rootAndBranch[1]);
-                    WorktreeReview review = new WorktreeReview().onHandOff(handOff);
+                    WorktreeReview review = new WorktreeReview().onHandOff(handOff).asWorkbenchRun(workbenchRun);
                     switch (start) {
                         case SECTIONS, TOUR -> review.reviewWithModelDialog(project, mainRoot, worktree,
                                 rootAndBranch[2], intent);
