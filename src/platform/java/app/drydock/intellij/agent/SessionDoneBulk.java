@@ -400,6 +400,9 @@ public final class SessionDoneBulk {
         // containment match covers a kept, live session running anywhere in
         // the worktree root's subtree, not just at the root.
         List<String> others = DrydockPluginService.getInstance().stateStore().state().sessions().stream()
+                // A Q&A row is the checkout's permanent fixture, not another
+                // session to forget first; it never blocks a removal offer.
+                .filter(other -> !other.editorQa())
                 .filter(other -> WorktreeService.canonical(other.workingDirectory()).startsWith(directory))
                 .map(ManagedAgentSession::displayName)
                 .toList();

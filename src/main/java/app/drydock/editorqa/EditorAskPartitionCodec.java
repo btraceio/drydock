@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import app.drydock.agent.api.AgentKind;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
@@ -24,12 +25,18 @@ import app.drydock.state.json.JsonWriter;
  * The versioned, bounded wire format of one history partition (one
  * checkout's editor asks). Pure encode/decode, no I/O.
  *
- * <p>Shape: {@code {"version":1,"root":<canonical checkout root>,
- * "lastSequence":n,"records":[...]}}. The full canonical root is stored so
- * the reader can verify it against the partition it meant to open: the file
- * name is only a hash of it. {@code lastSequence} is the highest acceptance
- * sequence ever admitted, kept separately from the records so eviction
- * never lets a sequence be reused.</p>
+ * <p>Shape: {@code {"version":2,"root":<canonical checkout root>,
+ * "lastSequence":n,"records":[...],"binding":{owner,kind,conversation}?}}.
+ * The full canonical root is stored so the reader can verify it against the
+ * partition it meant to open: the file name is only a hash of it.
+ * {@code lastSequence} is the highest acceptance sequence ever admitted,
+ * kept separately from the records so eviction never lets a sequence be
+ * reused. {@code binding} (version 2) is the checkout's durable ask
+ * binding for a transport-launched row — owner, harness and proven
+ * conversation — and is absent from version 1 partitions; version 2
+ * writes it only when one is recorded. Version 1 partitions still
+ * decode; they simply carry no binding, and the first reservation adopts
+ * them into version 2.</p>
  *
  * <p>Every bound is checked before the work it guards: the byte length
  * before any decoding, the JSON nesting depth by the strict parser, the
@@ -39,8 +46,11 @@ import app.drydock.state.json.JsonWriter;
  */
 public final class EditorAskPartitionCodec {
 
-    /** The only format version this codec reads and writes. */
-    public static final int VERSION = 1;
+    /** The only format version this codec writes; version 1 is still read. */
+    public static final int VERSION = 2;
+
+    /** The oldest format version this codec reads. */
+    public static final int OLDEST_VERSION = 1;
 
     /** JSON nesting limit; a record with an anchor nests well under this. */
     public static final int MAX_DEPTH = 16;
@@ -51,8 +61,9 @@ public final class EditorAskPartitionCodec {
     private EditorAskPartitionCodec() {
     }
 
-    /** A decoded partition. */
-    public record Partition(String root, long lastSequence, List<EditorAskRecord> records) {
+    /** A decoded partition. {@code binding} is null when the partition records none (version 1). */
+    public record Partition(String root, long lastSequence, List<EditorAskRecord> records,
+                            EditorAskRowBinding binding) {
         public Partition {
             records = List.copyOf(records);
         }
@@ -73,7 +84,8 @@ public final class EditorAskPartitionCodec {
     }
 
     /** Encodes a partition to UTF-8 JSON bytes, refusing one over {@link EditorAskLimits#MAX_PARTITION_BYTES}. */
-    public static byte[] encode(String root, long lastSequence, List<EditorAskRecord> records) {
+    public static byte[] encode(String root, long lastSequence, List<EditorAskRecord> records,
+                                EditorAskRowBinding binding) {
         EditorAskLimits.checkRoot(root);
         if (records.size() > MAX_RECORDS) {
             throw new IllegalArgumentException("partition holds " + records.size() + " records; the limit is " + MAX_RECORDS);
@@ -87,6 +99,16 @@ public final class EditorAskPartitionCodec {
                 .put("root", new JsonString(root))
                 .put("lastSequence", JsonNumber.of(lastSequence))
                 .put("records", JsonArray.of(encoded));
+        if (binding != null) {
+            JsonObject json = JsonObject.empty().put("owner", new JsonString(binding.owner().toString()));
+            if (binding.kind() != null) {
+                json.put("kind", new JsonString(binding.kind().name()));
+            }
+            if (binding.conversation() != null) {
+                json.put("conversation", new JsonString(binding.conversation()));
+            }
+            doc.put("binding", json);
+        }
         byte[] bytes = JsonWriter.write(doc).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > EditorAskLimits.MAX_PARTITION_BYTES) {
             throw new IllegalArgumentException("partition is " + bytes.length + " bytes; the limit is "
@@ -120,7 +142,7 @@ public final class EditorAskPartitionCodec {
                 throw new CorruptPartitionException("partition root is not an object");
             }
             long version = number(doc, "version");
-            if (version != VERSION) {
+            if (version < OLDEST_VERSION || version > VERSION) {
                 throw new CorruptPartitionException("unsupported partition version " + version);
             }
             String root = string(doc, "root");
@@ -149,7 +171,7 @@ public final class EditorAskPartitionCodec {
                 previous = record.acceptanceSequence();
                 records.add(record);
             }
-            return new Partition(root, lastSequence, records);
+            return new Partition(root, lastSequence, records, decodeBinding(doc));
         } catch (CorruptPartitionException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -236,6 +258,27 @@ public final class EditorAskPartitionCodec {
 
     private static String optionalString(JsonObject o, String key) throws CorruptPartitionException {
         return o.has(key) ? string(o, key) : null;
+    }
+
+    /** The optional version-2 binding; absent (or version 1) decodes to null. */
+    private static EditorAskRowBinding decodeBinding(JsonObject doc) throws CorruptPartitionException {
+        if (!(doc.get("binding") instanceof JsonObject json)) {
+            return null;
+        }
+        AgentKind kind = null;
+        if (json.has("kind")) {
+            try {
+                kind = AgentKind.valueOf(string(json, "kind"));
+            } catch (IllegalArgumentException e) {
+                throw new CorruptPartitionException("binding kind is not a known harness", e);
+            }
+        }
+        String conversation = optionalString(json, "conversation");
+        try {
+            return new EditorAskRowBinding(ManagedSessionId.of(string(json, "owner")), kind, conversation);
+        } catch (IllegalArgumentException e) {
+            throw new CorruptPartitionException("binding owner is not a session id", e);
+        }
     }
 
     private static long number(JsonObject o, String key) throws CorruptPartitionException {

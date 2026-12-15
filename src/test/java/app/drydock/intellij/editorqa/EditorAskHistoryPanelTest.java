@@ -237,7 +237,7 @@ class EditorAskHistoryPanelTest {
         EditorAskHistoryStore store = new EditorAskHistoryStore(tmp.resolve("base"));
         closeables.add(store);
         EditorAskCoordinator coordinator = new EditorAskCoordinator(store,
-                new EditorAskRowBinder(ApplicationStateStore.forRepository(repo)),
+                new EditorAskRowBinder(ApplicationStateStore.forRepository(repo), store),
                 new Wiring(lane, settings, (row, gen) -> gen == 7, m), () -> Instant.parse("2030-01-01T00:00:00Z"));
         closeables.add(coordinator);
         Instant now = Instant.EPOCH;

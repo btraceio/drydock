@@ -3,6 +3,7 @@ package app.drydock.editorqa;
 import app.drydock.agent.api.AgentKind;
 import app.drydock.app.ApplicationStateStore;
 import app.drydock.domain.AgentBinding;
+import app.drydock.editorqa.EditorAskRowBinding;
 import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedAgentSession.SessionPurpose;
@@ -193,7 +194,7 @@ class EditorAskCoordinatorTest {
     void start(EditorAskHistoryStore.PartitionWriter writer, Executor executor) {
         store = writer == null ? new EditorAskHistoryStore(tmp.resolve("base"))
                 : new EditorAskHistoryStore(tmp.resolve("base"), null, writer);
-        coordinator = new EditorAskCoordinator(store, new EditorAskRowBinder(catalog),
+        coordinator = new EditorAskCoordinator(store, new EditorAskRowBinder(catalog, store),
                 new Wiring(launcher, settings, (row, gen) -> gen == 7, events),
                 now::get, executor);
         open.add(coordinator);
@@ -210,7 +211,7 @@ class EditorAskCoordinatorTest {
 
     static Submission ask(Path root, String question) {
         return new Submission(root.toString(), candidate(root), "src/A.java", new TextRange(0, 4, 0, 0, 0, 4),
-                "text", question, null);
+                "text", question, null, true);
     }
 
     Path checkout(String name) throws IOException {
@@ -293,7 +294,7 @@ class EditorAskCoordinatorTest {
     void rowOnlyCrashLeavesAReusableRow() throws Exception {
         start(null);
         Path root = checkout("repo");
-        ManagedAgentSession reserved = new EditorAskRowBinder(catalog).reserve(candidate(root));
+        ManagedAgentSession reserved = new EditorAskRowBinder(catalog, store).reserve(candidate(root), true);
         Result r = submitAndGet(ask(root, "q1"));
         assertEquals(reserved.id(), r.row());
         assertEquals(1, markedRows());
@@ -409,23 +410,55 @@ class EditorAskCoordinatorTest {
     }
 
     @Test
-    void inconsistentOwnerIsAVisibleRecoveryError() throws Exception {
+    void orphanedHistoryIsAdoptedByTheNewRow() throws Exception {
         start(null);
         Path root = checkout("repo");
-        assertTrue(submitAndGet(ask(root, "q1")).accepted());
-        // a different window's catalog lost the row: the history now names an owner the catalog does not
+        Result first = submitAndGet(ask(root, "q1"));
+        firstLaunch();
+        assertTrue(coordinator.commit(first.row(), 7, first.id(), "settled"), "only settled history adopts");
+        // a different window's catalog lost the row: the settled history's owner is gone, and
+        // the next ask's fresh row adopts it (ownership rewritten) instead of refusing forever
         catalog.update(s -> s.withSessions(List.of()));
-        EditorAskRowBinder fresh = new EditorAskRowBinder(catalog);
-        assertTrue(new EditorAskRowBinder(catalog).markedFor(root).isEmpty());
+        EditorAskRowBinder fresh = new EditorAskRowBinder(catalog, store);
+        assertTrue(new EditorAskRowBinder(catalog, store).markedFor(root).isEmpty());
         coordinator = new EditorAskCoordinator(store, fresh,
                 new Wiring(launcher, settings, (row, gen) -> true, events), () -> Instant.EPOCH);
         open.add(coordinator);
         Result r = submitAndGet(ask(root, "q2"));
-        assertFalse(r.accepted());
-        assertFalse(events.errors.isEmpty());
+        assertTrue(r.accepted());
+        assertEquals(r.row(), store.records(root.toString()).getFirst().owner(),
+                "the old owner's record was rewritten to the adopting row");
+        await(() -> !launcher.launches.isEmpty());
     }
 
     // ---- answers, late completions, resume ----
+
+    @Test
+    void transportAskRunsTheWholeTurnWithoutACatalogRow() throws Exception {
+        start(null);
+        Path root = checkout("repo");
+        ManagedSessionId owner = EditorAskRowBinder.ephemeralId(root.toString());
+        ManagedAgentSession candidate = candidate(root).toBuilder()
+                .id(owner).binding(new AgentBinding(AgentKind.PI, Optional.empty(), Optional.empty(),
+                        SessionMode.READ_ONLY)).build();
+        Submission transport = new Submission(root.toString(), candidate, "src/A.java",
+                new TextRange(0, 4, 0, 0, 0, 4), "text", "q1", null, false);
+        Result r = submitAndGet(transport);
+        assertTrue(r.accepted());
+        assertEquals(owner, r.row());
+        assertEquals(0, markedRows(), "a transport ask mints no catalog row");
+        LaunchRequest launch = firstLaunch();
+        assertEquals(owner, launch.row());
+        assertTrue(coordinator.commit(owner, 7, r.id(), "the answer"));
+        assertEquals(Status.ANSWERED, statusOf(root, r.id()));
+        assertEquals(Optional.of(owner), store.binding(root.toString()).map(EditorAskRowBinding::owner));
+        // The next ask reuses the durable binding; still no catalog row.
+        Result r2 = submitAndGet(new Submission(root.toString(), candidate.toBuilder()
+                .build(), "src/A.java",
+                new TextRange(0, 4, 0, 0, 0, 4), "text", "q2", null, false));
+        assertEquals(owner, r2.row());
+        assertEquals(0, markedRows());
+    }
 
     private LaunchRequest firstLaunch() throws InterruptedException {
         await(() -> !launcher.launches.isEmpty());
@@ -575,7 +608,7 @@ class EditorAskCoordinatorTest {
         Path root = checkout("repo");
         Result r1 = submitAndGet(ask(root, "q1"));
         Result r2 = submitAndGet(new Submission(root.toString(), candidate(root), "Removed.java",
-                new TextRange(0, 4, 0, 0, 0, 4), "gone", "q2", EditorAskDiffOrigin.BASE.toJson()));
+                new TextRange(0, 4, 0, 0, 0, 4), "gone", "q2", EditorAskDiffOrigin.BASE.toJson(), true));
         assertEquals(r1.row(), r2.row(), "both sources use the checkout's one session");
         LaunchRequest launch = firstLaunch();
         String exec = launch.executionId();

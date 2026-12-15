@@ -149,7 +149,7 @@ class EditorAskComposerPanelTest {
                 return Optional.empty();
             }
         };
-        coordinator = new EditorAskCoordinator(store, new EditorAskRowBinder(ApplicationStateStore.forRepository(repo)),
+        coordinator = new EditorAskCoordinator(store, new EditorAskRowBinder(ApplicationStateStore.forRepository(repo), store),
                 new Wiring(lane, settings, (row, gen) -> gen == 7, m), () -> Instant.parse("2030-01-01T00:00:00Z"));
         return lane;
     }

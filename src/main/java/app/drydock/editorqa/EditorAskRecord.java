@@ -197,6 +197,12 @@ public record EditorAskRecord(
                 question, askedAt, status, failureReason, answer, answeredAt, newAnchor);
     }
 
+    /** The record adopted by a new owner row (adoption rewrites settled history's ownership). */
+    public EditorAskRecord withOwner(ManagedSessionId newOwner) {
+        return new EditorAskRecord(id, acceptanceSequence, newOwner, relativeFile, range, selectedText,
+                question, askedAt, status, failureReason, answer, answeredAt, anchor);
+    }
+
     /** A session-tab question: no file, range, selection or anchor. */
     public boolean isTab() {
         return relativeFile == null;

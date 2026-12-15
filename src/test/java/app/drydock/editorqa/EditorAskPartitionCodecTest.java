@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import app.drydock.agent.api.AgentKind;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.editorqa.EditorAskPartitionCodec.CorruptPartitionException;
 import app.drydock.state.json.JsonParser;
@@ -43,7 +44,7 @@ class EditorAskPartitionCodecTest {
     void roundTripPreservesEveryField() throws Exception {
         List<EditorAskRecord> in = List.of(record(1, EditorAskRecord.Status.ANSWERED),
                 record(2, EditorAskRecord.Status.AWAITING), record(5, EditorAskRecord.Status.FAILED_NOT_SENT));
-        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 9, in);
+        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 9, in, null);
         EditorAskPartitionCodec.Partition out = EditorAskPartitionCodec.decode(bytes, ROOT);
         assertEquals(in, out.records());
         assertEquals(9, out.lastSequence());
@@ -57,7 +58,7 @@ class EditorAskPartitionCodecTest {
                 Instant.parse("2026-01-01T00:00:00Z"), EditorAskRecord.Status.ANSWERED, null, "yes",
                 Instant.parse("2026-01-01T00:00:01Z"), null);
         List<EditorAskRecord> in = List.of(tab, record(5, EditorAskRecord.Status.ACCEPTED));
-        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 5, in);
+        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 5, in, null);
         String text = new String(bytes, StandardCharsets.UTF_8);
         assertEquals(1, text.split("\"selectedText\"", -1).length - 1);
         EditorAskPartitionCodec.Partition out = EditorAskPartitionCodec.decode(bytes, ROOT);
@@ -68,7 +69,7 @@ class EditorAskPartitionCodecTest {
 
     @Test
     void wrongRootIsRejected() {
-        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 1, List.of(record(1, EditorAskRecord.Status.ACCEPTED)));
+        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 1, List.of(record(1, EditorAskRecord.Status.ACCEPTED)), null);
         assertThrows(CorruptPartitionException.class, () -> EditorAskPartitionCodec.decode(bytes, "/other"));
     }
 
@@ -78,9 +79,12 @@ class EditorAskPartitionCodecTest {
                 () -> EditorAskPartitionCodec.decode("{not json".getBytes(StandardCharsets.UTF_8), ROOT));
         assertThrows(CorruptPartitionException.class,
                 () -> EditorAskPartitionCodec.decode(new byte[] {(byte) 0xC3, 0x28}, ROOT));
-        String v2 = "{\"version\":2,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[]}";
+        String v3 = "{\"version\":3,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[]}";
         assertThrows(CorruptPartitionException.class,
-                () -> EditorAskPartitionCodec.decode(v2.getBytes(StandardCharsets.UTF_8), ROOT));
+                () -> EditorAskPartitionCodec.decode(v3.getBytes(StandardCharsets.UTF_8), ROOT));
+        // version 1 still reads, without a binding
+        String v1 = "{\"version\":1,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[]}";
+        assertNull(assertDecode(v1.getBytes(StandardCharsets.UTF_8)).binding());
     }
 
     @Test
@@ -98,10 +102,10 @@ class EditorAskPartitionCodecTest {
         for (int i = 1; i <= EditorAskPartitionCodec.MAX_RECORDS; i++) {
             many.add(record(i, EditorAskRecord.Status.NO_ANSWER));
         }
-        byte[] ok = EditorAskPartitionCodec.encode(ROOT, many.size(), many);
+        byte[] ok = EditorAskPartitionCodec.encode(ROOT, many.size(), many, null);
         assertEquals(EditorAskPartitionCodec.MAX_RECORDS, assertDecode(ok).records().size());
         many.add(record(many.size() + 1, EditorAskRecord.Status.NO_ANSWER));
-        assertThrows(IllegalArgumentException.class, () -> EditorAskPartitionCodec.encode(ROOT, many.size(), many));
+        assertThrows(IllegalArgumentException.class, () -> EditorAskPartitionCodec.encode(ROOT, many.size(), many, null));
         // a hand-built file with one record too many is refused on read
         JsonObject doc = (JsonObject) JsonParser.parse(new String(ok, StandardCharsets.UTF_8));
         List<JsonValue> elements = new ArrayList<>(((JsonArray) doc.get("records")).elements());
@@ -115,7 +119,7 @@ class EditorAskPartitionCodecTest {
     @Test
     void invalidRecordFieldsAndOrderingAreRejected() {
         String text = new String(EditorAskPartitionCodec.encode(ROOT, 1,
-                List.of(record(1, EditorAskRecord.Status.ACCEPTED))), StandardCharsets.UTF_8);
+                List.of(record(1, EditorAskRecord.Status.ACCEPTED)), null), StandardCharsets.UTF_8);
         assertThrows(CorruptPartitionException.class, () -> EditorAskPartitionCodec.decode(
                 text.replace("\"status\": \"ACCEPTED\"", "\"status\": \"NOPE\"").getBytes(StandardCharsets.UTF_8), ROOT));
         assertThrows(CorruptPartitionException.class, () -> EditorAskPartitionCodec.decode(
@@ -130,5 +134,32 @@ class EditorAskPartitionCodecTest {
         } catch (CorruptPartitionException e) {
             throw new AssertionError(e);
         }
+    }
+
+    @Test
+    void bindingRoundTripsAndV1CarriesNone() {
+        EditorAskRowBinding in = new EditorAskRowBinding(OWNER, AgentKind.PI, "pi-session-1");
+        EditorAskPartitionCodec.Partition out = assertDecode(EditorAskPartitionCodec.encode(
+                ROOT, 1, List.of(record(1, EditorAskRecord.Status.ACCEPTED)), in));
+        assertEquals(in, out.binding());
+        assertNull(assertDecode(EditorAskPartitionCodec.encode(
+                ROOT, 1, List.of(record(1, EditorAskRecord.Status.ACCEPTED)), null)).binding());
+    }
+
+    @Test
+    void malformedBindingIsRejected() {
+        String owner = OWNER.toString();
+        String badKind = "{\"version\":2,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[],"
+                + "\"binding\":{\"owner\":\"" + owner + "\",\"kind\":\"NOPE\"}}";
+        assertThrows(CorruptPartitionException.class,
+                () -> EditorAskPartitionCodec.decode(badKind.getBytes(StandardCharsets.UTF_8), ROOT));
+        String badOwner = "{\"version\":2,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[],"
+                + "\"binding\":{\"owner\":\"not-a-uuid\"}}";
+        assertThrows(CorruptPartitionException.class,
+                () -> EditorAskPartitionCodec.decode(badOwner.getBytes(StandardCharsets.UTF_8), ROOT));
+        String badConversation = "{\"version\":2,\"root\":\"" + ROOT + "\",\"lastSequence\":0,\"records\":[],"
+                + "\"binding\":{\"owner\":\"" + owner + "\",\"conversation\":\"\"}}";
+        assertThrows(CorruptPartitionException.class,
+                () -> EditorAskPartitionCodec.decode(badConversation.getBytes(StandardCharsets.UTF_8), ROOT));
     }
 }

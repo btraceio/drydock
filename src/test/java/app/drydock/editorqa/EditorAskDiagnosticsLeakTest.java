@@ -83,7 +83,7 @@ class EditorAskDiagnosticsLeakTest {
             Path root = f.checkout("repo");
             Result first = f.coordinator.submit(new EditorAskPorts.Submission(root.toString(),
                     EditorAskCoordinatorTest.candidate(root), "src/A.java", new TextRange(0, 4, 0, 0, 0, 4),
-                    CODE, QUESTION, null)).get(10, TimeUnit.SECONDS);
+                    CODE, QUESTION, null, true)).get(10, TimeUnit.SECONDS);
             assertTrue(first.accepted());
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (injected.get() < 1 && System.nanoTime() < deadline) {
