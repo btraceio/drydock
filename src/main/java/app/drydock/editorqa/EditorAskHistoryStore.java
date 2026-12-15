@@ -349,6 +349,51 @@ public final class EditorAskHistoryStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Deletes {@code root}'s partition: pending writes are drained first,
+     * then the file is removed and the in-memory partition dropped, so a
+     * later {@link #load} of the same root starts empty. A failed delete is
+     * a visible {@link StoreException} (Kind#WRITE_FAILED), never a silent
+     * success -- the caller must not remove a row whose history survives.
+     * Blocking: background thread only.
+     */
+    public void forget(String root) {
+        EditorAskLimits.checkRoot(root);
+        Partition p = partitions.computeIfAbsent(root, r -> new Partition(r, partitionFile(r)));
+        synchronized (p) {
+            checkOpen();
+            for (CompletableFuture<Void> f : List.copyOf(inFlight)) {
+                try {
+                    f.join();
+                } catch (RuntimeException ignored) {
+                    // the delete below is the answer to a failed write, not the write itself
+                }
+            }
+            p.writeLock.lock();
+            try {
+                checkOpen();
+                try {
+                    Files.deleteIfExists(p.file);
+                } catch (IOException e) {
+                    throw new StoreException(Kind.WRITE_FAILED,
+                            "the Q&A history of " + root + " could not be deleted: " + e.getMessage(), e);
+                }
+                p.records = new ArrayList<>();
+                p.lastSequence = -1;
+                p.problem = null;
+                p.saveFailure = null;
+                p.latestBytes = null;
+                p.latestRevision = 0;
+                p.writtenRevision = 0;
+                p.revision = 0;
+                p.loaded = true;
+            } finally {
+                p.writeLock.unlock();
+            }
+        }
+        partitions.remove(root);
+    }
+
     /** Flushes pending writes, then refuses further mutations. Idempotent. */
     @Override
     public void close() {

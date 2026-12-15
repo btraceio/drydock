@@ -125,6 +125,7 @@ public final class EditorAskService implements AutoCloseable {
     private final EditorAskAction.Dispatcher dispatcher = this::openDraft;
     /** Answered turns whose agent has not finished: the store never evicts them (T2 active protection). */
     private final Map<String, String> answeredButWorking = new ConcurrentHashMap<>(); // turn id -> checkout root
+    private final Set<String> finishing = ConcurrentHashMap.newKeySet();
     private final AgentExecutionRegistry.MarkedExecutionListener markedExecutions = new MarkedExecutions();
     private final Events progressEvents = new TrackingEvents();
     private final EditorAskLaunchPolicy.Events policyEvents = new PolicyEvents();
@@ -301,6 +302,10 @@ public final class EditorAskService implements AutoCloseable {
         lastAsked = project;
         var where = draft.checkout();
         String root = where.checkout().toString();
+        if (finishing.contains(root)) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "This checkout's Q&A session is being finished; ask again once it is gone."));
+        }
         return CompletableFuture.supplyAsync(this::candidateKind, io)
                 .thenCompose(kind -> host.sessions().prepareSession(where.checkout(), where.catalogRoot(), kind,
                         "Drydock Q&A — " + where.checkout().getFileName(), SessionMode.READ_ONLY))
@@ -326,6 +331,35 @@ public final class EditorAskService implements AutoCloseable {
         });
     }
 
+    // ---- finish (confirm-and-delete) -------------------------------------------------------
+
+    /**
+     * The confirm-and-delete Finish of a checkout's Q&A row (the dialog is
+     * the caller's): the durable history partition is deleted, then the row
+     * leaves the catalog through the ordinary Forget, whose retained-history
+     * refusal now passes on an empty partition. The deletion runs before the
+     * row's removal so a mid-finish crash can strand neither: a surviving
+     * row is reusable, a surviving partition blocks only until the next
+     * Finish attempt. A question submitted while the finish runs is refused
+     * (see {@link #submitDraft}), so the row cannot be re-minted mid-delete.
+     * Off the EDT; the confirmation must have been shown by the caller.
+     */
+    public CompletableFuture<Void> finish(DrydockSessionService sessions, ManagedAgentSession row) {
+        String root = row.workingDirectory().toString();
+        if (!finishing.add(root)) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "This checkout's Q&A session is already being finished."));
+        }
+        return CompletableFuture.runAsync(() -> {
+            try {
+                coordinator.forget(root).join();
+                sessions.deleteSession(row.id()).join();
+            } finally {
+                finishing.remove(root);
+            }
+        }, io);
+    }
+
     private AgentKind candidateKind() {
         AgentRegistry current = registry.get();
         if (current == null) {
@@ -339,7 +373,7 @@ public final class EditorAskService implements AutoCloseable {
         throw new IllegalStateException(((Disabled) resolution).reason());
     }
 
-    static String reason(Throwable failure) {
+    public static String reason(Throwable failure) {
         Throwable cause = failure;
         while (cause.getCause() != null && (cause instanceof CompletionException
                 || cause instanceof ExecutionException)) {

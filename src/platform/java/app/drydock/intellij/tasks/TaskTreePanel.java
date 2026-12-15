@@ -1370,7 +1370,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             // keeps the session-layer menu it had.
             if (Boolean.TRUE.equals(e.getData(TaskActions.INBOX_QA_SELECTION))) {
                 return e.getData(TaskActions.INBOX_QA) == null ? AnAction.EMPTY_ARRAY
-                        : new AnAction[] { TaskActions.STOP_QA };
+                        : new AnAction[] { TaskActions.STOP_QA, TaskActions.FINISH_QA };
             }
             AnAction[] mirrorMenu = TaskMirrorSelection.menu(e, delayedTaskActions);
             if (mirrorMenu != null) return mirrorMenu;

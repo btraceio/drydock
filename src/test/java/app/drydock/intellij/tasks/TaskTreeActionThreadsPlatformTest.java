@@ -274,7 +274,7 @@ public class TaskTreeActionThreadsPlatformTest extends BasePlatformTestCase {
 
         AnActionEvent qa = event(SimpleDataContext.builder().add(TaskActions.INBOX_QA_SELECTION, true)
                 .add(TaskActions.INBOX_QA, row).add(TaskTreePanel.SELECTED_NODE, row));
-        assertEquals(List.of(TaskActions.STOP_QA), List.of(offEdt(() -> menu.getChildren(qa))));
+        assertEquals(List.of(TaskActions.STOP_QA, TaskActions.FINISH_QA), List.of(offEdt(() -> menu.getChildren(qa))));
         AnActionEvent mixed = event(SimpleDataContext.builder().add(TaskActions.INBOX_QA_SELECTION, true)
                 .add(TaskTreePanel.SELECTED_NODE, row));
         assertEquals(0, offEdt(() -> menu.getChildren(mixed)).length);

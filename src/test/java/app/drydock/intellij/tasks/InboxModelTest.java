@@ -434,7 +434,7 @@ class InboxModelTest {
     }
 
     @Test
-    void onlyLiveQaAppearsInItsOwnGroupEvenWhenFlaggedOrWaiting() {
+    void qaRowsAlwaysAppearInTheirOwnGroupEvenWhenFlaggedOrWaiting() {
         alphaRows.add(session("Q&A waiting", true, Optional.of(SessionActivity.NEEDS_ATTENTION), true, NOW, true));
         alphaRows.add(session("Q&A stopped", false, Optional.empty(), true, NOW, true));
         alphaRows.add(running("Working", NOW));
@@ -443,7 +443,9 @@ class InboxModelTest {
         var built = inbox(Query.NONE);
         assertEquals(List.of(GroupKind.RUNNING, GroupKind.QA, GroupKind.IDLE), kinds(built));
         assertEquals(List.of("Working"), titles(built, GroupKind.RUNNING));
-        assertEquals(List.of("Q&A waiting"), titles(built, GroupKind.QA));
+        // A Q&A row shown only while running is a session the user can never
+        // finish; stopped and waiting rows stay listed in their own group.
+        assertEquals(List.of("Q&A waiting", "Q&A stopped"), titles(built, GroupKind.QA));
         assertEquals(List.of("Stopped"), titles(built, GroupKind.IDLE));
         assertEquals(List.of(), kinds(inbox(new Query(Optional.empty(), "is:flagged"))));
         assertEquals(List.of(GroupKind.QA), kinds(inbox(new Query(Optional.empty(), "is:qa"))));
@@ -461,7 +463,7 @@ class InboxModelTest {
         assertEquals(List.of(GroupKind.RUNNING, GroupKind.QA), kinds(running));
         assertEquals(List.of("Working"), titles(running, GroupKind.RUNNING));
         assertEquals(List.of("Q&A waiting", "Q&A busy"), titles(running, GroupKind.QA),
-                "every listed Q&A row is running");
+                "only the running Q&A rows answer is:running");
 
         Inbox needs = inbox(new Query(Optional.empty(), "is:needs"));
         assertEquals(List.of(GroupKind.NEEDS_YOU, GroupKind.QA), kinds(needs));

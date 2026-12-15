@@ -585,6 +585,62 @@ public final class EditorAskCoordinator implements EditorAskAnswerDelegate, Auto
     }
 
     /**
+     * Deletes one checkout's Q&A: the running execution is stopped, the
+     * checkout's in-memory state is dropped, and the durable history
+     * partition is deleted. The confirm-and-delete Forget calls this BEFORE
+     * the row leaves the catalog, so the row binder's retained-history rule
+     * sees an empty partition and lets the row go; a question submitted
+     * afterwards re-mints the row over an empty history. Serialized with
+     * this checkout's admissions, so a question already in the queue is
+     * stopped, never half-admitted. Blocking (history I/O): background
+     * thread only.
+     */
+    public CompletableFuture<Void> forget(String root) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        Runnable body = () -> {
+            try {
+                Checkout forgotten = checkouts.remove(root);
+                if (forgotten != null) {
+                    if (forgotten.row != null) {
+                        byRow.remove(forgotten.row, forgotten);
+                    }
+                    String executionId;
+                    synchronized (forgotten.commitLock) {
+                        executionId = forgotten.exec == null ? null : forgotten.exec.executionId;
+                        forgotten.exec = null;
+                    }
+                    try {
+                        forgotten.lane.shutdown();
+                    } catch (RuntimeException e) {
+                        LOG.log(Level.WARNING, "editor ask lane shutdown during finish failed", e);
+                    }
+                    if (executionId != null) {
+                        stopQuietly(executionId);
+                    }
+                }
+                history.forget(root);
+                done.complete(null);
+            } catch (Throwable e) {
+                done.completeExceptionally(e);
+            }
+        };
+        Checkout c = checkouts.get(root);
+        if (c == null) {
+            // No live checkout in this process (fresh start after a restart):
+            // nothing to stop, only the partition to delete.
+            try {
+                executor.execute(body);
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
+            }
+            return done;
+        }
+        c.admission.execute(body, () -> done.completeExceptionally(
+                new IllegalStateException("Drydock is shutting down; the Q&A history was not deleted.")));
+        return done;
+    }
+
+    /**
      * Shutdown: unfinished turns settle (nothing is sent again), live
      * executions are stopped, persistence drains. Each step is isolated.
      */

@@ -679,10 +679,14 @@ public final class TaskTreeModel {
         List<IdleWorktree> stale = new ArrayList<>();
         // A nested babysitter occupies its detached worktree just like a
         // top-level row occupies its own: neither worktree is offered for
-        // Start.
+        // Start. A Q&A row never occupies: it is the checkout's permanent
+        // fixture, invisible between turns, so its presence must not hide
+        // the worktree from listing, stale classification and removal.
         Set<Path> occupied = new LinkedHashSet<>();
         tasks.forEach(task -> {
-            occupied.add(task.session().workingDirectory());
+            if (!task.session().editorQa()) {
+                occupied.add(task.session().workingDirectory());
+            }
             task.babysitters().forEach(babysitter ->
                     occupied.add(babysitter.session().workingDirectory()));
         });

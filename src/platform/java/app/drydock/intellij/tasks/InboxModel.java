@@ -607,8 +607,9 @@ final class InboxModel {
      * section. {@code is:flagged} admits a flagged session wherever it sits,
      * since the flag follows the session. A Q&A row sits in its own group by
      * purpose, whatever its activity: it still answers {@code is:running}
-     * (it is listed only while running) and {@code is:needs} while it waits
-     * for the user, but not {@code is:flagged}, which Q&A rows do not carry.
+     * (only its running rows match the term) and {@code is:needs} while it
+     * waits for the user, but not {@code is:flagged}, which Q&A rows do not
+     * carry.
      */
     private static boolean matchesSessionTerm(Set<GroupKind> only, Placed one) {
         if (!(one.item() instanceof SessionItem session)) {
@@ -674,10 +675,11 @@ final class InboxModel {
         ordered.sort(Comparator.comparing((SessionAt at) -> at.row().session().lastOpenedAt()).reversed());
         for (SessionAt at : ordered) {
             if (at.row().session().editorQa()) {
-                if (at.row().running()) {
-                    placed.add(new Placed(GroupKind.QA, new SessionItem(at.row(), at.project(), List.of()),
-                            List.of(), List.of()));
-                }
+                // Always placed: a Q&A row shown only while running is a
+                // session the user can never finish, and its checkout's
+                // worktree stays occupied by an invisible occupier.
+                placed.add(new Placed(GroupKind.QA, new SessionItem(at.row(), at.project(), List.of()),
+                        List.of(), List.of()));
             } else {
                 placed.add(placedSession(at, attached, matchReferences));
             }

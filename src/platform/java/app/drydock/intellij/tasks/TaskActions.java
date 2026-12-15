@@ -9,6 +9,7 @@ import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.PrInfo.PrLifecycle;
 import app.drydock.git.WorktreeService;
 import app.drydock.intellij.DrydockPluginService;
+import app.drydock.intellij.editorqa.EditorAskService;
 import app.drydock.intellij.DrydockSessionsListener;
 import app.drydock.intellij.agent.AgentConsoles;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
@@ -105,6 +106,59 @@ final class TaskActions {
 
     private static final long REMOVE_TIMEOUT_SECONDS = 120;
     private static final long FLAG_TIMEOUT_SECONDS = 30;
+
+    /**
+     * Confirm-and-delete Finish of a checkout's Q&A session: the history
+     * partition and the row are deleted after an explicit confirmation; the
+     * row is re-minted by the next question. Available on every Q&A row,
+     * running or not — a running execution is stopped by the deletion paths
+     * (Forget's forgetConsole, the coordinator's own stop) — because a
+     * session that blocks cleanup must always be finishable.
+     */
+    static final AnAction FINISH_QA = new DumbAwareAction("Finish Q&A Session",
+            "Delete this Q&A session and its question history", AllIcons.Actions.Cancel) {
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setVisible(e.getData(INBOX_QA) != null);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            TaskRow row = e.getData(INBOX_QA);
+            Project project = e.getProject();
+            if (row == null || project == null || project.isDisposed()) {
+                return;
+            }
+            String worktree = row.session().workingDirectory().getFileName().toString();
+            if (Messages.showOkCancelDialog(project,
+                    "Finish the Q&A session of " + worktree + "? Its question history is deleted permanently."
+                            + " The worktree and its files are not touched.",
+                    "Finish Q&A Session", "Finish", "Cancel", AllIcons.Actions.Cancel) != Messages.OK) {
+                return;
+            }
+            DrydockPluginService plugin = DrydockPluginService.getInstance();
+            Optional<EditorAskService> ask = plugin.editorAsk();
+            if (ask.isEmpty()) {
+                Messages.showErrorDialog(project, "The editor Q&A service is not running.", "Drydock");
+                return;
+            }
+            ask.get().finish(DrydockStartupActivity.sessions(project), row.session())
+                    .whenComplete((ignored, failure) -> {
+                        if (failure != null && !project.isDisposed()) {
+                            ApplicationManager.getApplication().invokeLater(() ->
+                                    Messages.showErrorDialog(project,
+                                            "The Q&A session could not be finished: "
+                                                    + EditorAskService.reason(failure), "Drydock"),
+                                    ModalityState.nonModal(), project.getDisposed());
+                        }
+                    });
+        }
+    };
 
     /**
      * The actions the context menu offers but the toolbar does not: the
@@ -823,9 +877,12 @@ final class TaskActions {
                 List<Path> removed = new ArrayList<>();
                 // T41: the guard's own inputs, read off the EDT once -- the
                 // receipts' store root and the live catalog session ids.
+                // Q&A rows never hold a worktree: they carry no task claims,
+                // so naming them would only block a removal no receipt backs.
                 Path storeRoot = DrydockPluginService.getInstance().taskService().root();
                 Set<String> liveSessions = DrydockPluginService.getInstance().stateStore().state().sessions()
                         .stream()
+                        .filter(row -> !row.editorQa())
                         .map(row -> row.id().toString())
                         .collect(Collectors.toUnmodifiableSet());
                 try (WorktreeService worktrees = new WorktreeService()) {

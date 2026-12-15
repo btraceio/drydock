@@ -127,6 +127,9 @@ public final class SessionDone {
         Path directory = WorktreeService.canonical(session.workingDirectory());
         List<String> otherTasks = DrydockPluginService.getInstance().stateStore().state().sessions().stream()
                 .filter(other -> !other.id().equals(session.id()))
+                // A Q&A row is the checkout's permanent fixture, not another
+                // session to forget first; it never blocks a removal offer.
+                .filter(other -> !other.editorQa())
                 .filter(other -> WorktreeService.canonical(other.workingDirectory()).equals(directory))
                 .map(ManagedAgentSession::displayName)
                 .toList();
@@ -211,9 +214,12 @@ public final class SessionDone {
     }
 
     /** The live catalog session ids (T07: a session id is live while the catalog holds its row).
-     * Also the bulk cleanup's membership check for its post-deletion worktree guards. */
+     * Also the bulk cleanup's membership check for its post-deletion worktree guards.
+     * Q&A rows never hold a worktree: they carry no task claims, so naming them
+     * would only block a removal no receipt backs. */
     static Set<String> liveSessionIds() {
         return DrydockPluginService.getInstance().stateStore().state().sessions().stream()
+                .filter(row -> !row.editorQa())
                 .map(row -> row.id().toString())
                 .collect(Collectors.toUnmodifiableSet());
     }
