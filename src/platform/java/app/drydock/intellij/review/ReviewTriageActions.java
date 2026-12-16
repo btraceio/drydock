@@ -9,9 +9,11 @@ import app.drydock.review.FixTarget;
 import app.drydock.review.ReviewAnnotation;
 import app.drydock.review.ReviewInstructions;
 import app.drydock.review.ReviewScope;
+import app.drydock.review.Severity;
 import app.drydock.review.Triage;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -129,9 +131,66 @@ public final class ReviewTriageActions {
         });
     }
 
-    /** Whether {@code finding} may be deleted: the reviewer's own comment, still a draft (pure). */
+    /**
+     * Whether {@code finding} may be deleted or edited: the reviewer's own
+     * comment, still a draft, with the message an edit rewrites -- a
+     * comment's thread starts with its text, so an empty thread is no comment
+     * the reviewer can edit (pure). The one gate for both: the Outbox's Edit
+     * and Delete links, the editing composer, and the store writes.
+     */
     static boolean deletable(ReviewAnnotation finding) {
-        return "You".equals(finding.author()) && isDraft(finding);
+        return "You".equals(finding.author()) && isDraft(finding) && !finding.thread().isEmpty();
+    }
+
+    /**
+     * Thrown inside {@link #edit}'s store mutation to refuse it: the store
+     * writes nothing for a throwing transform. Never escapes {@link #edit}.
+     */
+    private static final class NotEditable extends RuntimeException {
+        NotEditable() {
+            super(null, null, false, false);
+        }
+    }
+
+    /**
+     * Edits the reviewer's own comment: the first thread message's text is
+     * replaced (re-dated), replies kept, and the severity in force becomes the
+     * given one — base severity set, override cleared — when the finding is
+     * {@linkplain #deletable deletable}. The future's value is the edited
+     * comment; empty when no finding lives under {@code key} or it may not be
+     * edited, and the store is left untouched. The gate is judged inside the
+     * store's atomic mutation, on the finding it re-reads under its lock: a
+     * check on an earlier read could be stale by the write (a send that
+     * marked it SENT, a post, a delete-and-replace in between).
+     */
+    public CompletableFuture<Optional<ReviewAnnotation>> edit(ReviewAnnotation.Key key, String text,
+                                                              Severity severity) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(text, "text");
+        return onExecutor(() -> {
+            try {
+                return store.mutate(key, finding -> {
+                    if (!deletable(finding)) {
+                        throw new NotEditable();
+                    }
+                    return rewritten(finding, text, clock.instant())
+                            .withSeverity(severity).withSeverityOverride(null);
+                });
+            } catch (NotEditable refused) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    /**
+     * {@code finding}'s first message re-dated at {@code at} with {@code text};
+     * replies kept (pure). Only for a {@linkplain #deletable deletable}
+     * finding, whose thread is never empty.
+     */
+    private static ReviewAnnotation rewritten(ReviewAnnotation finding, String text, Instant at) {
+        List<ReviewAnnotation.Message> thread = new ArrayList<>(finding.thread());
+        thread.set(0, new ReviewAnnotation.Message(thread.get(0).author(), at, text));
+        return finding.withThread(thread);
     }
 
     /**

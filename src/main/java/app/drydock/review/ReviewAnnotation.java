@@ -255,6 +255,28 @@ public record ReviewAnnotation(
                 Optional.ofNullable(override), status, github, postToPr, triage, withheldBy);
     }
 
+    /**
+     * Sets the severity the reviewer chose (a human annotation's own severity,
+     * as {@link #human} stores it). Unlike {@link #withSeverityOverride} this
+     * replaces the finding's own severity rather than recording a human
+     * decision on top of an agent's.
+     */
+    public ReviewAnnotation withSeverity(Severity newSeverity) {
+        return new ReviewAnnotation(scopeId, id, file, startKey, endKey, newSeverity, confidence,
+                title, author, at, evidence, patch, deviatesFrom, asks, thread, severityOverride, status,
+                github, postToPr, triage, withheldBy);
+    }
+
+    /**
+     * Replaces the thread's messages, keeping the rest of the finding: an
+     * edited comment's text is written this way, its replies preserved.
+     */
+    public ReviewAnnotation withThread(List<Message> newThread) {
+        return new ReviewAnnotation(scopeId, id, file, startKey, endKey, severity, confidence,
+                title, author, at, evidence, patch, deviatesFrom, asks, List.copyOf(newThread),
+                severityOverride, status, github, postToPr, triage, withheldBy);
+    }
+
     /** Re-keys this finding onto another scope (see {@code AnnotationStore.adoptLegacy}). */
     public ReviewAnnotation withScopeId(String newScopeId) {
         return new ReviewAnnotation(newScopeId, id, file, startKey, endKey, severity, confidence,

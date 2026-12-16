@@ -256,6 +256,75 @@ class ReviewTriageActionsTest {
     }
 
     @Test
+    void editReplacesTheTextAndSeverityOfTheReviewersOwnDraftComment() {
+        ReviewAnnotation comment = ownComment("c1", true).withReply(
+                        new ReviewAnnotation.Message("Claude", AT, "the reply stays"))
+                .withSeverityOverride(Severity.BLOCKING);
+        store.upsert(comment);
+
+        ReviewAnnotation edited = await(actions.edit(comment.key(), "renamed it", Severity.QUESTION)).orElseThrow();
+        assertEquals(Optional.of(edited), store.byKey(comment.key()));
+        assertEquals("renamed it", edited.thread().get(0).text());
+        assertEquals(NOW, edited.thread().get(0).at(), "an edit re-dates the comment");
+        assertEquals("You", edited.thread().get(0).author());
+        assertEquals(Severity.QUESTION, edited.severity());
+        assertTrue(edited.severityOverride().isEmpty(),
+                "the composer prefills from the severity in force; saving makes the chip it");
+        assertEquals(Severity.QUESTION, edited.effectiveSeverity());
+        assertEquals(List.of(new ReviewAnnotation.Message("Claude", AT, "the reply stays")),
+                edited.thread().subList(1, edited.thread().size()), "replies are kept");
+        assertTrue(edited.postToPr(), "the lane is unchanged");
+    }
+
+    @Test
+    void editLeavesAPostedCommentAndAnAgentFindingAlone() {
+        ReviewAnnotation posted = ownComment("c1", true)
+                .withGithub(new ReviewAnnotation.GitHubComment(7, "https://example.test/c/7", false));
+        ReviewAnnotation agents = finding("f1", Triage.PROPOSED, false);
+        store.upsert(posted);
+        store.upsert(agents);
+
+        assertTrue(await(actions.edit(posted.key(), "no", Severity.BLOCKING)).isEmpty(),
+                "a posted comment lives on the pull request");
+        assertTrue(await(actions.edit(agents.key(), "no", Severity.BLOCKING)).isEmpty(),
+                "an agent's finding is triaged, not edited");
+        assertEquals(posted, stored(posted.id()));
+        assertEquals(agents, stored(agents.id()));
+    }
+
+    @Test
+    void aCommentWithNoMessageIsNeitherEditedNorDeleted() {
+        ReviewAnnotation empty = ownComment("c1", true).withThread(List.of());
+        store.upsert(empty);
+
+        assertFalse(ReviewTriageActions.deletable(empty), "the one gate refuses an empty thread");
+        assertTrue(ReviewTriageActions.deletable(ownComment("c2", true)));
+        assertTrue(await(actions.edit(empty.key(), "renamed it", Severity.BLOCKING)).isEmpty(),
+                "refused, not an index error from rewriting a missing first message");
+        assertEquals(empty, stored(empty.id()), "the store is left untouched");
+        assertTrue(await(actions.delete(empty.key())).isEmpty());
+        assertEquals(empty, stored(empty.id()));
+    }
+
+    @Test
+    void editJudgesTheGateOnTheFindingTheStoreHoldsAtTheWrite() {
+        ReviewAnnotation draft = ownComment("c1", true);
+        store.upsert(draft);
+        // The comment is sent to the session after the Edit link was drawn from the draft.
+        store.upsert(draft.withStatus(AnnotationStatus.SENT));
+
+        assertTrue(await(actions.edit(draft.key(), "renamed it", Severity.BLOCKING)).isEmpty());
+        assertEquals(draft.withStatus(AnnotationStatus.SENT), stored(draft.id()),
+                "a sent comment's text is no longer the reviewer's to change");
+    }
+
+    @Test
+    void editOfAnUnknownKeyChangesNothing() {
+        assertTrue(await(actions.edit(new ReviewAnnotation.Key("rs_a", "absent"), "no", Severity.BLOCKING))
+                .isEmpty());
+    }
+
+    @Test
     void dismissKeepsEveryUnrelatedField() {
         ReviewAnnotation original = finding("f1", Triage.PROPOSED, true);
         store.upsert(original);
