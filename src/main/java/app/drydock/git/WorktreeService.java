@@ -1,5 +1,6 @@
 package app.drydock.git;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.process.ProcessResult;
 import app.drydock.process.ProcessRunner;
 import app.drydock.process.ProcessTimeoutException;
@@ -8,7 +9,9 @@ import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
 /**
  * Discovers and removes git worktrees for a repository by invoking the
@@ -586,6 +590,17 @@ public final class WorktreeService implements AutoCloseable {
             // already the state on disk. Treat it as success and fall through
             // to the branch-delete step so the caller can refresh the UI to
             // mirror reality instead of stranding a row that no longer exists.
+            // A failed removal can leave the registry clean while a
+            // half-deleted directory survives on disk (git unlinks what it
+            // can, deregisters, then dies on an owner-unwritable directory);
+            // isWorktreeLeftover fingerprints that state by the dangling
+            // gitdir pointer a registered worktree can never have -- anything
+            // else keeps hands off, and prune clears a registry that is
+            // stale rather than clean.
+            if (Files.exists(normalizedTarget) && isWorktreeLeftover(normalizedTarget)) {
+                deleteLeftoverTree(normalizedTarget);
+            }
+            run(List.of(git.toString(), "-C", repositoryRoot.toString(), "worktree", "prune"));
         } else if (force == ForceMode.ALL) {
             // User-confirmed destructive delete: double-force overrides both
             // uncommitted work and a lock -- a single --force discards the
@@ -607,6 +622,15 @@ public final class WorktreeService implements AutoCloseable {
                     // work, and no plain --force overrides it: surface it (with
                     // git's reason) so the UI can ask before double-forcing.
                     throw new WorktreeLockedException(normalizedTarget, targetEntry.flatMap(Worktree::lockReason));
+                } else if (!registeredWorktree(git, repositoryRoot, normalizedTarget)) {
+                    // git's mid-deletion failure deregisters the worktree
+                    // while the half-deleted directory survives on disk; the
+                    // dirt isClean() would now see is git's own deletion
+                    // debris, not user work, so recover before classifying.
+                    ProcessResult recovered = removeWithRecovery(git, repositoryRoot, normalizedTarget, removeCommand);
+                    if (recovered.exitCode() != 0) {
+                        throw new GitCommandFailedException(removeCommand, removed.exitCode(), ProcessRunner.excerpt(removed.stderr()));
+                    }
                 } else if (mayRetryWithForce(git, normalizedTarget)) {
                     forceRemove(git, repositoryRoot, normalizedTarget);
                 } else if (Files.exists(normalizedTarget) && !isClean(git, normalizedTarget)) {
@@ -614,7 +638,13 @@ public final class WorktreeService implements AutoCloseable {
                     // such so the UI can offer a confirmed forced delete.
                     throw new WorktreeNotCleanException(normalizedTarget);
                 } else {
-                    throw new GitCommandFailedException(removeCommand, removed.exitCode(), ProcessRunner.excerpt(removed.stderr()));
+                    // Not a lock, not dirt, not a missing tree: the most
+                    // likely leftover refusal is a deletion failure, so let
+                    // the recovery pass have a go before reporting defeat.
+                    ProcessResult recovered = removeWithRecovery(git, repositoryRoot, normalizedTarget, removeCommand);
+                    if (recovered.exitCode() != 0) {
+                        throw new GitCommandFailedException(removeCommand, removed.exitCode(), ProcessRunner.excerpt(removed.stderr()));
+                    }
                 }
             }
         }
@@ -990,7 +1020,7 @@ public final class WorktreeService implements AutoCloseable {
         List<String> command = List.of(
                 git.toString(), "-C", repositoryRoot.toString(),
                 "worktree", "remove", "--force", "--force", worktree.toString());
-        ProcessResult forced = run(command);
+        ProcessResult forced = removeWithRecovery(git, repositoryRoot, worktree, command);
         if (forced.exitCode() != 0) {
             throw new GitCommandFailedException(command, forced.exitCode(), ProcessRunner.excerpt(forced.stderr()));
         }
@@ -1001,10 +1031,168 @@ public final class WorktreeService implements AutoCloseable {
         List<String> command = List.of(
                 git.toString(), "-C", repositoryRoot.toString(),
                 "worktree", "remove", "--force", worktree.toString());
-        ProcessResult result = run(command);
+        ProcessResult result = removeWithRecovery(git, repositoryRoot, worktree, command);
         if (result.exitCode() != 0) {
             throw new GitCommandFailedException(command, result.exitCode(), ProcessRunner.excerpt(result.stderr()));
         }
+    }
+
+    /**
+     * Runs one {@code git worktree remove} invocation, recovering the two
+     * ways a removal can fail against a tree holding owner-unwritable
+     * directories.
+     *
+     * <p>git deletes a worktree's files itself, and unlinking a directory
+     * entry needs write permission on the directory holding it -- never on
+     * the entry itself. Drydock publishes read-only trees (workflow staging,
+     * see {@code app.drydock.sdlc.WorkflowStagingLayout}) under the plugin's
+     * base directory, which a sandbox IDE puts inside the worktree it was
+     * launched from, so a removal can die with "Permission denied" although
+     * the user asked for exactly this destruction. Recovery never keys off
+     * the failure text (git's wording is localized): first ask git whether
+     * the worktree is still registered, because a failed attempt can leave
+     * the worktree deregistered with a half-deleted directory on disk (git
+     * unlinks what it can, deregisters, then dies on the unwritable
+     * directory) -- that leftover is deleted and the registry pruned.
+     * Otherwise the owner-write suppression on the worktree's directories
+     * is cleared and the same command is re-run once.</p>
+     */
+    private static ProcessResult removeWithRecovery(Path git, Path repositoryRoot, Path worktree, List<String> command) {
+        ProcessResult result = run(command);
+        for (int attempt = 0; result.exitCode() != 0 && attempt < 2; attempt++) {
+            if (!registeredWorktree(git, repositoryRoot, worktree)) {
+                deleteLeftoverTree(worktree);
+                ProcessResult pruned = run(List.of(
+                        git.toString(), "-C", repositoryRoot.toString(), "worktree", "prune"));
+                if (pruned.exitCode() != 0) {
+                    LOG.log(Level.WARNING, "git worktree prune failed after removing the leftover of "
+                            + worktree + ": " + ProcessRunner.excerpt(pruned.stderr()));
+                }
+                // The registry is clean and the directory is gone: the state
+                // the caller asked for is reached, whatever exit code git
+                // died with.
+                return new ProcessResult(0, result.stdout(), result.stderr());
+            }
+            if (clearOwnerWriteProtection(worktree) == 0) {
+                break;
+            }
+            result = run(command);
+        }
+        return result;
+    }
+
+    /** Whether {@code git worktree list} still carries an entry for {@code worktree}. */
+    private static boolean registeredWorktree(Path git, Path repositoryRoot, Path worktree) {
+        ProcessResult list = run(List.of(
+                git.toString(), "-C", repositoryRoot.toString(), "worktree", "list", "--porcelain"));
+        if (list.exitCode() != 0) {
+            // Conservative: an unanswerable registry is treated as one that
+            // still owns the tree, so no leftover is deleted behind git's
+            // back.
+            return true;
+        }
+        return list.stdout().lines()
+                .filter(line -> line.startsWith("worktree "))
+                .anyMatch(line -> samePath(Path.of(line.substring("worktree ".length())), worktree));
+    }
+
+    /**
+     * Whether a directory no longer in {@code git worktree list} is the
+     * leftover of a failed removal rather than something worth keeping. A
+     * registered worktree always carries a {@code .git} file whose gitdir
+     * pointer resolves into the repository's {@code .git/worktrees/<name>};
+     * git deregisters a worktree by deleting that directory, so a surviving
+     * {@code .git} file pointing at a gitdir that no longer exists is the
+     * fingerprint of a removal that died mid-deletion. Anything else -- no
+     * {@code .git} file at all, an unresolvable or foreign pointer -- keeps
+     * its hands off: a stale sidebar row must never delete a directory the
+     * user has repurposed.
+     */
+    private static boolean isWorktreeLeftover(Path dir) {
+        Path gitFile = dir.resolve(".git");
+        if (!Files.isRegularFile(gitFile)) {
+            return false;
+        }
+        try {
+            String pointer = Files.readAllLines(gitFile).stream().findFirst().orElse("");
+            if (!pointer.startsWith("gitdir:")) {
+                return false;
+            }
+            Path target = dir.getFileSystem()
+                    .getPath(pointer.substring("gitdir:".length()).strip());
+            if (!target.isAbsolute()) {
+                target = dir.resolve(target).normalize();
+            }
+            return !Files.exists(target);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Deletes a deregistered worktree's leftover directory without
+     * following symlinks, restoring owner-write on the directories that
+     * would otherwise block the deletions (files' own permissions never
+     * block unlinking; only their directory's does). Never throws: a
+     * leftover that survives is logged, not escalated, because the registry
+     * is already clean and the branch-delete step must still run.
+     */
+    private static void deleteLeftoverTree(Path root) {
+        try {
+            deleteLeftover(root);
+        } catch (IOException | RuntimeException e) {
+            LOG.log(Level.WARNING, "could not delete the leftover worktree directory " + root, e);
+        }
+    }
+
+    private static void deleteLeftover(Path dir) throws IOException {
+        OwnerOnlyFiles.apply(dir, OwnerOnlyFiles.DIRECTORY);
+        List<Path> children;
+        try (Stream<Path> listed = Files.list(dir)) {
+            children = listed.toList();
+        }
+        for (Path child : children) {
+            if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                deleteLeftover(child);
+            } else {
+                Files.deleteIfExists(child);
+            }
+        }
+        Files.deleteIfExists(dir);
+    }
+
+    /**
+     * Restores owner-write on every directory under {@code root} that lacks
+     * it, parent-first so an unenterable directory is fixed before its
+     * children are enumerated. Returns the number of directories changed;
+     * zero on a filesystem without POSIX permissions (there the OS ACLs
+     * govern deletion and git's own failure stands).
+     */
+    private static int clearOwnerWriteProtection(Path dir) {
+        if (!OwnerOnlyFiles.posix(dir)) {
+            return 0;
+        }
+        int fixed = 0;
+        try {
+            if (!Files.getPosixFilePermissions(dir).contains(PosixFilePermission.OWNER_WRITE)) {
+                OwnerOnlyFiles.apply(dir, OwnerOnlyFiles.DIRECTORY);
+                fixed++;
+            }
+        } catch (IOException e) {
+            return fixed;
+        }
+        List<Path> children;
+        try (Stream<Path> listed = Files.list(dir)) {
+            children = listed.toList();
+        } catch (IOException e) {
+            return fixed;
+        }
+        for (Path child : children) {
+            if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                fixed += clearOwnerWriteProtection(child);
+            }
+        }
+        return fixed;
     }
 
     /**
