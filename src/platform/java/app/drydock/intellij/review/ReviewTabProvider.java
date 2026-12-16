@@ -2326,6 +2326,14 @@ final class ReviewTabProvider {
                     }
 
                     @Override
+                    public CompletableFuture<Optional<String>> update(String text, Severity severity) {
+                        // A conversion composer writes a new comment; only an editing
+                        // composer (opened with a Prefill) ever calls update.
+                        return CompletableFuture.failedFuture(
+                                new IllegalStateException("A conversion composer does not edit comments"));
+                    }
+
+                    @Override
                     public void close() {
                         layer.closeComposer();
                         // A stored submit completes the outcome before its close() runs, so this
