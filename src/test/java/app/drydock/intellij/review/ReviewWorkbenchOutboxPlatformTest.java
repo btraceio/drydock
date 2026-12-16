@@ -44,6 +44,16 @@ public class ReviewWorkbenchOutboxPlatformTest extends BasePlatformTestCase {
         return ReviewAnnotation.human("rs_1", "src/A.java", key, key, new ReviewAnnotation.Message("You", Instant.EPOCH, text));
     }
 
+    /** An agent's finding: authored, never deletable. */
+    private static ReviewAnnotation agentFinding() {
+        return new ReviewAnnotation("rs_1", "f1", "src/A.java", "n3", "n3",
+                app.drydock.review.Severity.BLOCKING, app.drydock.review.Confidence.HIGH,
+                Optional.of("Agent title"), "Claude", Instant.EPOCH, List.of(), Optional.empty(),
+                Optional.empty(), List.of(), List.of(new ReviewAnnotation.Message("Claude", Instant.EPOCH, "body")),
+                Optional.empty(), app.drydock.review.AnnotationStatus.OPEN, Optional.empty(), false,
+                Triage.PROPOSED, Optional.empty());
+    }
+
     public void testWithoutASessionTheButtonIsOffAndSaysWhy() {
         ReviewWorkbenchOutbox outbox = outbox();
         outbox.render(OutboxModel.snapshot(List.of(comment("n5", "Rename it.")), false));
@@ -219,6 +229,129 @@ public class ReviewWorkbenchOutboxPlatformTest extends BasePlatformTestCase {
         next.complete(Optional.empty());
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         assertTrue(toPr.isEnabled());
+    }
+
+    public void testOwnDraftCommentsOfferEditAndDeleteAndAgentFindingsDoNot() {
+        ReviewWorkbenchOutbox outbox = outbox();
+        ReviewAnnotation agents = agentFinding();
+        outbox.render(OutboxModel.snapshot(List.of(comment("n5", "Rename it."), agents), false));
+        outbox.setOpen(true);
+        assertEquals(1, links(outbox, ReviewWorkbenchOutbox.EDIT).size());
+        assertEquals(1, links(outbox, ReviewWorkbenchOutbox.DELETE).size());
+
+        outbox.render(OutboxModel.snapshot(List.of(agents), false));
+        assertEquals("only the reviewer's own comment edits and deletes",
+                List.of(), links(outbox, ReviewWorkbenchOutbox.EDIT));
+        assertEquals(List.of(), links(outbox, ReviewWorkbenchOutbox.DELETE));
+    }
+
+    public void testADeleteIsBusyUntilItCompletesAndHoldsTheSendBack() {
+        CompletableFuture<Optional<String>> deleted = new CompletableFuture<>();
+        List<String> asked = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger asks = new java.util.concurrent.atomic.AtomicInteger();
+        ReviewAnnotation named = comment("n5", "Rename it.");
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { sent.add("send"); return next; }
+            @Override public CompletableFuture<Optional<String>> delete(ReviewAnnotation finding) {
+                asked.add(finding == named ? "n5" : "other");
+                // The first delete stays pending; a second one (after the failed first) is done at once.
+                return asks.getAndIncrement() == 0 ? deleted
+                        : CompletableFuture.completedFuture(Optional.empty());
+            }
+        });
+        outbox.render(OutboxModel.snapshot(List.of(named), true));
+        outbox.setOpen(true);
+
+        ActionLink delete = link(outbox, ReviewWorkbenchOutbox.DELETE);
+        delete.doClick();
+        assertEquals("the comment the row names", List.of("n5"), asked);
+        assertFalse("off while the delete runs", delete.isEnabled());
+        assertFalse("a delete in flight holds the send back", outbox.send.isEnabled());
+        outbox.send.doClick();
+        assertEquals("no send while the lanes change", List.of(), sent);
+
+        deleted.completeExceptionally(new IllegalStateException("store closed"));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(delete.isEnabled());
+        assertTrue(outbox.send.isEnabled());
+        assertEquals("Could not delete it: store closed", outbox.notice.getText());
+
+        delete.doClick();
+        deleted.complete(Optional.empty());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue("a deleted comment is gone: nothing to say", outbox.notice.getText().isEmpty());
+    }
+
+    public void testADeleteInFlightStaysBusyAcrossARowReRender() {
+        CompletableFuture<Optional<String>> deleted = new CompletableFuture<>();
+        ReviewAnnotation named = comment("n5", "Rename it.");
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { sent.add("send"); return next; }
+            @Override public CompletableFuture<Optional<String>> delete(ReviewAnnotation finding) {
+                return deleted;
+            }
+        });
+        outbox.render(OutboxModel.snapshot(List.of(named), true));
+        outbox.setOpen(true);
+        link(outbox, ReviewWorkbenchOutbox.DELETE).doClick();
+        assertFalse(outbox.send.isEnabled());
+
+        // The delete lands: the store change re-renders the rows (the snapshot differs) with
+        // a brand-new link object. The busy state is keyed by the comment, so the replacement
+        // link is off too.
+        outbox.render(OutboxModel.snapshot(List.of(named, agentFinding()), true));
+        assertFalse("the replacement link is busy while its comment's delete runs",
+                link(outbox, ReviewWorkbenchOutbox.DELETE).isEnabled());
+        outbox.send.doClick();
+        assertEquals("no send while the lanes change", List.of(), sent);
+
+        deleted.complete(Optional.empty());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertTrue(link(outbox, ReviewWorkbenchOutbox.DELETE).isEnabled());
+        assertTrue(outbox.send.isEnabled());
+    }
+
+    public void testADeleteThatCouldNotDeleteSaysWhy() {
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { return next; }
+            @Override public CompletableFuture<Optional<String>> delete(ReviewAnnotation finding) {
+                return CompletableFuture.completedFuture(Optional.of(ReviewTabProvider.NOT_DELETED));
+            }
+        });
+        outbox.render(OutboxModel.snapshot(List.of(comment("n5", "Rename it.")), false));
+        outbox.setOpen(true);
+        link(outbox, ReviewWorkbenchOutbox.DELETE).doClick();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("the wiring's refusal is said", ReviewTabProvider.NOT_DELETED, outbox.notice.getText());
+    }
+
+    public void testAnEditHandsTheFindingOverAndARefusalSaysWhy() {
+        List<String> asked = new ArrayList<>();
+        ReviewWorkbenchOutbox outbox = new ReviewWorkbenchOutbox(new ReviewWorkbenchOutbox.Actions() {
+            @Override public CompletableFuture<Optional<String>> send() { return next; }
+            @Override public Optional<String> edit(ReviewAnnotation finding) {
+                asked.add(finding.id());
+                return asked.size() == 1 ? Optional.empty() : Optional.of("Not now.");
+            }
+        });
+        ReviewAnnotation first = comment("n5", "Rename it.");
+        outbox.render(OutboxModel.snapshot(List.of(first), false));
+        outbox.setOpen(true);
+        link(outbox, ReviewWorkbenchOutbox.EDIT).doClick();
+        assertEquals("the comment the row names", List.of(first.id()), asked);
+        assertEquals("an accepted edit opens the composer in the diff", "", outbox.notice.getText());
+
+        ReviewAnnotation second = comment("n7", "Fix it.");
+        outbox.render(OutboxModel.snapshot(List.of(second), false));
+        link(outbox, ReviewWorkbenchOutbox.EDIT).doClick();
+        assertEquals("a refusal is said where the row's actions are", "Not now.", outbox.notice.getText());
+    }
+
+    /** The links labelled {@code text} in the dock's rows. */
+    private static List<ActionLink> links(ReviewWorkbenchOutbox outbox, String text) {
+        return UIUtil.findComponentsOfType(outbox, ActionLink.class).stream()
+                .filter(candidate -> text.equals(candidate.getText()))
+                .toList();
     }
 
     /** The one link labelled {@code text} in the dock's rows. */

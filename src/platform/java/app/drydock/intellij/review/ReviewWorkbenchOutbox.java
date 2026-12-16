@@ -81,6 +81,11 @@ final class ReviewWorkbenchOutbox extends JPanel {
     static final String TO_SESSION = "Fix in Session instead";
     /** A Session item's move to the Pull request lane, in a pull request review. */
     static final String TO_PR = "Post to PR instead";
+    /** The reviewer's own draft comment's edit and delete, in the row's links. */
+    static final String EDIT = "Edit";
+    static final String DELETE = "Delete";
+    static final String EDIT_HINT = "Edit this comment in the diff";
+    static final String DELETE_HINT = "Delete this comment. It was not posted.";
     /** Whether the dock is open; per user. */
     static final String OPEN_KEY = "drydock.review.outbox.open";
     /** The open body's height, unscaled. */
@@ -118,6 +123,24 @@ final class ReviewWorkbenchOutbox extends JPanel {
         default CompletableFuture<Optional<String>> route(ReviewAnnotation finding, boolean toPr) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
+
+        /**
+         * Deletes the reviewer's own draft comment; completes with the message
+         * to show, empty when the comment is gone (the store change re-renders
+         * the lanes).
+         */
+        default CompletableFuture<Optional<String>> delete(ReviewAnnotation finding) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
+        /**
+         * Opens the diff with the comment's hunk shown and the composer there,
+         * pre-filled with the comment's text and severity. Empty when it was
+         * accepted; otherwise the refusal to show. EDT.
+         */
+        default Optional<String> edit(ReviewAnnotation finding) {
+            return Optional.empty();
+        }
     }
 
     private final Actions actions;
@@ -152,6 +175,17 @@ final class ReviewWorkbenchOutbox extends JPanel {
     private final List<ActionLink> moveLinks = new ArrayList<>();
     /** The lane links whose move is in flight; the send waits for them. EDT. */
     private final Set<ActionLink> moving = new HashSet<>();
+    /** The rows' delete links, rebuilt with the rows; off while a send or a delete runs. EDT. */
+    private final List<ActionLink> deleteLinks = new ArrayList<>();
+    /**
+     * The comments whose delete is in flight, keyed by the comment, not the
+     * link: a store change re-renders the rows with brand-new link objects,
+     * and an identity-keyed busy state would enable the replacement mid-delete.
+     * The send waits for these too. EDT.
+     */
+    private final Set<ReviewAnnotation.Key> deleting = new HashSet<>();
+    /** A delete link's finding key, set when the row is built. */
+    private static final String DELETE_KEY_PROPERTY = "drydock.review.outbox.deleteKey";
     /** Whether the Pull request tab shows; only in a pull request review. EDT. */
     private boolean prTab;
     private boolean open;
@@ -292,6 +326,7 @@ final class ReviewWorkbenchOutbox extends JPanel {
         rowsPrTab = prTab;
         rows.removeAll();
         moveLinks.clear();
+        deleteLinks.clear();
         List<OutboxModel.Item> items = prTab ? shown.forPr() : shown.toFix();
         if (items.isEmpty()) {
             JBLabel empty = new JBLabel(prTab ? NOTHING_FOR_PR : shown.countsText().equals("Nothing to send")
@@ -334,17 +369,7 @@ final class ReviewWorkbenchOutbox extends JPanel {
         JPanel head = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         head.setOpaque(false);
         head.add(top, BorderLayout.CENTER);
-        // In a pull request review every item -- the reviewer's own comment included, which is
-        // born for the PR -- can change lanes: fixed by the session in place, or posted to the PR.
-        // At the row's end, where a long place cannot push it out of sight.
-        if (shown.prMode()) {
-            boolean toPr = !prTab;
-            ActionLink move = new ActionLink(moveLabel(toPr),
-                    (ActionListener) e -> route((ActionLink) e.getSource(), finding, toPr));
-            move.setEnabled(!sending);
-            moveLinks.add(move);
-            head.add(move, BorderLayout.EAST);
-        }
+        head.add(rowLinks(finding), BorderLayout.EAST);
         JTextArea text = ReviewTypography.prose(ReviewTypography.Role.BODY);
         text.setText(finding.displayTitle() + (item.commented() ? " · " + COMMENTED : ""));
         JPanel card = new JPanel(new BorderLayout(0, JBUI.scale(4)));
@@ -364,6 +389,66 @@ final class ReviewWorkbenchOutbox extends JPanel {
         String key = finding.startKey();
         String line = key.length() < 2 ? "" : ":" + key.substring(1) + (key.startsWith("o") ? " (removed)" : "");
         return finding.file() + line;
+    }
+
+    /**
+     * A row's end links: the lane move in a pull request review (every item,
+     * the reviewer's own comment included, which is born for the PR), then
+     * Edit and Delete on the reviewer's own comment while it is still a draft
+     * ({@link ReviewTriageActions#deletable}) — at the row's end, where a long
+     * place cannot push them out of sight.
+     */
+    private JComponent rowLinks(ReviewAnnotation finding) {
+        JPanel links = new JPanel(new HorizontalLayout(JBUI.scale(8)));
+        links.setOpaque(false);
+        if (shown.prMode()) {
+            boolean toPr = !prTab;
+            ActionLink move = new ActionLink(moveLabel(toPr),
+                    (ActionListener) e -> route((ActionLink) e.getSource(), finding, toPr));
+            move.setEnabled(!sending);
+            moveLinks.add(move);
+            links.add(move);
+        }
+        if (ReviewTriageActions.deletable(finding)) {
+            ActionLink edit = new ActionLink(EDIT, (ActionListener) e -> edit(finding));
+            edit.setToolTipText(EDIT_HINT);
+            links.add(edit);
+            ActionLink delete = new ActionLink(DELETE,
+                    (ActionListener) e -> deleteComment((ActionLink) e.getSource(), finding));
+            delete.setToolTipText(DELETE_HINT);
+            delete.putClientProperty(DELETE_KEY_PROPERTY, finding.key());
+            delete.setEnabled(!sending && !deleting.contains(finding.key()));
+            deleteLinks.add(delete);
+            links.add(delete);
+        }
+        return links;
+    }
+
+    /** Opens the pre-filled composer in the diff; a refusal is said where the row's actions are. EDT. */
+    private void edit(ReviewAnnotation finding) {
+        actions.edit(finding).ifPresent(refusal -> notice.setText(refusal));
+    }
+
+    /** Deletes one item; its comment's delete is busy until the store's change re-renders the lanes. EDT. */
+    private void deleteComment(ActionLink delete, ReviewAnnotation finding) {
+        if (sending || !deleting.add(finding.key())) {
+            return; // a send reads the lanes now: a delete would race its membership
+        }
+        updateButtons();
+        CompletableFuture<Optional<String>> deleted;
+        try {
+            deleted = actions.delete(finding);
+        } catch (RuntimeException e) {
+            deleted = CompletableFuture.failedFuture(e);
+        }
+        deleted.whenComplete((message, error) -> EventQueue.invokeLater(() -> {
+            deleting.remove(finding.key());
+            updateButtons();
+            // An empty message is a deleted comment: the row goes with the store change, and
+            // the earlier outcome (if any) goes with it.
+            notice.setText(error != null ? "Could not delete it: " + ReviewTabProvider.rootMessage(error)
+                    : message == null ? "" : message.orElse(""));
+        }));
     }
 
     /** Opens or collapses the dock; the choice persists per user. EDT. */
@@ -505,8 +590,13 @@ final class ReviewWorkbenchOutbox extends JPanel {
     private void updateButtons() {
         String label = sending ? SENDING : sendLabel(shown);
         // A move in flight changes a lane the send would read: the send waits for it.
-        boolean canSend = !sending && moving.isEmpty() && shown.pending() && shown.sessionBound();
+        boolean canSend = !sending && moving.isEmpty() && deleting.isEmpty() && shown.pending() && shown.sessionBound();
         moveLinks.forEach(link -> link.setEnabled(!sending && !moving.contains(link)));
+        deleteLinks.forEach(link -> {
+            Object key = link.getClientProperty(DELETE_KEY_PROPERTY);
+            link.setEnabled(!sending && !(key instanceof ReviewAnnotation.Key findingKey
+                    && deleting.contains(findingKey)));
+        });
         send.setText(label);
         send.setEnabled(canSend);
         quickSend.setText(label);

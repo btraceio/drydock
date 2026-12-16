@@ -621,6 +621,9 @@ final class ReviewTabProvider {
         rebuildWorkbenchState();
         onEdt(() -> {
             if (!disposed.get()) {
+                // A pending edit is aimed at a hunk of the diff it was aimed at; a reload can
+                // move it, and a composer opening on the wrong hunk is worse than a lost edit.
+                pendingEdit = null;
                 consumePendingFindingTarget();
             }
         });
@@ -1346,8 +1349,7 @@ final class ReviewTabProvider {
                 if (error != null) {
                     surface.show(Notice.ERROR, DELETE_FAILED + rootMessage(error));
                 } else if (removed.isEmpty()) {
-                    surface.show(Notice.WARNING, "This comment was not deleted: it no longer exists,"
-                            + " or it was already posted or sent to the session.");
+                    surface.show(Notice.WARNING, NOT_DELETED);
                 }
             });
         }
@@ -1886,6 +1888,19 @@ final class ReviewTabProvider {
                 return actions == null ? CompletableFuture.completedFuture(Optional.of(STILL_LOADING))
                         : actions.route(finding.key(), toPr).thenApply(ReviewTabProvider::goneIfEmpty);
             }
+
+            @Override
+            public CompletableFuture<Optional<String>> delete(ReviewAnnotation finding) {
+                ReviewTriageActions actions = provider.triage;
+                return actions == null ? CompletableFuture.completedFuture(Optional.of(STILL_LOADING))
+                        : actions.delete(finding.key()).thenApply(removed -> removed.isEmpty()
+                                ? Optional.of(NOT_DELETED) : Optional.<String>empty());
+            }
+
+            @Override
+            public Optional<String> edit(ReviewAnnotation finding) {
+                return provider.editComment(finding);
+            }
         });
         provider.attachWorkbenchView(outbox::render, parent);
         return Optional.of(outbox);
@@ -2135,6 +2150,7 @@ final class ReviewTabProvider {
                             onEdt(() -> {
                                 if (!ended.get() && latest.get() == generation) {
                                     layer.setDecorations(decorations);
+                                    consumePendingEdit(layer, decorations);
                                 }
                             });
                         });
@@ -2231,7 +2247,20 @@ final class ReviewTabProvider {
         ReviewScope current = scope;
         boolean pullRequestReview = current != null && current.pr().isPresent();
         ReviewCommentComposer composer = new ReviewCommentComposer(range, pullRequestReview,
-                new ReviewCommentComposer.Actions() {
+                composerActions(layer, null, range));
+        layer.openComposer(new ReviewDiffInlays.Composer(range.file(), range.endKey(), composer));
+        composer.focusText();
+        return Optional.empty();
+    }
+
+    /**
+     * The composer's write side: a new comment stored at {@code range}, or —
+     * when {@code key} is given — the comment {@code key} saved with the typed
+     * text and severity, its lane unchanged. Both close on {@code layer}.
+     */
+    private ReviewCommentComposer.Actions composerActions(ReviewDiffInlays layer, ReviewAnnotation.Key key,
+                                                          DiffSelection.Range range) {
+        return new ReviewCommentComposer.Actions() {
             @Override
             public CompletableFuture<Optional<String>> submit(String text, Severity severity, boolean toPr) {
                 return addComment(range, text, severity, toPr)
@@ -2239,13 +2268,15 @@ final class ReviewTabProvider {
             }
 
             @Override
+            public CompletableFuture<Optional<String>> update(String text, Severity severity) {
+                return updateComment(key, text, severity);
+            }
+
+            @Override
             public void close() {
                 layer.closeComposer();
             }
-        });
-        layer.openComposer(new ReviewDiffInlays.Composer(range.file(), range.endKey(), composer));
-        composer.focusText();
-        return Optional.empty();
+        };
     }
 
     /**
@@ -2354,6 +2385,106 @@ final class ReviewTabProvider {
 
     /** {@link #addComment}'s answer once a comment is stored. */
     static final String COMMENT_ADDED = "Comment added to the Outbox.";
+    /** What an edit says when it did not save: gone already, or no longer a draft. */
+    static final String NOT_EDITED = "This comment was not saved: it no longer exists,"
+            + " or it was already posted or sent to the session.";
+    /** What a delete says when it did not delete: gone already, or no longer a draft. */
+    static final String NOT_DELETED = "This comment was not deleted: it no longer exists,"
+            + " or it was already posted or sent to the session.";
+
+    /**
+     * Saves an edit of the reviewer's own comment {@code key}: its first
+     * message's text and severity are replaced, replies and lane kept.
+     * Off the EDT, on the plugin's executor.
+     */
+    private CompletableFuture<Optional<String>> updateComment(ReviewAnnotation.Key key, String text,
+                                                              Severity severity) {
+        ReviewTriageActions actions = triage;
+        if (actions == null) {
+            return CompletableFuture.completedFuture(Optional.of(STILL_LOADING));
+        }
+        return actions.edit(key, text, severity)
+                .thenApply(edited -> edited.isEmpty() ? Optional.of(NOT_EDITED) : Optional.<String>empty());
+    }
+
+    /** The edit waiting for its hunk's layer to decorate (EDT); null when no edit is pending. */
+    private ReviewAnnotation pendingEdit;
+
+    /**
+     * The outbox's Edit on the reviewer's own draft comment: shows its hunk
+     * and opens the composer there, pre-filled, its default button saving the
+     * edit in the comment's lane. Empty when accepted; otherwise the refusal
+     * to show. EDT. The gate and the prefill read the store, not the rendered
+     * row (it can be arbitrarily stale); a hunk the snapshot no longer lists
+     * is refused, never parked — a pending edit no layer ever decorates
+     * silently drops the edit.
+     */
+    private Optional<String> editComment(ReviewAnnotation finding) {
+        ReviewTabModel.Snapshot rows = snapshot;
+        if (rows == null || scope == null) {
+            return Optional.of(STILL_LOADING);
+        }
+        // An in-memory, synchronized read: no executor hop for one map lookup.
+        AnnotationStore annotations = store;
+        ReviewAnnotation stored = annotations == null ? null : annotations.byKey(finding.key()).orElse(null);
+        if (stored == null || !ReviewTriageActions.deletable(stored)) {
+            return Optional.of(NOT_EDITED);
+        }
+        boolean hunkListed = rows.files().stream().filter(row -> row.path().equals(stored.file()))
+                .anyMatch(row -> homeHunk(row.diff(), stored.startKey()) >= 0);
+        if (!hunkListed) {
+            return Optional.of(FINDING_GONE_HUNK);
+        }
+        Optional<ReviewDiffInlays> showing = layers.stream()
+                .filter(layer -> showsFinding(layer, stored))
+                .findFirst();
+        if (showing.isPresent()) {
+            openEditComposer(showing.get(), stored);
+            return Optional.empty();
+        }
+        pendingEdit = stored;
+        showLine(stored.file(), stored.startKey());
+        return Optional.empty();
+    }
+
+    /** Whether {@code layer}'s current decorations show the edited comment (pure). */
+    private static boolean showsFinding(ReviewDiffInlays layer, ReviewAnnotation finding) {
+        ReviewDiffInlays.Decorations shown = layer.decorations();
+        return shown != null && shown.path().equals(finding.file())
+                && shown.findings().stream().anyMatch(shownFinding -> shownFinding.key().equals(finding.key()));
+    }
+
+    /**
+     * Opens the editing composer under the edited comment's last line in
+     * {@code layer}'s diff; the store change rewrites its card and row.
+     * {@code finding} passed {@link #editComment}'s
+     * {@link ReviewTriageActions#deletable} gate, so its thread starts with
+     * the comment's text. EDT.
+     */
+    private void openEditComposer(ReviewDiffInlays layer, ReviewAnnotation finding) {
+        ReviewScope current = scope;
+        boolean pullRequestReview = current != null && current.pr().isPresent();
+        DiffSelection.Range range = new DiffSelection.Range(finding.file(), finding.startKey(), finding.endKey(),
+                false);
+        ReviewCommentComposer composer = new ReviewCommentComposer(range, pullRequestReview,
+                new ReviewCommentComposer.Prefill(finding.thread().get(0).text(), finding.effectiveSeverity()),
+                composerActions(layer, finding.key(), range));
+        layer.openComposer(new ReviewDiffInlays.Composer(finding.file(), finding.endKey(), composer));
+        composer.focusText();
+    }
+
+    /**
+     * Shows the pending edit's composer when {@code decorations} — just applied to
+     * {@code layer} — are the edited comment's hunk. Runs on every decoration
+     * application, so it also catches a hunk pane built after the click. EDT.
+     */
+    private void consumePendingEdit(ReviewDiffInlays layer, ReviewDiffInlays.Decorations decorations) {
+        if (pendingEdit != null && showsFinding(layer, pendingEdit)) {
+            ReviewAnnotation pending = pendingEdit;
+            pendingEdit = null;
+            openEditComposer(layer, pending);
+        }
+    }
 
     /** The live review's checkout root and latest snapshot, for the review search scope. */
     record ReviewFiles(Path root, ReviewTabModel.Snapshot snapshot) {
