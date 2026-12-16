@@ -58,6 +58,18 @@ class TaskTreeReviewPresentationTest {
     }
 
     @Test
+    void quickReviewNamesTheHarnessDefaultWhenNothingWasRemembered(@TempDir Path base) {
+        // The label names the model the review will actually launch with: the
+        // harness's own default suggestion when no repository model is set.
+        AgentRegistry registry = registry(base, new FakeProvider(AgentKind.PI, true, false,
+                Optional.of("cost-router/auto")));
+        Repository repository = repository(RepositorySettings.DEFAULT);
+
+        assertEquals("Review (cost-router/auto)", TaskTreePanel.quickReviewLabel(
+                Map.of(ROOT, repository.id()), List.of(repository), registry, ROOT));
+    }
+
+    @Test
     void quickReviewSaysDefaultWithoutARememberedModelOrAKnownRoot(@TempDir Path base) {
         AgentRegistry registry = registry(base, new FakeProvider(AgentKind.CLAUDE, true, false));
         Repository repository = repository(RepositorySettings.DEFAULT);
@@ -99,11 +111,17 @@ class TaskTreeReviewPresentationTest {
         private final AgentKind kind;
         private final boolean available;
         private final boolean sphinx;
+        private final Optional<String> defaultModel;
 
         FakeProvider(AgentKind kind, boolean available, boolean sphinx) {
+            this(kind, available, sphinx, Optional.empty());
+        }
+
+        FakeProvider(AgentKind kind, boolean available, boolean sphinx, Optional<String> defaultModel) {
             this.kind = kind;
             this.available = available;
             this.sphinx = sphinx;
+            this.defaultModel = defaultModel;
         }
 
         @Override public AgentKind kind() { return kind; }
@@ -126,6 +144,7 @@ class TaskTreeReviewPresentationTest {
             return sphinx ? Optional.of(new SphinxReviewSupport())
                     : Optional.empty();
         }
+        @Override public Optional<String> defaultModelSuggestion() { return defaultModel; }
     }
 
     /** The registry's AgentContext wants an ExecutorService; this one runs everything inline. */

@@ -344,7 +344,8 @@ final class NewTaskDialog extends DialogWrapper {
         }
         // The model picker follows the selected harness: switching agents and
         // back restores what the editor held for each (seeded from the
-        // repository's last-used model), and each harness's suggestion load
+        // repository's last-used model, else the harness's own default
+        // suggestion), and each harness's suggestion load
         // runs once.
         modelField = new ModelField(inputs.modelSuggestions());
         modelField.setAgent(selectedAgent(), inputs.lastUsedModel());

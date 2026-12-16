@@ -122,7 +122,8 @@ public final class ModelField extends JPanel {
 
     /**
      * Points the picker at {@code kind}: restores what the editor held for it
-     * (seeded from the repository's last-used model on first visit), swaps the
+     * (seeded on first visit from the repository's last-used model, else the
+     * harness's own default suggestion), swaps the
      * popup's list to this harness's own suggestions, and kicks off the
      * suggestion load when it is the first visit.
      */
