@@ -26,7 +26,11 @@ import java.util.regex.Pattern;
  * process cannot satisfy). Fallback: the {@code pi --list-models} probe,
  * through {@link ProcessRunner} (AGENTS.md: never a raw {@code
  * ProcessBuilder}), for an install that relies on pi's bundled catalog
- * rather than a models.json.
+ * rather than a models.json. Third source: the models Datadog's
+ * cost-router package registers at extension load ({@link
+ * #COST_ROUTER_MODELS}), detected by a settings.json package scan -- they
+ * live in neither models.json nor a catalog probe a Finder-launched IDE
+ * could run.
  *
  * <p>Launchable model ids are the {@code id} fields verbatim -- the same
  * strings {@code pi --list-models} prints in its model column and
@@ -46,6 +50,23 @@ public final class PiModelCatalog {
     private static final Duration PROCESS_TIMEOUT = Duration.ofSeconds(30);
 
     /**
+     * The models Datadog's cost-router pi package registers at extension
+     * load ({@code pi.registerProvider("cost-router", …)} in
+     * {@code datadog-pi-packages/packages/cost-router}): a synthetic provider
+     * that routes each turn through the cost_router service. They are
+     * launchable with {@code --model cost-router/auto} exactly when that
+     * package is among the installed pi packages -- never in models.json, so
+     * {@link #fromConfig} cannot see them and the {@code --list-models}
+     * probe (which does list them, extensions loaded) is the source this
+     * settings.json scan stands in for.
+     */
+    public static final List<String> COST_ROUTER_MODELS =
+            List.of("cost-router/auto", "cost-router/auto-high");
+
+    /** The settings.json package entry that carries the cost-router extension. */
+    private static final String COST_ROUTER_PACKAGE = "cost-router";
+
+    /**
      * The first two columns of a data row: a provider token (group 1), a
      * two-space column gap, the model id (group 2), then the next column gap.
      * Applied line by line so a malformed row costs one line, not the whole
@@ -62,17 +83,30 @@ public final class PiModelCatalog {
      * ~/.pi/agent/models.json}.
      */
     public static Path defaultModelsJson() {
+        return agentFile("models.json", "drydock.pi.modelsJson");
+    }
+
+    /**
+     * The agent directory's settings.json: the same resolution as
+     * {@link #defaultModelsJson}, read for the installed-packages list.
+     */
+    public static Path defaultSettingsJson() {
+        return agentFile("settings.json", "drydock.pi.settingsJson");
+    }
+
+    /** One agent-directory file: the env override, else the user's home. */
+    private static Path agentFile(String fileName, String overrideProperty) {
         // Test seam, mirroring the build's drydock.projectsFile: the real file
         // is user-global, so a test must be able to point the reader elsewhere.
-        String override = System.getProperty("drydock.pi.modelsJson");
+        String override = System.getProperty(overrideProperty);
         if (override != null && !override.isBlank()) {
             return Path.of(override);
         }
         String agentDir = System.getenv("PI_CODING_AGENT_DIR");
         if (agentDir != null && !agentDir.isBlank()) {
-            return Path.of(agentDir, "models.json");
+            return Path.of(agentDir, fileName);
         }
-        return Path.of(System.getProperty("user.home"), ".pi", "agent", "models.json");
+        return Path.of(System.getProperty("user.home"), ".pi", "agent", fileName);
     }
 
     /**
@@ -121,6 +155,45 @@ public final class PiModelCatalog {
             }
         }
         return new ArrayList<>(models);
+    }
+
+    /**
+     * {@link #COST_ROUTER_MODELS} when {@code settingsJson}'s
+     * {@code packages} array installs the cost-router package (any entry
+     * naming it -- a relative checkout path or an npm spec), else empty.
+     * An unreadable or malformed file yields empty, like {@link #fromConfig}:
+     * a suggestion source may fail, the caller then offers no router models.
+     * Substring matching on purpose -- the package's install path and npm
+     * name vary -- and a matching name that is not the router package costs
+     * at most two suggestions that the harness then rejects as unknown ids.
+     */
+    public static List<String> costRouterModels(Path settingsJson) {
+        if (settingsJson == null || !Files.isRegularFile(settingsJson)) {
+            return List.of();
+        }
+        String content;
+        try {
+            content = Files.readString(settingsJson);
+        } catch (IOException e) {
+            return List.of();
+        }
+        JsonValue parsed;
+        try {
+            parsed = JsonParser.parse(content);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        if (!(parsed instanceof JsonValue.JsonObject root)
+                || !(root.get("packages") instanceof JsonValue.JsonArray packages)) {
+            return List.of();
+        }
+        for (JsonValue entry : packages.elements()) {
+            if (entry instanceof JsonValue.JsonString pkg
+                    && pkg.value() != null && pkg.value().contains(COST_ROUTER_PACKAGE)) {
+                return COST_ROUTER_MODELS;
+            }
+        }
+        return List.of();
     }
 
     /**

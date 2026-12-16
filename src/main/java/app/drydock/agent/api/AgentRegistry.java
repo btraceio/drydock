@@ -154,6 +154,17 @@ public final class AgentRegistry {
     }
 
     /**
+     * The model a new session on {@code kind} starts on when the repository
+     * has no last-used model for it, per
+     * {@link AgentProvider#defaultModelSuggestion()}. Read from the
+     * provider's {@code init} snapshot -- never a probe -- so unlike
+     * {@link #modelSuggestions} this is EDT-safe and uncached.
+     */
+    public Optional<String> defaultModel(AgentKind kind) {
+        return provider(kind).flatMap(AgentProvider::defaultModelSuggestion);
+    }
+
+    /**
      * Resolves {@code kind}'s provider and returns the launch command its
      * {@link AgentProvider#buildCreateCommand} would produce for {@code ctx}
      * -- used by the UI to preview the actual command without importing the

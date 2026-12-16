@@ -95,12 +95,15 @@ class PiAgentProviderTest {
     void modelSuggestionsFallBackToTheCliProbeWithoutModelsJson() {
         // /nonexistent/pi: the probe cannot run, so without a models.json the
         // catalog is empty -- the picker still works on free text and
-        // remembered models.
+        // remembered models. Both settings sources are pinned away: the
+        // machine's own ~/.pi/agent must never leak into a test.
         System.setProperty("drydock.pi.modelsJson", "/nonexistent/models.json");
+        System.setProperty("drydock.pi.settingsJson", "/nonexistent/settings.json");
         try {
             assertTrue(provider().modelSuggestions().isEmpty());
         } finally {
             System.clearProperty("drydock.pi.modelsJson");
+            System.clearProperty("drydock.pi.settingsJson");
         }
     }
 
@@ -114,11 +117,53 @@ class PiAgentProviderTest {
                 ]}}}
                 """);
         System.setProperty("drydock.pi.modelsJson", modelsJson.toString());
+        System.setProperty("drydock.pi.settingsJson", "/nonexistent/settings.json");
         try {
             assertEquals(List.of("bedrock-openai/openai.gpt-5.4", "gpt-5-mini"),
                     provider().modelSuggestions());
         } finally {
             System.clearProperty("drydock.pi.modelsJson");
+            System.clearProperty("drydock.pi.settingsJson");
+        }
+    }
+
+    /** The cost-router package's extension-registered models lead the list. */
+    @Test
+    void modelSuggestionsLeadWithTheCostRouterModels(@TempDir Path dir) throws Exception {
+        Path modelsJson = Files.writeString(dir.resolve("models.json"), """
+                {"providers": {"datadog-ai-gateway": {"models": [{"id": "glm-5-3-flash"}]}}}
+                """);
+        Path settingsJson = Files.writeString(dir.resolve("settings.json"), """
+                {"packages": ["../../dd/datadog-pi-packages/packages/cost-router"]}
+                """);
+        System.setProperty("drydock.pi.modelsJson", modelsJson.toString());
+        System.setProperty("drydock.pi.settingsJson", settingsJson.toString());
+        try {
+            assertEquals(List.of("cost-router/auto", "cost-router/auto-high", "glm-5-3-flash"),
+                    provider().modelSuggestions());
+            assertEquals(Optional.of("cost-router/auto"), provider().defaultModelSuggestion());
+        } finally {
+            System.clearProperty("drydock.pi.modelsJson");
+            System.clearProperty("drydock.pi.settingsJson");
+        }
+    }
+
+    /** Without the package, no router models and no default -- exactly the old catalog. */
+    @Test
+    void noCostRouterPackageMeansNoRouterModelsOrDefault(@TempDir Path dir) throws Exception {
+        Path modelsJson = Files.writeString(dir.resolve("models.json"), """
+                {"providers": {"datadog-ai-gateway": {"models": [{"id": "glm-5-3-flash"}]}}}
+                """);
+        Path settingsJson = Files.writeString(dir.resolve("settings.json"),
+                "{\"packages\": [\"npm:@earendil-works/other-package\"]}");
+        System.setProperty("drydock.pi.modelsJson", modelsJson.toString());
+        System.setProperty("drydock.pi.settingsJson", settingsJson.toString());
+        try {
+            assertEquals(List.of("glm-5-3-flash"), provider().modelSuggestions());
+            assertEquals(Optional.empty(), provider().defaultModelSuggestion());
+        } finally {
+            System.clearProperty("drydock.pi.modelsJson");
+            System.clearProperty("drydock.pi.settingsJson");
         }
     }
 
