@@ -2,14 +2,17 @@ package app.drydock.mcp;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.RepositoryId;
+import app.drydock.tasks.MergedTaskRules;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskPriority;
+import app.drydock.tasks.TaskRun;
 import app.drydock.tasks.TaskSnapshot;
 import app.drydock.tasks.TaskState.Actor;
 import app.drydock.tasks.TaskStatus;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -181,4 +184,32 @@ public interface TaskToolContext {
      * (the new session's id appears in the sessions list on success).
      */
     CompletableFuture<Outcome> claim(ManagedSessionId caller, TaskId task);
+
+    /**
+     * The resolved merge evidence the merged-task search joins: every catalog
+     * session's merge-relevant state (live and stopped; the context decides
+     * liveness, T07), merged pull requests by head ref ({\@code dd/} task ids
+     * are globally unique (D4), so refs cannot collide across repositories),
+     * the worktrees the caller listed, and the retained run receipts
+     * (T27a). Resolving it may run gh and git; the future completes on the
+     * context's executor, and a failed gather completes exceptionally --
+     * the tool reports it as the store failure it is, never as empty
+     * evidence (a failed command is never silently equal to an empty
+     * result).
+     */
+    CompletableFuture<CleanupEvidence> cleanupEvidence();
+
+    /** See {@link #cleanupEvidence}. */
+    record CleanupEvidence(Map<String, MergedTaskRules.SessionState> sessions,
+                           Map<String, Integer> mergedHeadRefs,
+                           List<MergedTaskRules.WorktreeRow> worktrees,
+                           List<TaskRun> receipts) {
+
+        public CleanupEvidence {
+            sessions = Map.copyOf(sessions);
+            mergedHeadRefs = Map.copyOf(mergedHeadRefs);
+            worktrees = List.copyOf(worktrees);
+            receipts = List.copyOf(receipts);
+        }
+    }
 }

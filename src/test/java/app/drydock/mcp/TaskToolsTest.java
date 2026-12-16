@@ -1,6 +1,7 @@
 package app.drydock.mcp;
 
 import app.drydock.domain.ManagedSessionId;
+import app.drydock.domain.PrState;
 import app.drydock.domain.RepositoryId;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonArray;
@@ -137,6 +138,13 @@ class TaskToolsTest {
           * committed document; the claimed id is recorded for assertions. */
         TaskId claimed;
         String claimRefusal;
+        /** The cleanup seam's test answer, replaced per test. */
+        TaskToolContext.CleanupEvidence evidence = new TaskToolContext.CleanupEvidence(
+                Map.of(), Map.of(), List.of(), List.of());
+        @Override
+        public CompletableFuture<TaskToolContext.CleanupEvidence> cleanupEvidence() {
+            return CompletableFuture.supplyAsync(() -> evidence, executor);
+        }
         @Override
         public CompletableFuture<Outcome> claim(ManagedSessionId caller, TaskId task) {
             return CompletableFuture.supplyAsync(() -> {
@@ -276,6 +284,68 @@ class TaskToolsTest {
                 .map(project -> project instanceof JsonString s ? s.value() : null).toList();
         assertTrue(listedProjects.contains("alpha"),
                 "task_list resolves the project per task, not once globally: " + listedProjects);
+    }
+
+    /** task_search merged:true lists exactly the merged-not-done tasks, each
+      * with its merged pull request's number and a null worktree when none is
+      * known; the plain path lists without merged fields and never touches
+      * the evidence seam. */
+    @Test
+    void taskSearchMergedListsExactlyTheMergedNotDoneTasks() throws Exception {
+        TaskDocument landedOpen = seed(alpha, "Landed but open", List.of());
+        TaskDocument landedDone = seed(alpha, "Landed and done", List.of());
+        context.store.update(landedDone.id(),
+                new TaskFilePatch.Updates(null, TaskStatus.DONE, null, null, null, null));
+        seed(alpha, "Still in flight", List.of());
+        context.evidence = new TaskToolContext.CleanupEvidence(
+                Map.of(), Map.of("dd/" + landedOpen.id().text(), 42), List.of(), List.of());
+        JsonObject found = (JsonObject) tools.call(caller, "task_search",
+                args("merged", new JsonBoolean(true)));
+        List<JsonObject> rows = ((JsonArray) found.get("tasks")).elements().stream()
+                .map(row -> (JsonObject) row).toList();
+        assertEquals(1, rows.size(), "only the merged open task answers: " + rows);
+        assertEquals(landedOpen.id().text(), textOf(rows.get(0), "id"));
+        assertEquals("42", textOf(rows.get(0), "merged_pr"));
+        assertTrue(rows.get(0).get("worktree") instanceof JsonNull,
+                "no worktree evidence names none");
+    }
+
+    @Test
+    void taskSearchPlainListsWithoutMergedFieldsAndFiltersByStatus() throws Exception {
+        seed(alpha, "Open one", List.of());
+        TaskDocument done = seed(alpha, "Done one", List.of());
+        context.store.update(done.id(),
+                new TaskFilePatch.Updates(null, TaskStatus.DONE, null, null, null, null));
+        JsonObject open = (JsonObject) tools.call(caller, "task_search", args("status", "open"));
+        assertEquals(1, ((JsonArray) open.get("tasks")).elements().size());
+        for (JsonValue task : ((JsonArray) open.get("tasks")).elements()) {
+            assertTrue(!((JsonObject) task).has("merged_pr"),
+                    "the plain path carries no merge evidence");
+        }
+        JsonObject csv = (JsonObject) tools.call(caller, "task_search",
+                args("status", "open,done"));
+        assertEquals(2, ((JsonArray) csv.get("tasks")).elements().size(),
+                "a comma-separated status filter answers both");
+    }
+
+    @Test
+    void taskSearchRefusesMalformedFilters() {
+        assertTrue(refusalOf("task_search", args("status", "open,banana"))
+                        .contains("must contain only open, started, review, done or dropped"),
+                "an unknown status word is refused concretely");
+        assertTrue(refusalOf("task_search", args("merged", "yes"))
+                        .contains("must be a boolean"),
+                "a non-boolean merged is refused, never read as absent");
+    }
+
+    @Test
+    void taskSearchDescriptorStatesTheMergedSemantics() {
+        String description = tools.toolDescriptors().stream()
+                .filter(d -> "task_search".equals(textOf(d, "name")))
+                .map(d -> textOf(d, "description"))
+                .findFirst().orElseThrow();
+        assertTrue(description.contains("merged-but-not-done"), description);
+        assertTrue(description.contains("Closing a task stays human-confirmed"), description);
     }
 
     // 2. task_list spans repositories; 6. create defaults, slugs, after refs, title.

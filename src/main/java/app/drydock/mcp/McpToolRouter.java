@@ -181,7 +181,7 @@ public final class McpToolRouter {
      * worktree_create} included, is made from the same set as before.
      */
     public static final Set<String> TASK_TOOLS = Set.of(
-            "task_get", "task_list", "task_update", "task_create", "task_claim");
+            "task_get", "task_list", "task_search", "task_update", "task_create", "task_claim");
 
     /**
      * The babysitting tools (docs/BabysittingSessions.md), served only by a
@@ -679,8 +679,8 @@ public final class McpToolRouter {
             case "session_handoff" -> sessionHandoff(caller, arguments);
             case "repos_list" -> reposList(caller);
             case "sessions_list" -> sessionsList(caller);
-            case "task_get", "task_list", "task_update", "task_create", "task_claim" ->
-                    taskCall(caller, tool, arguments);
+            case "task_get", "task_list", "task_search", "task_update", "task_create",
+                    "task_claim" -> taskCall(caller, tool, arguments);
             case "babysit_start", "ci_rerun", "babysit_escalate" -> babysitCall(caller, tool, arguments);
             default -> throw new McpToolException("Unknown tool: " + tool);
         };

@@ -175,6 +175,11 @@ public final class TaskRuns implements AutoCloseable {
         return find(row -> sessionId.equals(row.session()), "session '" + sessionId + "'");
     }
 
+    /** Every retained row in the registry, one scan -- the merged-task search joins them by task. */
+    public List<TaskRun> all() throws TaskRunsException {
+        return find(row -> true, "any receipt");
+    }
+
     /** Every retained row for one worktree -- provenance survives catalog deletion. */
     public List<TaskRun> byWorktree(Path worktree) throws TaskRunsException {
         Path normalized = Objects.requireNonNull(worktree, "worktree").toAbsolutePath().normalize();

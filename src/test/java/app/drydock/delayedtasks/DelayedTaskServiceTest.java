@@ -1588,4 +1588,19 @@ class DelayedTaskServiceTest {
         return member instanceof JsonString string ? string.value()
                 : member instanceof JsonValue.JsonBoolean bool ? Boolean.toString(bool.value()) : null;
     }
+
+    // The merged-task search's evidence: empty over no registered repository,
+    // and cached -- a repeat inside the TTL answers the same instance.
+    @Test
+    void cleanupEvidenceGathersEmptyAndCaches(@TempDir Path root) throws Exception {
+        try (DelayedTaskService service = new DelayedTaskService(root, executor, List::of, List::of)) {
+            await(service.initialize());
+            TaskToolContext.CleanupEvidence first = await(service.cleanupEvidence());
+            assertTrue(first.sessions().isEmpty() && first.mergedHeadRefs().isEmpty()
+                            && first.worktrees().isEmpty() && first.receipts().isEmpty(),
+                    "no registered repository means empty evidence, never a failure");
+            TaskToolContext.CleanupEvidence second = await(service.cleanupEvidence());
+            assertSame(first, second, "the TTL cache answers a repeat with the same evidence");
+        }
+    }
 }
