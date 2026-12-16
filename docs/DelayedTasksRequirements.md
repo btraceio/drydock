@@ -145,7 +145,8 @@ Done dialog of a prerequisite session warns before it removes such a worktree.
 
 ### P7. MCP tools for the agent
 
-- `task_get(id)`, `task_list(project?)`, `task_update(id, status, note?)`,
+- `task_get(id)`, `task_list(project?)`, `task_search(status?, merged?,
+  project?)`, `task_update(id, status, note?)`,
   `task_create(title, body?, after?, project?)`.
 - Reads span projects; status writes affect only tasks assigned to the calling
   session. Creation may target another registered project and defaults to human
@@ -157,6 +158,14 @@ Done dialog of a prerequisite session warns before it removes such a worktree.
   `done_by: human`, D16) and appends a note to the body under a
   `## Session notes` heading. Dropping is human-only: MCP cannot set `dropped`
   or change `done_by`/relations, so it cannot satisfy a dependency by dropping it.
+- `task_search` is read-only. With `merged: true` it lists exactly the
+  merged-but-not-done tasks -- open, started or review although their work
+  has landed (a merged pull request on the task's `dd/<id>` branch or a
+  joined session's branch) -- each row carrying the pull request number and
+  the worktree to drop, null when none. Closing such a task stays
+  human-confirmed: the tool reports the list, the agent passes it to the
+  user, and the tree's "Clean Up Merged Tasks…" action does the closes and
+  the drops under the human's confirm.
 
 ### P7a. Harness guidance (D17)
 
