@@ -160,6 +160,8 @@ final class TaskMenu {
         REFRESH,
         /** On the Sessions node: run Done on every done session of the project at once. */
         CLEANUP_DONE_SESSIONS,
+        /** On a project row: close every merged-but-not-done task and drop its merged worktree/branch. */
+        CLEANUP_MERGED_TASKS,
         /** Show only this project in the tree, or every project again when it is focused already. */
         FOCUS_PROJECT,
         /** Raise the project's main checkout in its own IDE window, opening one when none shows it. */
@@ -442,6 +444,7 @@ final class TaskMenu {
                 section(facts.jiraEnabled() ? Item.ADD_JIRA_GROUP : null,
                         facts.pullRequestsEnabled() ? Item.ADD_PR_GROUP : null,
                         Item.REPOSITORY_SETTINGS),
+                List.of(Item.CLEANUP_MERGED_TASKS),
                 section(TaskActions.removable(row).isEmpty() ? null : Item.REMOVE_INACTIVE_WORKTREES,
                         Item.REMOVE_FROM_DRYDOCK)));
     }

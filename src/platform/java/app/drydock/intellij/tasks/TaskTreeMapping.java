@@ -85,7 +85,7 @@ static Set<TaskMenu.Item> panelMenuItems() {
             TaskMenu.Item.REPOSITORY_SETTINGS,
             TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.EDIT_JIRA_GROUP, TaskMenu.Item.DELETE_JIRA_GROUP,
             TaskMenu.Item.ADD_PR_GROUP, TaskMenu.Item.EDIT_PR_GROUP, TaskMenu.Item.DELETE_PR_GROUP,
-            TaskMenu.Item.REFRESH, TaskMenu.Item.FOCUS_PROJECT);
+            TaskMenu.Item.REFRESH, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.CLEANUP_MERGED_TASKS);
 }
 /** The main checkout of the project row at or above {@code path}. */
 static Optional<Path> projectRootOf(TreePath path) {

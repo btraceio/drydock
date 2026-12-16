@@ -1,17 +1,17 @@
 ---
 name: drydock-tasks
-description: "Working with drydock's delayed tasks: the five task tools, dependency-aware decomposition, human validation with the review pause, and bounded follow-up creation instead of scope creep."
+description: "Working with drydock's delayed tasks: the six task tools, dependency-aware decomposition, human validation with the review pause, and bounded follow-up creation instead of scope creep."
 ---
 
 # Drydock tasks
 
 Drydock stores tasks as Markdown files a human owns and hands them to agent
-sessions through five MCP tools. This skill covers what the tools really do,
+sessions through six MCP tools. This skill covers what the tools really do,
 how to decompose work along dependencies, and when to stop for human
 validation. Every behavioral statement here matches the tools' own
 descriptions and refusals; there are no flags or behaviors beyond them.
 
-## The five task tools
+## The six task tools
 
 - `task_get(id)` reads one task by id, from any registered repository: the
   committed title, status, done_by, created date, after references and
@@ -23,6 +23,15 @@ descriptions and refusals; there are no flags or behaviors beyond them.
 - `task_list(project?)` lists tasks across every registered repository, or
   one project's when project is given. Reads are never scoped to this
   session. Each task carries the same project association.
+- `task_search(status?, merged?, project?)` searches tasks across every
+  registered repository, or one project's when project is given, with
+  status and merged filters. Reads are never scoped to this session.
+  With merged:true, lists exactly the merged-but-not-done tasks -- open,
+  started or review although their work has landed (a merged pull request
+  on the task's `dd/<id>` branch or a joined session's branch) -- each row
+  carrying `merged_pr` and the `worktree` to drop, null when none. Closing
+  a task stays human-confirmed: report the list to the user; do not close
+  tasks yourself. Without merged, a plain status-filtered listing.
 - `task_update(id, status, note?)` updates one task assigned to this
   session: its status, and optionally a session note. Only status changes
   through this tool -- done_by, relations and other body bytes never
@@ -130,4 +139,4 @@ themselves are Drydock's business, not yours.
   itself. Follow-ups are records for the human to accept or drop, not
   work you assign yourself, and never an excuse to widen this task.
 - Finish the task as it is defined, report discoveries as follow-ups, and
-  never invent tools, flags or behaviors beyond the five described here.
+  never invent tools, flags or behaviors beyond the six described here.

@@ -6,6 +6,7 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.Repository;
 import app.drydock.domain.RepositoryCatalog;
 import app.drydock.domain.RepositoryId;
+import app.drydock.git.GhCliService;
 import app.drydock.git.GitStatusService;
 import app.drydock.git.WorktreeService;
 import app.drydock.mcp.TaskTools;
@@ -14,6 +15,7 @@ import app.drydock.intellij.tasks.NewTaskPlan.Choice;
 import app.drydock.intellij.tasks.TaskLauncher;
 import app.drydock.projects.SharedProject;
 import com.intellij.openapi.project.Project;
+import app.drydock.tasks.MergedTaskRules;
 import app.drydock.tasks.PlanLaunch;
 import app.drydock.tasks.PlanLaunch.Origin;
 import app.drydock.tasks.PlanLaunch.Selection;
@@ -1231,6 +1233,87 @@ public final class DelayedTaskService implements TaskToolContext, AutoCloseable 
                 .map(handle -> new TaskToolContext.ProjectInfo(slugOf(repository),
                         RepositoryCatalog.canonicalize(handle.root()))));
     }
+
+    /**
+     * The merged-task search's evidence (one gh pass per registered
+     * repository, cached for {@link #CLEANUP_EVIDENCE_TTL_MILLIS}): the
+     * catalog sessions' merge-relevant state with their branch resolved
+     * against the worktree listing, the merged pull requests keyed by their
+     * {@code dd/} head ref, every worktree, and the retained run receipts.
+     * A gh listing failure reads as no merged rows (its own documented
+     * rule); a worktree-listing or receipt failure fails the future --
+     * never silently empty evidence.
+     */
+    @Override
+    public CompletableFuture<TaskToolContext.CleanupEvidence> cleanupEvidence() {
+        try {
+            requireStore();
+        } catch (IllegalStateException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            TaskToolContext.CleanupEvidence cached = cleanupEvidence;
+            if (cached != null
+                    && System.nanoTime() - cleanupEvidenceAt < CLEANUP_EVIDENCE_TTL_MILLIS * 1_000_000L) {
+                return cached;
+            }
+            TaskToolContext.CleanupEvidence fresh = gatherCleanupEvidence();
+            cleanupEvidence = fresh;
+            cleanupEvidenceAt = System.nanoTime();
+            return fresh;
+        }, executor);
+    }
+
+    private TaskToolContext.CleanupEvidence gatherCleanupEvidence() {
+        Map<String, Integer> mergedHeadRefs = new LinkedHashMap<>();
+        List<MergedTaskRules.WorktreeRow> worktreeRows = new ArrayList<>();
+        try (GhCliService github = new GhCliService();
+                WorktreeService worktrees = new WorktreeService()) {
+            for (Repository repository : repositories.get()) {
+                Path repositoryRoot = RepositoryCatalog.canonicalize(repository.root());
+                for (WorktreeService.Worktree worktree : worktrees.list(repositoryRoot).join()) {
+                    worktreeRows.add(new MergedTaskRules.WorktreeRow(
+                            worktree.path().toAbsolutePath().normalize(), worktree.branch()));
+                }
+                github.branchPullRequestRows(repositoryRoot, Optional.empty()).join().forEach((headRef, row) -> {
+                    if (row.state() == GhCliService.PrInfo.PrLifecycle.MERGED
+                            && headRef.startsWith(StackBranches.PREFIX)) {
+                        mergedHeadRefs.put(headRef, row.number());
+                    }
+                });
+            }
+        }
+        Map<String, MergedTaskRules.SessionState> sessionStates = new LinkedHashMap<>();
+        for (ManagedAgentSession session : sessions.get()) {
+            // The session's branch comes from the worktree listing, not from
+            // git: the row whose path is the session's checkout IS the answer,
+            // and no per-session git call pays for it.
+            Optional<String> branch = Optional.empty();
+            Path directory = session.worktreeRoot().orElse(session.workingDirectory())
+                    .toAbsolutePath().normalize();
+            for (MergedTaskRules.WorktreeRow row : worktreeRows) {
+                if (row.path().equals(directory)) {
+                    branch = row.branch();
+                    break;
+                }
+            }
+            sessionStates.put(session.id().toString(), new MergedTaskRules.SessionState(
+                    session.prState(), session.prNumber(), session.worktreeRoot(), branch, true));
+        }
+        List<TaskRun> receipts;
+        try (TaskRuns runs = new TaskRuns(root)) {
+            receipts = runs.all();
+        } catch (TaskRuns.TaskRunsException e) {
+            throw new CompletionException("The run receipts on " + root + " failed: " + e.getMessage(), e);
+        }
+        return new TaskToolContext.CleanupEvidence(sessionStates, mergedHeadRefs, worktreeRows, receipts);
+    }
+
+    /** The last cleanup evidence and when it was gathered; a gh pass costs one listing per repository. */
+    private volatile TaskToolContext.CleanupEvidence cleanupEvidence;
+    private volatile long cleanupEvidenceAt;
+    /** How long a gathered cleanup evidence answers repeats: one gh listing per repository is seconds. */
+    private static final long CLEANUP_EVIDENCE_TTL_MILLIS = 60_000;
 
     @Override
     public CompletableFuture<List<String>> registeredProjectSlugs() {

@@ -7,6 +7,7 @@ import app.drydock.state.json.JsonParseException;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonArray;
+import app.drydock.state.json.JsonValue.JsonBoolean;
 import app.drydock.state.json.JsonValue.JsonNull;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
@@ -135,6 +136,62 @@ final class TaskToolCodec {
             throw new McpToolException("Argument 'status' must be one of open, started, review,"
                     + " done or dropped; got '" + text + "'.");
         }
+    }
+
+    /**
+     * The optional status filter: a JSON array of stored words or one
+     * comma-separated string of them; every word must be one of the five
+     * stored statuses, refused concretely otherwise.
+     */
+    static List<TaskStatus> statusListArg(JsonObject args, String key) throws McpToolException {
+        if (!args.has(key)) {
+            return List.of();
+        }
+        JsonValue value = args.get(key);
+        List<String> words = new ArrayList<>();
+        if (value instanceof JsonArray array) {
+            for (JsonValue entry : array.elements()) {
+                if (!(entry instanceof JsonString string) || string.value() == null
+                        || string.value().isBlank()) {
+                    throw new McpToolException("Argument '" + key + "' must be an array of"
+                            + " status words.");
+                }
+                words.add(string.value());
+            }
+        } else if (value instanceof JsonString string) {
+            if (string.value() != null && !string.value().isBlank()) {
+                words.addAll(List.of(string.value().split(",")));
+            }
+        } else {
+            throw new McpToolException("Argument '" + key + "' must be an array of status"
+                    + " words or one comma-separated string of them.");
+        }
+        List<TaskStatus> statuses = new ArrayList<>(words.size());
+        for (String word : words) {
+            String text = word.strip();
+            try {
+                TaskStatus status = TaskStatus.fromStored(text);
+                if (!statuses.contains(status)) {
+                    statuses.add(status);
+                }
+            } catch (IllegalArgumentException e) {
+                throw new McpToolException("Argument '" + key + "' must contain only open,"
+                        + " started, review, done or dropped; got '" + text + "'.");
+            }
+        }
+        return List.copyOf(statuses);
+    }
+
+    /** An optional boolean argument; absent or null is empty, a wrong type is refused. */
+    static Optional<Boolean> optionalBooleanArg(JsonObject args, String key) throws McpToolException {
+        if (!args.has(key)) {
+            return Optional.empty();
+        }
+        JsonValue value = args.get(key);
+        if (value instanceof JsonBoolean bool) {
+            return Optional.of(bool.value());
+        }
+        throw new McpToolException("Argument '" + key + "' must be a boolean.");
     }
 
     /**

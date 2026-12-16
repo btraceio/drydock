@@ -2,6 +2,7 @@ package app.drydock.mcp;
 
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.RepositoryId;
+import app.drydock.tasks.MergedTaskRules;
 import app.drydock.tasks.TaskDocument;
 import app.drydock.tasks.TaskId;
 import app.drydock.tasks.TaskPriority;
@@ -15,6 +16,7 @@ import app.drydock.state.json.JsonValue.JsonNull;
 import app.drydock.state.json.JsonValue.JsonObject;
 import app.drydock.state.json.JsonValue.JsonString;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +32,9 @@ import static app.drydock.mcp.TaskToolCodec.MAX_TITLE_CHARS;
 import static app.drydock.mcp.TaskToolCodec.afterArg;
 import static app.drydock.mcp.TaskToolCodec.descriptor;
 import static app.drydock.mcp.TaskToolCodec.idArg;
+import static app.drydock.mcp.TaskToolCodec.optionalBooleanArg;
 import static app.drydock.mcp.TaskToolCodec.paragraphArg;
+import static app.drydock.mcp.TaskToolCodec.statusListArg;
 import static app.drydock.mcp.TaskToolCodec.priorityArg;
 import static app.drydock.mcp.TaskToolCodec.projectArg;
 import static app.drydock.mcp.TaskToolCodec.schemaString;
@@ -66,7 +70,7 @@ public final class TaskTools {
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    /** The five tool descriptors, in the router's descriptor shape. */
+    /** The six tool descriptors, in the router's descriptor shape. */
     public List<JsonValue> toolDescriptors() {
         return List.of(
                 descriptor("task_get",
@@ -129,6 +133,26 @@ public final class TaskTools {
                                 .put("project", schemaString("Registered project to create in, by"
                                         + " display slug; omit for this session's own repository.")),
                         "title"),
+                descriptor("task_search",
+                        "Searches tasks across every registered repository, or one project's"
+                                + " when project is given, with status and merged filters. Reads are"
+                                + " never scoped to this session. With merged:true, lists exactly the"
+                                + " merged-but-not-done tasks -- open, started or review although their"
+                                + " work has landed (a merged pull request on the task's dd/<id> branch"
+                                + " or a joined session's branch) -- each row carrying 'merged_pr' (the"
+                                + " pull request number) and 'worktree' (the checkout to drop, null"
+                                + " when none). Closing a task stays human-confirmed: report the list"
+                                + " to the user; do not close tasks yourself. Without merged, a plain"
+                                + " status-filtered listing (no gh query, no merged fields).",
+                        JsonObject.empty()
+                                .put("status", schemaStringArray("Optional status filter: open,"
+                                        + " started, review, done or dropped, as an array or one"
+                                        + " comma-separated string."))
+                                .put("merged", schemaString("Optional boolean; true lists the"
+                                        + " merged-but-not-done tasks (queries the pull requests, may"
+                                        + " take seconds)."))
+                                .put("project", schemaString("Show only this project's tasks;"
+                                        + " omit for every registered repository's."))),
                 descriptor("task_claim",
                         "Claims one claimable follow-up: Drydock launches the task as its OWN"
                                 + " stacked session on a worktree at its in-repository prerequisite's"
@@ -155,6 +179,7 @@ public final class TaskTools {
         return switch (tool) {
             case "task_get" -> taskGet(caller, args);
             case "task_list" -> taskList(caller, args);
+            case "task_search" -> taskSearch(caller, args);
             case "task_update" -> taskUpdate(caller, args);
             case "task_create" -> taskCreate(caller, args);
             case "task_claim" -> taskClaim(caller, args);
@@ -236,6 +261,71 @@ public final class TaskTools {
     }
 
     // ---- status writes only on this session's tasks (clarification 2) ---
+
+    /**
+     * The merged-task search: without merged, a plain status- and
+     * project-filtered listing (no merge evidence, no gh query); with
+     * merged:true, the {@link MergedTaskRules} classification over the
+     * context's resolved evidence -- exactly the tasks whose work has
+     * landed while their status is not terminal, each row carrying its
+     * merged pull request's number and the worktree a cleanup would drop.
+     * Closing stays human-confirmed elsewhere; this tool only reads.
+     */
+    private JsonValue taskSearch(ManagedSessionId caller, JsonObject args) throws McpToolException {
+        Optional<String> project = projectArg(args);
+        List<TaskStatus> statuses = statusListArg(args, "status");
+        Optional<Boolean> merged = optionalBooleanArg(args, "merged");
+        List<TaskDocument> documents = join(context.snapshot(), "reading the task store").documents();
+        if (project.isPresent()) {
+            RepositoryId filter = resolveProject(project.get());
+            documents = documents.stream().filter(d -> d.repository().equals(filter)).toList();
+        }
+        if (!merged.orElse(false)) {
+            Map<RepositoryId, Optional<TaskToolContext.ProjectInfo>> projects = new LinkedHashMap<>();
+            List<JsonValue> plain = new ArrayList<>();
+            for (TaskDocument document : documents) {
+                if (!statuses.isEmpty() && !statuses.contains(document.status())) {
+                    continue;
+                }
+                if (!projects.containsKey(document.repository())) {
+                    projects.put(document.repository(), projectOf(document));
+                }
+                plain.add(taskJson(document, projects.get(document.repository())));
+            }
+            return JsonObject.empty().put("tasks", new JsonArray(plain));
+        }
+        TaskToolContext.CleanupEvidence evidence =
+                join(context.cleanupEvidence(), "gathering the merged-work evidence");
+        MergedTaskRules.Report report = MergedTaskRules.classify(documents, evidence.sessions(),
+                evidence.receipts(), evidence.mergedHeadRefs(), evidence.worktrees());
+        Map<TaskId, TaskDocument> byId = new LinkedHashMap<>();
+        for (TaskDocument document : documents) {
+            byId.put(document.id(), document);
+        }
+        Map<RepositoryId, Optional<TaskToolContext.ProjectInfo>> projects = new LinkedHashMap<>();
+        for (MergedTaskRules.MergedTask task : report.tasks()) {
+            if (!projects.containsKey(task.repository())) {
+                TaskToolContext.ProjectInfo info = join(context.projectOf(task.repository()),
+                        "resolving the project").orElse(null);
+                projects.put(task.repository(), Optional.ofNullable(info));
+            }
+        }
+        List<JsonValue> rows = new ArrayList<>();
+        for (MergedTaskRules.MergedTask task : report.tasks()) {
+            if (!statuses.isEmpty() && !statuses.contains(task.status())) {
+                continue;
+            }
+            JsonObject row = taskJson(byId.get(task.task()), projects.get(task.repository()))
+                    .put("merged_pr", task.prNumber()
+                            .<JsonValue>map(number -> new JsonString(number.toString()))
+                            .orElse(JsonNull.INSTANCE))
+                    .put("worktree", task.worktree()
+                            .<JsonValue>map(path -> new JsonString(path.toString()))
+                            .orElse(JsonNull.INSTANCE));
+            rows.add(row);
+        }
+        return JsonObject.empty().put("tasks", new JsonArray(rows));
+    }
 
     private JsonValue taskUpdate(ManagedSessionId caller, JsonObject args) throws McpToolException {
         TaskId id = idArg(args);

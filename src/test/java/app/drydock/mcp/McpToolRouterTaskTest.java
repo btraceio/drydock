@@ -60,6 +60,12 @@ class McpToolRouterTaskTest {
             }
         }
 
+        @Override
+        public CompletableFuture<TaskToolContext.CleanupEvidence> cleanupEvidence() {
+            return CompletableFuture.completedFuture(new TaskToolContext.CleanupEvidence(
+                    Map.of(), Map.of(), List.of(), List.of()));
+        }
+
         /** A store write, with its checked failure surfaced as a platform failure. */
         private Outcome mutate(Callable<Outcome> mutation) {
             try {
