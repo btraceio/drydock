@@ -31,6 +31,38 @@ final class EditorAskThreads {
 
     private EditorAskThreads() { }
 
+    /** Whether any record of the thread is converted: the whole conversation is closed. */
+    static boolean frozen(List<EditorAskRecord> records) {
+        return records.stream().anyMatch(EditorAskRecord::converted);
+    }
+
+    /**
+     * Whether asking about {@code path} at this selection and revision would
+     * continue a conversation already converted to a review comment: a
+     * converted record groups under the same thread key, and a closed
+     * conversation takes no further turns. Pure.
+     */
+    static boolean convertedAt(List<EditorAskRecord> records, String path, int start, int end,
+                               String selectedText, EditorAskDiffOrigin side, String digest) {
+        Key key = new Key(path, start, end, selectedText, side, digest);
+        for (var record : records) {
+            if (!record.converted() || record.isTab()) {
+                continue;
+            }
+            EditorAskDiffOrigin other = EditorAskDiffOrigin.fromJson(record.anchor()).orElse(null);
+            String otherDigest = EditorAskDiffOrigin.reviewDocument(record.anchor()).orElse(null);
+            if (other == null || otherDigest == null) {
+                continue;
+            }
+            var range = record.range();
+            if (new Key(record.relativeFile(), range.startOffset(), range.endOffset(), record.selectedText(),
+                    other, otherDigest).equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static List<List<EditorAskRecord>> source(List<EditorAskUiModel.Row> rows, String checkout, String path) {
         Map<Key, List<EditorAskRecord>> threads = new LinkedHashMap<>();
         for (var row : rows) {

@@ -1,5 +1,7 @@
 package app.drydock.intellij.review;
 
+import app.drydock.editorqa.EditorAskDiffOrigin;
+import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.PullRequestTarget;
 import app.drydock.domain.ManagedSessionId;
@@ -2011,7 +2013,7 @@ final class ReviewTabProvider {
                     Optional<Path> worktreeFile = worktreeFileOf(current, rootFor(current), file);
                     ReviewDiffContents.warm(worktreeFile);
                     var askSource = new ReviewDiffRequests.AskSource(current.diffRoot(), current.repoRoot(),
-                            file.oldPath().orElse(file.path()), file.path());
+                            file.oldPath().orElse(file.path()), file.path(), conversion(file.path()));
                     return Optional.of(new ReviewDiffRequests.RequestContext(path, ReviewDiffRequests.plan(left,
                             right, fragments, ReviewDiffRequests.scrollTarget(scrollKey)), worktreeFile,
                             Optional.of(askSource)));
@@ -2019,6 +2021,33 @@ final class ReviewTabProvider {
             } catch (RejectedExecutionException e) {
                 return CompletableFuture.failedFuture(e);
             }
+        }
+
+        /**
+         * The ask card's way into a review comment: converts an exchange's
+         * answer into a human finding on the exchange's selection lines. EDT
+         * entry, off-EDT completion.
+         */
+        private ReviewDiffRequests.AskSource.Conversion conversion(String path) {
+            return (record, side, viewer, answer) -> {
+                ReviewTabModel.Snapshot rows = snapshot;
+                if (rows == null || scope == null || disposed.get()) {
+                    return CompletableFuture.completedFuture(
+                            ReviewDiffRequests.AskSource.Conversion.Result.refused(STILL_LOADING));
+                }
+                Optional<DiffSelection.Range> range = gitRange(rows, path, side, record.range());
+                if (range.isEmpty()) {
+                    return CompletableFuture.completedFuture(
+                            ReviewDiffRequests.AskSource.Conversion.Result.refused(NO_RANGE));
+                }
+                ReviewDiffInlays layer = layers.stream().filter(candidate -> candidate.shows(viewer)).findFirst()
+                        .orElse(null);
+                if (layer == null) {
+                    return CompletableFuture.completedFuture(
+                            ReviewDiffRequests.AskSource.Conversion.Result.refused(NOT_SHOWN));
+                }
+                return openConversionComposer(layer, range.get(), answer);
+            };
         }
 
         /**
@@ -2217,6 +2246,66 @@ final class ReviewTabProvider {
         layer.openComposer(new ReviewDiffInlays.Composer(range.file(), range.endKey(), composer));
         composer.focusText();
         return Optional.empty();
+    }
+
+    /**
+     * An ask exchange's selection as review line keys: the exchange's
+     * 0-based document lines on {@code side} of {@code path} resolved within
+     * its hunk of the snapshot's file diff. A selection whose first line is
+     * no diff row has no range — the same rule a hand-written comment obeys,
+     * because GitHub takes a comment only on lines the change touches. Pure.
+     */
+    static Optional<DiffSelection.Range> gitRange(ReviewTabModel.Snapshot rows, String path,
+                                                  EditorAskDiffOrigin side, EditorAskRecord.TextRange range) {
+        int first = range.startLine() + 1;
+        // The end coordinates belong to endOffset, the exclusive end: a selection that
+        // ends at a line start (endColumn 0) covers up to the line before it.
+        int last = range.endColumn() == 0 && range.endLine() > range.startLine()
+                ? range.endLine()
+                : range.endLine() + 1;
+        DiffSelection.Side which = side == EditorAskDiffOrigin.BASE ? DiffSelection.Side.OLD : DiffSelection.Side.NEW;
+        return rows.files().stream().filter(row -> row.path().equals(path)).findFirst()
+                .flatMap(row -> DiffSelection.resolve(row.diff(), which, first, last));
+    }
+
+    /**
+     * Opens the comment composer for a converted ask's answer, prefilled, in
+     * {@code layer}'s diff. The returned future reports the attempt's end:
+     * stored (the composer saved the comment) or cancelled (closed without
+     * saving). A refused submit is not an end — the composer shows its own
+     * refusal and stays open for a retry — so the future stays pending and
+     * the ask card keeps waiting. EDT.
+     */
+    private CompletableFuture<ReviewDiffRequests.AskSource.Conversion.Result> openConversionComposer(
+            ReviewDiffInlays layer, DiffSelection.Range range, String prefill) {
+        CompletableFuture<ReviewDiffRequests.AskSource.Conversion.Result> outcome = new CompletableFuture<>();
+        ReviewScope current = scope;
+        boolean pullRequestReview = current != null && current.pr().isPresent();
+        ReviewCommentComposer composer = new ReviewCommentComposer(range, pullRequestReview,
+                new ReviewCommentComposer.Actions() {
+                    @Override
+                    public CompletableFuture<Optional<String>> submit(String text, Severity severity, boolean toPr) {
+                        return addComment(range, text, severity, toPr).thenApply(message -> {
+                            Optional<String> filtered = message.filter(m -> !COMMENT_ADDED.equals(m));
+                            if (filtered.isEmpty()) {
+                                outcome.complete(ReviewDiffRequests.AskSource.Conversion.Result.stored());
+                            }
+                            return filtered;
+                        });
+                    }
+
+                    @Override
+                    public void close() {
+                        layer.closeComposer();
+                        // A stored submit completes the outcome before its close() runs, so this
+                        // only ever reports a composer closed without saving.
+                        outcome.complete(ReviewDiffRequests.AskSource.Conversion.Result.cancelled());
+                    }
+                });
+        composer.text.setText(prefill);
+        layer.openComposer(new ReviewDiffInlays.Composer(range.file(), range.endKey(), composer));
+        composer.focusText();
+        return outcome;
     }
 
     /** A selection target's range in the latest snapshot's file diff; empty when the file or the range is not there. */

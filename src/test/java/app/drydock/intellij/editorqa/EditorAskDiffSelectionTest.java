@@ -129,12 +129,12 @@ public class EditorAskDiffSelectionTest extends BasePlatformTestCase {
             var changed = viewer(new SimpleDiffRequest("A.java", otherBase, head, "Base", "Head"));
             try {
                 var restored = new EditorAskCollapseState(properties);
-                var source = new AskSource(root, root, "Old.java", "A.java");
+                var source = new AskSource(root, root, "Old.java", "A.java", null);
                 var setup = new EditorAskReviewSetup(checkoutIsItsOwnTopLevel(), history, model);
                 new EditorAskReviewHistory(getProject(), exact, source, base.getDocument(), head.getDocument(),
-                        setup, model, inline, restored, r -> { }, Runnable::run);
+                        setup, model, inline, restored, r -> { }, Runnable::run, (frozenRoot, frozenRecords) -> { });
                 new EditorAskReviewHistory(getProject(), changed, source, otherBase.getDocument(), head.getDocument(),
-                        setup, model, inline, restored, r -> { }, Runnable::run);
+                        setup, model, inline, restored, r -> { }, Runnable::run, (frozenRoot, frozenRecords) -> { });
                 PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
                 assertEquals("two saved turns restore as one gutter entry", 1L, askMarkers(exact.getEditor(Side.LEFT)));
                 assertEquals(0L, askMarkers(exact.getEditor(Side.RIGHT)));
@@ -232,9 +232,9 @@ public class EditorAskDiffSelectionTest extends BasePlatformTestCase {
             var viewer = unified(new SimpleDiffRequest("A.java", base, head, "Base", "Head"));
             try {
                 var setup = new EditorAskReviewSetup(checkoutIsItsOwnTopLevel(), history, model);
-                new EditorAskReviewHistory(getProject(), viewer, new AskSource(root, root, "A.java", "A.java"),
+                new EditorAskReviewHistory(getProject(), viewer, new AskSource(root, root, "A.java", "A.java", null),
                         base.getDocument(), head.getDocument(), setup, model, inline,
-                        new EditorAskCollapseState(properties), r -> { }, Runnable::run);
+                        new EditorAskCollapseState(properties), r -> { }, Runnable::run, (frozenRoot, frozenRecords) -> { });
                 PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
                 assertEquals("the saved head ask is placed on the unified added line", 1L,
                         askMarkers(viewer.getEditor()));

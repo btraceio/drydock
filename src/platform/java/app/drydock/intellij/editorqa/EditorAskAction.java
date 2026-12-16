@@ -36,6 +36,7 @@ import app.drydock.editorqa.EditorAskLimits;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.TextRange;
 import app.drydock.intellij.review.ReviewAskSelection;
+import app.drydock.intellij.review.ReviewDiffRequests;
 import app.drydock.state.json.JsonValue;
 
 /** Freezes a selection on the EDT, resolves its checkout in the background, then opens an inline draft. */
@@ -53,7 +54,16 @@ public final class EditorAskAction extends AnAction implements DumbAware {
      */
     record Draft(Project project, Editor editor, EditorAskCheckoutResolver.Resolution checkout, TextRange range,
                  String selectedText, RangeMarker marker, Supplier<JsonValue> anchor, EditorAskDiffOrigin side,
-                 EditorAskRecord initial) {
+                 EditorAskRecord initial, FrameDiffTool.DiffViewer viewer,
+                 ReviewDiffRequests.AskSource.Conversion conversion) {
+
+        /** The draft as every editor (non-review) call site builds it: no review conversion. */
+        Draft(Project project, Editor editor, EditorAskCheckoutResolver.Resolution checkout, TextRange range,
+              String selectedText, RangeMarker marker, Supplier<JsonValue> anchor, EditorAskDiffOrigin side,
+              EditorAskRecord initial) {
+            this(project, editor, checkout, range, selectedText, marker, anchor, side, initial, null, null);
+        }
+
         void release() {
             marker.dispose();
         }
@@ -203,7 +213,8 @@ public final class EditorAskAction extends AnAction implements DumbAware {
 
     /** Entry for the tagged local review viewer, which can show a file that doesn't exist on disk. EDT. */
     public static void beginReview(Project project, Editor editor, FrameDiffTool.DiffViewer viewer, Path checkout,
-                                   String basePath, String headPath, Document left, Document right) {
+                                   String basePath, String headPath, Document left, Document right,
+                                   ReviewDiffRequests.AskSource.Conversion conversion) {
         Wiring wiring = productionWiring();
         Optional<String> refusal = unavailable(editor, wiring.dispatcher().get() != null);
         if (refusal.isPresent()) {
@@ -216,7 +227,7 @@ public final class EditorAskAction extends AnAction implements DumbAware {
             prepare(project, editor, wiring, () -> EditorAskCheckoutResolver.production().resolveReview(checkout, path),
                     capture.marker(), where -> new Draft(project, editor, where, capture.range(), capture.text(),
                             capture.marker(), () -> capture.side().atRevision(capture.sourceContent()),
-                            capture.side(), null));
+                            capture.side(), null, viewer, conversion));
         } catch (IllegalArgumentException | EditorAskLimits.RejectedInputException e) {
             wiring.refusals().accept(editor, e.getMessage());
         }

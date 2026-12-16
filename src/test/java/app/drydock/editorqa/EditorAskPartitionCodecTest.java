@@ -1,6 +1,7 @@
 package app.drydock.editorqa;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -50,6 +51,31 @@ class EditorAskPartitionCodecTest {
         assertEquals(9, out.lastSequence());
         assertEquals(Instant.parse("2026-01-01T00:01:02.345Z"), out.records().get(0).answeredAt());
         assertNull(out.records().get(0).anchor());
+    }
+
+    @Test
+    void convertedRoundTripsAndOldPartitionsReadAsNotConverted() throws Exception {
+        EditorAskRecord converted = record(1, EditorAskRecord.Status.ANSWERED).withConverted();
+        List<EditorAskRecord> in = List.of(converted, record(2, EditorAskRecord.Status.ANSWERED));
+        byte[] bytes = EditorAskPartitionCodec.encode(ROOT, 2, in, null);
+        EditorAskPartitionCodec.Partition out = EditorAskPartitionCodec.decode(bytes, ROOT);
+        assertEquals(in, out.records());
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        assertEquals(1, text.split("\"converted\"", -1).length - 1);
+
+        // A partition written before the marker carried no converted field at all.
+        String legacy = """
+                {"version":2,"root":"%s","lastSequence":1,"records":[{"id":"%s","sequence":1,
+                "owner":"%s","file":"src/A.java","range":{"startOffset":3,"endOffset":9,"startLine":0,
+                "startColumn":3,"endLine":1,"endColumn":2},"selectedText":"x","question":"why?",
+                "askedAt":"2026-01-01T00:00:00Z","status":"ANSWERED","answer":"yes",
+                "answeredAt":"2026-01-01T00:00:01Z"}]}""".formatted(ROOT, EditorAskRecord.newId(), OWNER);
+        EditorAskPartitionCodec.Partition old = EditorAskPartitionCodec.decode(legacy.getBytes(StandardCharsets.UTF_8), ROOT);
+        assertFalse(old.records().get(0).converted());
+
+        String broken = legacy.replace("\"status\":\"ANSWERED\"", "\"status\":\"ANSWERED\",\"converted\":\"yes\"");
+        assertThrows(CorruptPartitionException.class,
+                () -> EditorAskPartitionCodec.decode(broken.getBytes(StandardCharsets.UTF_8), ROOT));
     }
 
     @Test

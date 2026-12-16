@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
 import com.intellij.openapi.Disposable;
@@ -49,7 +50,8 @@ final class EditorAskInlinePresenter implements Disposable {
             String heading = EditorAskThreadPanel.heading(draft.checkout().relativePath(), draft.range(),
                     draft.side());
             panel = new EditorAskInlineBlock(heading, draft.checkout().checkout().toString(), model,
-                    question -> submit.apply(draft, question), this::admitted, () -> setCollapsed(true));
+                    question -> submit.apply(draft, question), this::admitted, () -> setCollapsed(true),
+                    draft.side(), draft.viewer(), draft.conversion(), freeze);
             panel.resizeWith(placement::updateSize);
             if (draft.initial() != null) {
                 panel.seed(draft.initial());
@@ -119,16 +121,26 @@ final class EditorAskInlinePresenter implements Disposable {
     private final EditorAskInlayPresenter historyInlays;
     private final EditorAskCollapseState collapse;
     private final BiFunction<Draft, String, CompletableFuture<Result>> submit;
+    /** Persists a converted thread's records and republishes them; the store and model live in the service. */
+    private final BiConsumer<String, List<EditorAskRecord>> freeze;
     private final Map<Editor, List<OpenBlock>> open = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
 
     EditorAskInlinePresenter(Disposable parent, EditorAskUiModel model, EditorAskInlayPresenter historyInlays,
                              EditorAskCollapseState collapse,
                              BiFunction<Draft, String, CompletableFuture<Result>> submit) {
+        this(parent, model, historyInlays, collapse, submit, (root, records) -> { });
+    }
+
+    EditorAskInlinePresenter(Disposable parent, EditorAskUiModel model, EditorAskInlayPresenter historyInlays,
+                             EditorAskCollapseState collapse,
+                             BiFunction<Draft, String, CompletableFuture<Result>> submit,
+                             BiConsumer<String, List<EditorAskRecord>> freeze) {
         this.model = model;
         this.historyInlays = historyInlays;
         this.collapse = collapse;
         this.submit = submit;
+        this.freeze = freeze;
         historyInlays.activeThreads(this::absorb);
         Disposer.register(parent, this);
         EditorFactory.getInstance().addEditorFactoryListener(new EditorFactoryListener() {

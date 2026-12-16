@@ -59,7 +59,7 @@ public final class ReviewAskSelection {
         }
         var source = context(request).askSource().orElseThrow();
         EditorAskAction.beginReview(project, editor, viewer, source.checkout(), source.basePath(), source.headPath(),
-                document(sides.get(0)), document(sides.get(1)));
+                document(sides.get(0)), document(sides.get(1)), source.conversion());
     }
 
     /** The viewer carries the same frozen checkout and side identities as its Ask action. */

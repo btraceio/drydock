@@ -11,6 +11,7 @@ import java.util.Objects;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import app.drydock.editorqa.EditorAskRecord;
@@ -24,11 +25,19 @@ final class EditorAskInlayCard extends JPanel {
     private final ZoneId zone;
     private final JButton history = new JButton("History");
     private final JButton ask = new JButton("Ask");
+    /** Review-only: turns the answer into a review comment; null when the card has no review behind it. */
+    private final JButton convert;
+    private final JLabel notice = EditorAskThreadPanel.label("");
     private List<EditorAskRecord> records = List.of();
     private boolean disposed;
 
     EditorAskInlayCard(String heading, List<EditorAskRecord> records, ZoneId zone, Runnable openSession,
                        Runnable followUp, Runnable collapse) {
+        this(heading, records, zone, openSession, followUp, collapse, null);
+    }
+
+    EditorAskInlayCard(String heading, List<EditorAskRecord> records, ZoneId zone, Runnable openSession,
+                       Runnable followUp, Runnable collapse, Runnable convertAll) {
         super(new BorderLayout());
         setOpaque(false);
         this.zone = Objects.requireNonNull(zone);
@@ -43,9 +52,55 @@ final class EditorAskInlayCard extends JPanel {
                 followUp.run();
             }
         });
-        thread.actions(ask, history);
+        if (convertAll == null) {
+            convert = null;
+        } else {
+            convert = new JButton("Convert to comment");
+            convert.getAccessibleContext().setAccessibleName("Convert to comment");
+            convert.setToolTipText("Turn the agent's answer into a review comment on these lines; the conversation closes");
+            convert.addActionListener(e -> {
+                if (!disposed) {
+                    convertAll.run();
+                }
+            });
+        }
+        notice.setVisible(false);
+        if (convert == null) {
+            thread.actions(ask, history, notice);
+        } else {
+            thread.actions(ask, convert, history, notice);
+        }
         add(thread, BorderLayout.CENTER);
         update(records);
+    }
+
+    /** Shows a one-line refusal (a conversion that did not land) beside the actions. */
+    void say(String message) {
+        if (disposed) {
+            return;
+        }
+        notice.setText(message);
+        notice.setToolTipText(message); // the line clips in a narrow card; the tooltip keeps the words
+        notice.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * Sits the card out while a conversion runs: no second composer may open
+     * from a second click. A frozen card stays frozen — the buttons' states
+     * are {@link #update}'s, not this method's.
+     */
+    void converting(boolean busy) {
+        if (disposed) {
+            return;
+        }
+        var record = records.isEmpty() ? null : records.getLast();
+        boolean settled = record != null && record.isSettled() && !EditorAskThreads.frozen(records);
+        ask.setEnabled(!busy && settled);
+        if (convert != null) {
+            convert.setEnabled(!busy && settled);
+        }
     }
 
     void focusCollapse() {
@@ -63,7 +118,15 @@ final class EditorAskInlayCard extends JPanel {
         }
         records = List.copyOf(updated);
         var record = records.getLast();
-        ask.setEnabled(record.isSettled());
+        boolean frozen = EditorAskThreads.frozen(records);
+        ask.setEnabled(!frozen && record.isSettled());
+        if (convert != null) {
+            convert.setEnabled(!frozen && record.isSettled());
+        }
+        if (frozen) {
+            notice.setText("Converted to a review comment: the conversation is closed");
+            notice.setVisible(true);
+        }
         thread.replace(records);
         Instant at = record.answeredAt() != null ? record.answeredAt() : record.askedAt();
         history.setToolTipText("Open Q&A history · " + TIME.format(at.atZone(zone)));

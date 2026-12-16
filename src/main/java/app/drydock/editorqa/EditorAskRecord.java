@@ -26,6 +26,11 @@ import app.drydock.state.json.JsonValue;
  * row the exchange belongs to. The canonical checkout root is deliberately
  * <em>not</em> a field: it is the partition key that addresses the record,
  * verified by the store, not repeated per record.</p>
+ *
+ * <p>{@link #converted()} marks a review conversation that was converted
+ * into a review comment: the whole thread is closed and no further turn may
+ * be asked into it. It is a one-way marker on the thread's every record, so
+ * it survives restart and re-diff with the history itself.</p>
  */
 public record EditorAskRecord(
         String id,
@@ -40,7 +45,17 @@ public record EditorAskRecord(
         String failureReason,
         String answer,
         Instant answeredAt,
-        JsonValue anchor) {
+        JsonValue anchor,
+        boolean converted) {
+
+    /** The record as every pre-conversion call site built it: not converted. */
+    public EditorAskRecord(String id, long acceptanceSequence, ManagedSessionId owner, String relativeFile,
+                           TextRange range, String selectedText, String question, Instant askedAt,
+                           Status status, String failureReason, String answer, Instant answeredAt,
+                           JsonValue anchor) {
+        this(id, acceptanceSequence, owner, relativeFile, range, selectedText, question, askedAt,
+                status, failureReason, answer, answeredAt, anchor, false);
+    }
 
     /**
      * The persisted name of each state is its constant name; it is a wire
@@ -182,25 +197,31 @@ public record EditorAskRecord(
     /** The record settled in {@code newStatus}, carrying {@code reason} (null where the status forbids it). */
     public EditorAskRecord settled(Status newStatus, String reason) {
         return new EditorAskRecord(id, acceptanceSequence, owner, relativeFile, range, selectedText,
-                question, askedAt, newStatus, reason, null, null, anchor);
+                question, askedAt, newStatus, reason, null, null, anchor, converted);
     }
 
     /** The record answered: immutable full answer and the server-clock instant it was accepted. */
     public EditorAskRecord answered(String fullAnswer, Instant acceptedAt) {
         return new EditorAskRecord(id, acceptanceSequence, owner, relativeFile, range, selectedText,
-                question, askedAt, Status.ANSWERED, null, fullAnswer, acceptedAt, anchor);
+                question, askedAt, Status.ANSWERED, null, fullAnswer, acceptedAt, anchor, converted);
     }
 
     /** The record with a new best-known restorable anchor (null clears it). */
     public EditorAskRecord withAnchor(JsonValue newAnchor) {
         return new EditorAskRecord(id, acceptanceSequence, owner, relativeFile, range, selectedText,
-                question, askedAt, status, failureReason, answer, answeredAt, newAnchor);
+                question, askedAt, status, failureReason, answer, answeredAt, newAnchor, converted);
+    }
+
+    /** The record marked converted: its conversation closed into a review comment. */
+    public EditorAskRecord withConverted() {
+        return converted ? this : new EditorAskRecord(id, acceptanceSequence, owner, relativeFile, range,
+                selectedText, question, askedAt, status, failureReason, answer, answeredAt, anchor, true);
     }
 
     /** The record adopted by a new owner row (adoption rewrites settled history's ownership). */
     public EditorAskRecord withOwner(ManagedSessionId newOwner) {
         return new EditorAskRecord(id, acceptanceSequence, newOwner, relativeFile, range, selectedText,
-                question, askedAt, status, failureReason, answer, answeredAt, anchor);
+                question, askedAt, status, failureReason, answer, answeredAt, anchor, converted);
     }
 
     /** A session-tab question: no file, range, selection or anchor. */
