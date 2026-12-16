@@ -15,6 +15,7 @@ import app.drydock.domain.ManagedSessionId;
 import app.drydock.state.json.JsonParser;
 import app.drydock.state.json.JsonValue;
 import app.drydock.state.json.JsonValue.JsonArray;
+import app.drydock.state.json.JsonValue.JsonBoolean;
 import app.drydock.state.json.JsonValue.JsonNull;
 import app.drydock.state.json.JsonValue.JsonNumber;
 import app.drydock.state.json.JsonValue.JsonObject;
@@ -213,6 +214,9 @@ public final class EditorAskPartitionCodec {
         if (r.anchor() != null && !(r.anchor() instanceof JsonNull)) {
             json.put("anchor", r.anchor());
         }
+        if (r.converted()) {
+            json.put("converted", new JsonBoolean(true));
+        }
         return json;
     }
 
@@ -233,6 +237,17 @@ public final class EditorAskPartitionCodec {
                     intField(rangeJson, "endLine"), intField(rangeJson, "endColumn"));
         }
         JsonValue anchor = o.get("anchor");
+        // The conversion marker is optional: absent decodes to false, so a
+        // partition written before the marker (or by an older build) still reads.
+        boolean converted;
+        if (o.has("converted")) {
+            if (!(o.get("converted") instanceof JsonBoolean flag)) {
+                throw new CorruptPartitionException("record converted is not a boolean");
+            }
+            converted = flag.value();
+        } else {
+            converted = false;
+        }
         return new EditorAskRecord(
                 string(o, "id"),
                 number(o, "sequence"),
@@ -246,7 +261,8 @@ public final class EditorAskPartitionCodec {
                 optionalString(o, "failureReason"),
                 optionalString(o, "answer"),
                 o.has("answeredAt") ? Instant.parse(string(o, "answeredAt")) : null,
-                anchor instanceof JsonNull ? null : anchor);
+                anchor instanceof JsonNull ? null : anchor,
+                converted);
     }
 
     private static String string(JsonObject o, String key) throws CorruptPartitionException {

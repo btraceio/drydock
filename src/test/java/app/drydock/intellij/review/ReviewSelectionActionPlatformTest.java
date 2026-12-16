@@ -62,7 +62,7 @@ public class ReviewSelectionActionPlatformTest extends BasePlatformTestCase {
             SimpleDiffRequest local = request();
             ReviewDiffRequests.applyUserData(local, new ReviewDiffRequests.RequestContext("A.java", plan,
                     Optional.empty(), Optional.of(new ReviewDiffRequests.AskSource(Path.of("/review"),
-                            Path.of("/repo"), "Old.java", "A.java"))));
+                            Path.of("/repo"), "Old.java", "A.java", null))));
             SimpleDiffRequest other = request();
             ReviewDiffRequests.applyUserData(other, new ReviewDiffRequests.RequestContext("A.java", plan));
             editor.getSelectionModel().setSelection(0, 1);

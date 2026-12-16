@@ -1,6 +1,7 @@
 package app.drydock.intellij.editorqa;
 
 import java.awt.BorderLayout;
+import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -9,6 +10,7 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import javax.swing.AbstractAction;
@@ -25,13 +27,20 @@ import com.intellij.ui.components.JBTextArea;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 
+import app.drydock.editorqa.EditorAskDiffOrigin;
 import app.drydock.editorqa.EditorAskLimits;
 import app.drydock.editorqa.EditorAskPorts.Result;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
+import app.drydock.intellij.review.ReviewDiffRequests;
+
+import com.intellij.diff.FrameDiffTool;
 
 /** One visible conversation about a frozen range. Closing its view does not cancel an admitted turn. */
 final class EditorAskInlineBlock extends JPanel {
+    private static final String CONVERTED = "Converted to a review comment: the conversation is closed";
+    private static final String CONVERT = "Convert to comment";
+
     private final EditorAskComposerPanel.Sink sink;
     private final EditorAskUiModel model;
     private final String checkout;
@@ -41,19 +50,38 @@ final class EditorAskInlineBlock extends JPanel {
     private final NavigableMap<Long, EditorAskRecord> exchanges = new TreeMap<>();
     private final JBTextArea draft = new JBTextArea(2, 36);
     private final JButton ask = new JButton("Ask  " + shortcutLabel());
+    /** Review-only: turns the answer into a review comment; null when this block is not in a review. */
+    private final ReviewDiffRequests.AskSource.Conversion conversion;
     private final JLabel status = EditorAskThreadPanel.label(" ");
     private final JBTextArea preview = new JBTextArea();
+    /** Review-only companion of {@link #ask}; null when this block is not in a review. */
+    private final JButton convert;
+    private final EditorAskDiffOrigin side;
+    private final FrameDiffTool.DiffViewer viewer;
+    private final BiConsumer<String, List<EditorAskRecord>> freeze;
     private String pendingId;
     private boolean busy;
+    private boolean frozen;
     private boolean disposed;
 
     EditorAskInlineBlock(String heading, String checkout, EditorAskUiModel model, EditorAskComposerPanel.Sink sink,
                          Consumer<String> accepted, Runnable collapse) {
+        this(heading, checkout, model, sink, accepted, collapse, null, null, null, null);
+    }
+
+    EditorAskInlineBlock(String heading, String checkout, EditorAskUiModel model, EditorAskComposerPanel.Sink sink,
+                         Consumer<String> accepted, Runnable collapse, EditorAskDiffOrigin side,
+                         FrameDiffTool.DiffViewer viewer, ReviewDiffRequests.AskSource.Conversion conversion,
+                         BiConsumer<String, List<EditorAskRecord>> freeze) {
         super(new BorderLayout());
         this.checkout = Objects.requireNonNull(checkout);
         this.model = Objects.requireNonNull(model);
         this.sink = Objects.requireNonNull(sink);
         this.accepted = Objects.requireNonNull(accepted);
+        this.side = side;
+        this.viewer = viewer;
+        this.conversion = conversion;
+        this.freeze = freeze;
         setOpaque(false);
         thread = new EditorAskThreadPanel(heading, collapse);
         add(thread, BorderLayout.CENTER);
@@ -74,6 +102,14 @@ final class EditorAskInlineBlock extends JPanel {
         ask.getAccessibleContext().setAccessibleName("Ask");
         ask.setToolTipText("Send question (" + shortcutLabel() + ")");
         ask.addActionListener(e -> submit());
+        JButton convert = null;
+        if (conversion != null) {
+            convert = new JButton(CONVERT);
+            convert.getAccessibleContext().setAccessibleName(CONVERT);
+            convert.setToolTipText("Turn the agent's answer into a review comment on these lines; the conversation closes");
+            convert.addActionListener(e -> convert());
+        }
+        this.convert = convert;
         preview.setEditable(false);
         preview.setLineWrap(true);
         preview.setWrapStyleWord(true);
@@ -84,7 +120,15 @@ final class EditorAskInlineBlock extends JPanel {
         JPanel footer = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         footer.setOpaque(false);
         footer.add(status, BorderLayout.CENTER);
-        footer.add(ask, BorderLayout.LINE_END);
+        if (convert == null) {
+            footer.add(ask, BorderLayout.LINE_END);
+        } else {
+            JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(5), 0));
+            east.setOpaque(false);
+            east.add(convert);
+            east.add(ask);
+            footer.add(east, BorderLayout.LINE_END);
+        }
         JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(4)));
         composer.setOpaque(false);
         composer.add(preview, BorderLayout.NORTH);
@@ -120,6 +164,69 @@ final class EditorAskInlineBlock extends JPanel {
             thread.replace(List.copyOf(exchanges.values()));
             draft.getEmptyText().setText("Type a follow-up…");
         }
+        if (EditorAskThreads.frozen(List.copyOf(exchanges.values()))) {
+            setFrozen();
+        }
+    }
+
+    /** Closes the conversation: no further turn can be asked into it. EDT. */
+    private void setFrozen() {
+        if (frozen) {
+            return;
+        }
+        frozen = true;
+        ask.setEnabled(false);
+        if (convert != null) {
+            convert.setVisible(false);
+        }
+        draft.setEnabled(false);
+        draft.setText("");
+        status.setText(CONVERTED);
+    }
+
+    /**
+     * Offers the thread's last answer as a review comment; on a stored one the
+     * whole thread freezes. EDT.
+     */
+    private void convert() {
+        if (frozen || busy || disposed || conversion == null) {
+            return;
+        }
+        EditorAskRecord answered = null;
+        for (var record : exchanges.values()) {
+            if (record.status() == Status.ANSWERED) {
+                answered = record;
+            }
+        }
+        if (answered == null) {
+            return;
+        }
+        setBusy(true);
+        try {
+            conversion.comment(answered, side, viewer, answered.answer()).whenComplete((result, error) ->
+                    SwingUtilities.invokeLater(() -> converted(result, error)));
+        } catch (RuntimeException e) {
+            converted(null, e);
+        }
+    }
+
+    private void converted(ReviewDiffRequests.AskSource.Conversion.Result result, Throwable error) {
+        if (disposed) {
+            return;
+        }
+        setBusy(false);
+        if (error != null) {
+            status.setText(EditorAskService.reason(error));
+            return;
+        }
+        if (result != null && result.ok()) {
+            freeze.accept(checkout, List.copyOf(exchanges.values()));
+            setFrozen();
+            return;
+        }
+        if (result != null && result.refusal() != null) {
+            status.setText(result.refusal());
+        }
     }
 
     void resizeWith(Runnable resize) {
@@ -137,7 +244,7 @@ final class EditorAskInlineBlock extends JPanel {
     }
 
     private void submit() {
-        if (busy || disposed) {
+        if (busy || frozen || disposed) {
             return;
         }
         String question = draft.getText();

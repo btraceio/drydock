@@ -1,6 +1,9 @@
 package app.drydock.intellij.review;
 
+import app.drydock.editorqa.EditorAskDiffOrigin;
+import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.git.UnifiedDiff;
+import com.intellij.diff.FrameDiffTool;
 import com.intellij.diff.contents.DocumentContentImpl;
 import com.intellij.diff.fragments.LineFragment;
 import com.intellij.diff.requests.SimpleDiffRequest;
@@ -20,6 +23,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * The review tab's diff-request plan: a pure, headless-testable
@@ -195,7 +199,48 @@ public final class ReviewDiffRequests {
     }
 
     /** Frozen with the local diff content; remote and context-free requests must not route to a local checkout. */
-    public record AskSource(Path checkout, Path catalogRoot, String basePath, String headPath) { }
+    public record AskSource(Path checkout, Path catalogRoot, String basePath, String headPath,
+                            Conversion conversion) {
+
+        /**
+         * Turns an ask exchange's answer into a review comment, offered by the
+         * review a card was asked in. Implemented by the review tab: it owns
+         * the scope, the file diff and the comment composer; the ask card only
+         * carries the conversation and its anchor.
+         */
+        public interface Conversion {
+
+            /**
+             * Opens the review comment composer prefilled with {@code answer}
+             * at the exchange's selection lines on {@code side}, in the hunk
+             * diff showing {@code viewer}. EDT entry; the returned future
+             * completes once the attempt ends — stored (freeze follows), or
+             * not stored with why (null: the composer was closed without
+             * saving, nothing to tell). The future never completes null.
+             */
+            CompletableFuture<Result> comment(EditorAskRecord record, EditorAskDiffOrigin side,
+                                              FrameDiffTool.DiffViewer viewer, String answer);
+
+            /** One conversion attempt's end. {@code refusal} is null unless {@code ok} is false. */
+            record Result(boolean ok, String refusal) {
+
+                /** The comment was stored: the conversation freezes. */
+                public static Result stored() {
+                    return new Result(true, null);
+                }
+
+                /** The composer closed without saving: the conversation stays open, nothing to tell. */
+                public static Result cancelled() {
+                    return new Result(false, null);
+                }
+
+                /** The attempt was refused up front (no range, no live diff); the conversation stays open. */
+                public static Result refused(String why) {
+                    return new Result(false, Objects.requireNonNull(why, "why"));
+                }
+            }
+        }
+    }
 
     private ReviewDiffRequests() {
     }

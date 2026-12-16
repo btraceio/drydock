@@ -34,6 +34,7 @@ import app.drydock.editorqa.EditorAskPorts.Wiring;
 import app.drydock.editorqa.EditorAskRecord;
 import app.drydock.editorqa.EditorAskRecord.Status;
 import app.drydock.editorqa.EditorAskRowBinder;
+import app.drydock.intellij.editorqa.EditorAskThreads;
 import app.drydock.editorqa.transport.PiRpcAskTransport;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.agent.AgentExecutionRegistry;
@@ -240,7 +241,7 @@ public final class EditorAskService implements AutoCloseable {
         EditorAskInlayPresenter presenter = EditorAskInlayPresenter.platform(project, lifetime, model,
                 new PresenterSource(), io, collapse);
         EditorAskInlinePresenter inline = new EditorAskInlinePresenter(lifetime, model, presenter, collapse,
-                this::submitDraft);
+                this::submitDraft, this::freezeThread);
         attached.put(project, new Attached(policy, inline, sessions));
         Disposer.register(lifetime, () -> attached.remove(project));
     }
@@ -256,12 +257,31 @@ public final class EditorAskService implements AutoCloseable {
         }
         Disposer.register(viewer, () -> reviewViewers.remove(viewer));
         new EditorAskReviewHistory(project, viewer, source, left, right, reviewSetup, model, host.inline(), collapse,
-                record -> openHistory(project, record), io);
+                record -> openHistory(project, record), io, this::freezeThread);
     }
 
     private void openHistory(Project project, EditorAskRecord record) {
         rows.current(record.owner()).ifPresent(row -> navigation.open(project, row.workingDirectory().toString(),
                 record.owner(), record.id(), () -> !project.isDisposed()));
+    }
+
+    /**
+     * Closes a converted thread: every record is marked converted (one-way,
+     * durable) and republished, so cards rebuilt from the model show the
+     * conversation closed. Off the EDT.
+     */
+    private void freezeThread(String root, List<EditorAskRecord> records) {
+        if (closed.get()) {
+            return;
+        }
+        for (EditorAskRecord record : records) {
+            history.update(root, record.id(), EditorAskRecord::withConverted)
+                    .thenAccept(updated -> model.recorded(root, updated))
+                    .exceptionally(failure -> {
+                        LOG.log(Level.WARNING, "freezing ask thread in " + root + " failed", failure);
+                        return null;
+                    });
+        }
     }
 
     /** The project activity that attaches the presentation once the plugin service is initialized. */
@@ -309,7 +329,15 @@ public final class EditorAskService implements AutoCloseable {
             return CompletableFuture.failedFuture(new IllegalStateException(
                     "This checkout's Q&A session is being finished; ask again once it is gone."));
         }
-        return CompletableFuture.supplyAsync(this::candidateKind, io)
+        return CompletableFuture.supplyAsync(() -> {
+            if (EditorAskThreads.convertedAt(history.records(root), where.relativePath(), draft.range().startOffset(),
+                    draft.range().endOffset(), draft.selectedText(), draft.side(),
+                    EditorAskDiffOrigin.reviewDocument(draft.anchor().get()).orElse(null))) {
+                throw new IllegalStateException(
+                        "This conversation was converted to a review comment and is closed.");
+            }
+            return candidateKind();
+        }, io)
                 .thenCompose(kind -> candidateRow(project, host, where, kind))
                 .thenComposeAsync(candidate -> coordinator.submit(new Submission(root,
                         candidate.row().withPurpose(SessionPurpose.EDITOR_QA), where.relativePath(), draft.range(),

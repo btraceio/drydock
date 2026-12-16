@@ -4,8 +4,10 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer;
@@ -20,6 +22,8 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+
+import javax.swing.SwingUtilities;
 
 import app.drydock.editorqa.EditorAskDiffOrigin;
 import app.drydock.editorqa.EditorAskRecord;
@@ -42,6 +46,7 @@ final class EditorAskReviewHistory implements Disposable {
         final EditorAskInlayPlacement placement;
         final Target target;
         List<EditorAskRecord> records;
+        boolean converting;
 
         Card(EditorAskInlayCard panel, EditorAskInlayPlacement placement, Target target, List<EditorAskRecord> records) {
             this.panel = panel;
@@ -69,6 +74,8 @@ final class EditorAskReviewHistory implements Disposable {
     private final EditorAskInlinePresenter inline;
     private final EditorAskCollapseState collapse;
     private final Consumer<EditorAskRecord> openHistory;
+    /** Persists a converted thread's records and republishes them (the service owns store and model). */
+    private final BiConsumer<String, List<EditorAskRecord>> freeze;
     private final Map<String, Card> cards = new HashMap<>();
     private final Runnable unsubscribe;
     private final Runnable unsubscribeViews;
@@ -77,7 +84,8 @@ final class EditorAskReviewHistory implements Disposable {
 
     EditorAskReviewHistory(Project project, DiffViewerBase viewer, AskSource source, Document left, Document right,
                            EditorAskReviewSetup setup, EditorAskUiModel model, EditorAskInlinePresenter inline,
-                           EditorAskCollapseState collapse, Consumer<EditorAskRecord> openHistory, Executor io) {
+                           EditorAskCollapseState collapse, Consumer<EditorAskRecord> openHistory, Executor io,
+                           BiConsumer<String, List<EditorAskRecord>> freeze) {
         this.project = project;
         this.viewer = viewer;
         this.source = source;
@@ -87,6 +95,7 @@ final class EditorAskReviewHistory implements Disposable {
         this.inline = inline;
         this.collapse = collapse;
         this.openHistory = openHistory;
+        this.freeze = Objects.requireNonNull(freeze, "freeze");
         Disposer.register(viewer, this);
         unsubscribe = model.addListener(this::refresh);
         unsubscribeViews = inline.addViewListener(this::refresh);
@@ -213,7 +222,7 @@ final class EditorAskReviewHistory implements Disposable {
             if (card != null) {
                 openHistory.accept(card.records.getLast());
             }
-        }, () -> followUp(id, side), fold);
+        }, () -> followUp(id, side), fold, () -> convert(id, side));
         panel.resizeWith(placement::updateSize);
         boolean installed = false;
         try {
@@ -249,6 +258,58 @@ final class EditorAskReviewHistory implements Disposable {
         }
     }
 
+    /**
+     * Offers the thread's last answer as a review comment through the review
+     * tab's conversion; a stored comment freezes the whole thread. The card
+     * sits out the attempt (a second click must not open a second composer).
+     */
+    private void convert(String id, EditorAskDiffOrigin side) {
+        Card card = cards.get(id);
+        var conversion = source.conversion();
+        if (card == null || conversion == null || card.converting || resolved == null) {
+            return;
+        }
+        EditorAskRecord answered = null;
+        for (var record : card.records) {
+            if (record.status() == EditorAskRecord.Status.ANSWERED) {
+                answered = record;
+            }
+        }
+        if (answered == null) {
+            return;
+        }
+        card.converting = true;
+        card.panel.converting(true);
+        try {
+            conversion.comment(answered, side, viewer, answered.answer()).whenComplete((result, error) ->
+                    SwingUtilities.invokeLater(() -> {
+                        card.converting = false;
+                        if (card.panel.isDisposed()) {
+                            return;
+                        }
+                        if (error != null) {
+                            card.panel.converting(false);
+                            card.panel.say(EditorAskService.reason(error));
+                            return;
+                        }
+                        if (result.ok()) {
+                            freeze.accept(resolved.checkout().checkout().toString(), card.records);
+                            // the model republish drives refresh(); make the freeze visible at once
+                            card.panel.update(card.records.stream().map(EditorAskRecord::withConverted).toList());
+                        } else {
+                            card.panel.converting(false);
+                            if (result.refusal() != null) {
+                                card.panel.say(result.refusal());
+                            }
+                        }
+                    }));
+        } catch (RuntimeException e) {
+            card.converting = false;
+            card.panel.converting(false);
+            card.panel.say(EditorAskService.reason(e));
+        }
+    }
+
     private void followUp(String id, EditorAskDiffOrigin side) {
         var checkout = resolved.checkout();
         Card card = cards.get(id);
@@ -261,7 +322,7 @@ final class EditorAskReviewHistory implements Disposable {
         var where = new EditorAskCheckoutResolver.Resolution(checkout.checkout(), checkout.catalogRoot(),
                 checkout.topLevelIsCatalogRoot(), record.relativeFile());
         var draft = new Draft(project, target.editor(), where, record.range(), record.selectedText(), marker,
-                record::anchor, side, record);
+                record::anchor, side, record, viewer, source.conversion());
         boolean adopted = false;
         try {
             adopted = inline.open(draft);
