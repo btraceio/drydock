@@ -48,6 +48,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -123,6 +124,8 @@ public final class PiAgentProvider implements AgentProvider {
     /** Snapshotted by the settings read at {@link #init}; read by {@link #sphinxReview()} on the EDT. */
     private volatile Optional<SphinxReviewSupport> sphinxReview = Optional.empty();
     private volatile String unsupportedVersion;
+    /** Snapshotted by the settings read at {@link #init}; read on the EDT by {@link #defaultModelSuggestion()}. */
+    private volatile List<String> costRouterModels = List.of();
 
     /**
      * Memoised on success only. Caching a failure would turn one timeout on a
@@ -188,6 +191,10 @@ public final class PiAgentProvider implements AgentProvider {
         // after init, and a later-landing probe would leave the task tree's
         // menus without the item until a listings rescan.
         this.sphinxReview = PiSphinxProbe.probe();
+        // The same shape: a settings.json package scan snapshot at init, read
+        // on the EDT by defaultModelSuggestion() and merged into
+        // modelSuggestions() without a second file read per call.
+        this.costRouterModels = PiModelCatalog.costRouterModels(PiModelCatalog.defaultSettingsJson());
     }
 
     @Override
@@ -735,16 +742,33 @@ public final class PiAgentProvider implements AgentProvider {
      * every id in it is launchable by construction. The CLI probe (which
      * needs {@code node} on PATH, the thing a Finder-launched IDE process
      * lacks) stays only for an install that relies on pi's bundled catalog.
+     *
+     * <p>The cost-router package's extension-registered models lead the
+     * list: they are the Datadog-recommended default, and a models.json
+     * direct read cannot see them.</p>
      */
     @Override
     public List<String> modelSuggestions() {
         List<String> configured = PiModelCatalog.fromConfig(PiModelCatalog.defaultModelsJson());
-        if (!configured.isEmpty()) {
+        if (configured.isEmpty()) {
+            configured = locator.locate()
+                    .map(executable -> PiModelCatalog.list(piProcessCommand(executable)))
+                    .orElse(List.of());
+        }
+        if (costRouterModels.isEmpty()) {
             return configured;
         }
-        return locator.locate()
-                .map(executable -> PiModelCatalog.list(piProcessCommand(executable)))
-                .orElse(List.of());
+        // LinkedHashSet: a models.json that already names a router id keeps
+        // its own position instead of gaining a duplicate.
+        Set<String> merged = new LinkedHashSet<>(costRouterModels);
+        merged.addAll(configured);
+        return List.copyOf(merged);
+    }
+
+    /** The init-time cost-router snapshot, empty when the package is not installed. */
+    @Override
+    public Optional<String> defaultModelSuggestion() {
+        return costRouterModels.isEmpty() ? Optional.empty() : Optional.of(costRouterModels.get(0));
     }
 
     /**

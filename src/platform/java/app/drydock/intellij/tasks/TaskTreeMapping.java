@@ -202,7 +202,11 @@ static String quickReviewLabel(Map<Path, RepositoryId> idsByRoot, List<Repositor
     }
     Optional<Repository> repository = repositoryAt(idsByRoot, repositories, mainRoot);
     String model = reviewAgent(registry, repository)
-            .flatMap(kind -> repository.flatMap(r -> r.settings().lastUsedModel(kind)))
+            // The model the review will actually launch with: last-used, else
+            // the harness's own default suggestion -- the same resolution
+            // WorktreeReview launches with, so the label never lies.
+            .flatMap(kind -> repository.flatMap(r -> r.settings().lastUsedModel(kind))
+                    .or(() -> registry.defaultModel(kind)))
             .orElse("default");
     return "Review (" + model + ")";
 }

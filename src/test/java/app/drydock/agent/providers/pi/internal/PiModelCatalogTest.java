@@ -136,4 +136,32 @@ class PiModelCatalogTest {
                 """;
         assertEquals(List.of("gw/model-a", "p/model-b", "x/model-c"), PiModelCatalog.parse(output));
     }
+
+    @Test
+    void costRouterModelsDetectThePackageByAnyNaming(@TempDir Path dir) throws Exception {
+        // A relative checkout path (how datadog-pi-packages installs locally)...
+        Path checkout = settingsWithPackages(dir, "checkout",
+                "[\"../../dd/datadog-pi-packages/packages/cost-router\"]");
+        assertEquals(PiModelCatalog.COST_ROUTER_MODELS, PiModelCatalog.costRouterModels(checkout));
+        // ...and an npm spec (how a plain install registers it).
+        Path npm = settingsWithPackages(dir, "npm", "[\"npm:@datadog/pi-cost-router\"]");
+        assertEquals(PiModelCatalog.COST_ROUTER_MODELS, PiModelCatalog.costRouterModels(npm));
+    }
+
+    @Test
+    void costRouterModelsDegradeToEmpty(@TempDir Path dir) throws Exception {
+        assertTrue(PiModelCatalog.costRouterModels(null).isEmpty());
+        assertTrue(PiModelCatalog.costRouterModels(dir.resolve("absent.json")).isEmpty());
+        Path malformed = Files.writeString(dir.resolve("malformed.json"), "{not json");
+        assertTrue(PiModelCatalog.costRouterModels(malformed).isEmpty());
+        Path shapeless = Files.writeString(dir.resolve("shapeless.json"), "{\"packages\": 3}");
+        assertTrue(PiModelCatalog.costRouterModels(shapeless).isEmpty());
+        Path other = settingsWithPackages(dir, "other", "[\"npm:@earendil-works/refresh-models\"]");
+        assertTrue(PiModelCatalog.costRouterModels(other).isEmpty());
+    }
+
+    private static Path settingsWithPackages(Path dir, String name, String packagesJson) throws Exception {
+        return Files.writeString(dir.resolve(name + ".json"),
+                "{\"defaultModel\": \"m\", \"packages\": " + packagesJson + "}");
+    }
 }

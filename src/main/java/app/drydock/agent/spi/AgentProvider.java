@@ -169,6 +169,19 @@ public interface AgentProvider {
         return List.of();
     }
 
+    /**
+     * The model a new session starts on when the repository has no last-used
+     * model for this harness -- the picker's prefill and the launch's
+     * {@code --model} when the human did not pick one. Cheap and read
+     * exclusively from the {@link #init} snapshot (a config-file scan, never
+     * a subprocess), so callers may read it on the EDT. Empty when the
+     * harness has no such default: the launch then carries no model flag and
+     * the harness's own default applies.
+     */
+    default Optional<String> defaultModelSuggestion() {
+        return Optional.empty();
+    }
+
     Optional<ConversationSource> conversations();
 
     Optional<ActivityReporter> activity();

@@ -483,8 +483,10 @@ public final class WorktreeReview {
             agent = PullRequestReview.selectReviewAgent(
                     SessionDialogs.defaultAgent(plugin.registry(), repoLastUsed),
                     kind -> plugin.registry().isAvailable(kind));
-            lastUsedModel = kind -> local == null ? Optional.empty()
-                    : local.settings().lastUsedModel(kind);
+            // The launch model is the repository's last-used one, else the
+            // harness's own default suggestion -- the same seed TaskLauncher
+            // gives the new-task dialog, so a review and a task agree.
+            lastUsedModel = TaskLauncher.launchModel(local, plugin.registry());
             lastUsedTiers = kind -> local == null ? ModelTiers.EMPTY
                     : local.settings().lastUsedTiers(kind).orElse(ModelTiers.EMPTY);
         } catch (InterruptedException e) {

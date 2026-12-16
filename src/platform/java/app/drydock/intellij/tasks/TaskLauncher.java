@@ -1435,8 +1435,10 @@ public final class TaskLauncher {
             // harness, its last-used starting model.
             Repository local = DrydockStartupActivity.repositories(from).repositoryFor(mainRoot)
                     .get(PREPARE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            Function<AgentKind, Optional<String>> lastUsedModel = kind -> local == null ? Optional.empty()
-                    : local.settings().lastUsedModel(kind);
+            // The launch model is the repository's last-used one, else the
+            // harness's own default suggestion (pi's cost-router/auto when
+            // that package is installed) -- the same prefill the dialog shows.
+            Function<AgentKind, Optional<String>> lastUsedModel = launchModel(local, plugin.registry());
             Function<AgentKind, ModelTiers> lastUsedTiers = kind -> local == null ? ModelTiers.EMPTY
                     : local.settings().lastUsedTiers(kind).orElse(ModelTiers.EMPTY);
             AgentRegistry registry = plugin.registry();
@@ -1470,8 +1472,10 @@ n     * git scans (the placeholder root is not a local checkout, and every
             throws ExecutionException, InterruptedException, TimeoutException {
         Repository local = DrydockStartupActivity.repositories(from).repositoryFor(project.root())
                 .get(PREPARE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Function<AgentKind, Optional<String>> lastUsedModel = kind -> local == null ? Optional.empty()
-                : local.settings().lastUsedModel(kind);
+        // The launch model is the repository's last-used one, else the
+        // harness's own default suggestion (pi's cost-router/auto when that
+        // package is installed) -- the same prefill the dialog shows.
+        Function<AgentKind, Optional<String>> lastUsedModel = launchModel(local, plugin.registry());
         Function<AgentKind, ModelTiers> lastUsedTiers = kind -> local == null ? ModelTiers.EMPTY
                 : local.settings().lastUsedTiers(kind).orElse(ModelTiers.EMPTY);
         AgentRegistry registry = plugin.registry();
@@ -1484,6 +1488,18 @@ n     * git scans (the placeholder root is not a local checkout, and every
                 preselected, "", List.of(), List.of(), Set.of(), worktreeBase, "", writerActive,
                 lastUsedModel, registry::modelSuggestions, lastUsedTiers, registry::supportsSubagents,
                 registry::evalAvailable);
+    }
+
+    /**
+     * The launch model per harness: the repository's last-used one, else the
+     * harness's own default suggestion ({@link AgentRegistry#defaultModel},
+     * an init-time snapshot read, EDT-safe). A repository with no record and
+     * a harness with no default yields empty -- no model flag, the harness's
+     * own default applies.
+     */
+    static Function<AgentKind, Optional<String>> launchModel(Repository local, AgentRegistry registry) {
+        return kind -> (local == null ? Optional.<String>empty() : local.settings().lastUsedModel(kind))
+                .or(() -> registry.defaultModel(kind));
     }
 
     /**
