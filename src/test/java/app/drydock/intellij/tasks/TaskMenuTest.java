@@ -491,6 +491,7 @@ class TaskMenuTest {
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.ADD_JIRA_GROUP, TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.CLEANUP_MERGED_TASKS),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 TaskMenu.sections(project(), List.of(), JIRA));
     }
@@ -549,18 +550,21 @@ class TaskMenuTest {
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.CLEANUP_MERGED_TASKS),
                 List.of(TaskMenu.Item.REMOVE_INACTIVE_WORKTREES, TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(false, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.CLEANUP_MERGED_TASKS),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project(worktree(true, false))));
         assertEquals(List.of(
                 List.of(TaskMenu.Item.NEW_TASK, TaskMenu.Item.NEW_TASK_IN_MAIN),
                 List.of(TaskMenu.Item.OPEN_MAIN_CHECKOUT, TaskMenu.Item.FOCUS_PROJECT, TaskMenu.Item.REFRESH),
                 List.of(TaskMenu.Item.REPOSITORY_SETTINGS),
+                List.of(TaskMenu.Item.CLEANUP_MERGED_TASKS),
                 List.of(TaskMenu.Item.REMOVE_FROM_DRYDOCK)),
                 sectionsOf(project()));
     }
