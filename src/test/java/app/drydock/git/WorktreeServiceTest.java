@@ -1,5 +1,6 @@
 package app.drydock.git;
 
+import app.drydock.process.OwnerOnlyFiles;
 import app.drydock.testing.Hosts;
 
 import org.junit.jupiter.api.Test;
@@ -9,11 +10,13 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Integration tests against real temporary Git repositories, in the style
@@ -298,6 +302,90 @@ class WorktreeServiceTest {
                 () -> service.remove(repo, worktree, Optional.of("feat/dirty")).join());
         assertInstanceOf(WorktreeNotCleanException.class, completion.getCause());
         assertTrue(Files.exists(worktree));
+    }
+
+    /**
+     * Mirrors what {@code app.drydock.sdlc.WorkflowStagingLayout} publishes:
+     * directories without owner-write ({@code r-xr-xr-x}) and files without
+     * it ({@code r--r--r--}). Unlinking a directory entry needs write
+     * permission on the directory holding it, never on the entry itself, so
+     * it is the directories that block {@code git worktree remove}.
+     */
+    private static void stageOwnerUnwritableTree(Path worktree) throws IOException {
+        Path staged = worktree.resolve("config/drydock/sdlc/staging/wf-1");
+        Files.createDirectories(staged.resolve("tree"));
+        Files.writeString(staged.resolve("instructions.md"), "review here\n");
+        OwnerOnlyFiles.apply(staged.resolve("instructions.md"), "r--r--r--");
+        OwnerOnlyFiles.apply(staged.resolve("tree"), "r-xr-xr-x");
+        OwnerOnlyFiles.apply(staged, "r-xr-xr-x");
+    }
+
+    @Test
+    void forcedRemoveSurvivesOwnerUnwritableDirectories(@TempDir Path repoDir, @TempDir Path worktreeParent)
+            throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "POSIX permissions drive the failure");
+        Path repo = initCommittedRepo(repoDir);
+        Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/readonly").get();
+        stageOwnerUnwritableTree(worktree);
+
+        service.removeForced(repo, worktree, Optional.of("feat/readonly")).get();
+
+        assertFalse(Files.exists(worktree), "the worktree directory must be gone, unwritable staging and all");
+        assertFalse(runGitCapture(repo, "branch", "--list", "feat/readonly").contains("feat/readonly"));
+    }
+
+    @Test
+    void removeSurvivesOwnerUnwritableDirectoriesInACleanWorktree(@TempDir Path repoDir, @TempDir Path worktreeParent)
+            throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "POSIX permissions drive the failure");
+        Path repo = initCommittedRepo(repoDir);
+        Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/readonly-clean").get();
+        stageOwnerUnwritableTree(worktree);
+        runGit(worktree, "add", "-A");
+        runGit(worktree, "commit", "-m", "stage the read-only tree");
+
+        service.remove(repo, worktree, Optional.of("feat/readonly-clean")).get();
+
+        assertFalse(Files.exists(worktree));
+        assertFalse(runGitCapture(repo, "branch", "--list", "feat/readonly-clean").contains("feat/readonly-clean"));
+    }
+
+    @Test
+    void aDirtyWorktreeWithUnwritableDirectoriesIsStillRefusedUnharmed(@TempDir Path repoDir,
+            @TempDir Path worktreeParent) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "POSIX permissions drive the failure");
+        Path repo = initCommittedRepo(repoDir);
+        Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/readonly-dirty").get();
+        stageOwnerUnwritableTree(worktree);
+
+        CompletionException completion = assertThrows(CompletionException.class,
+                () -> service.remove(repo, worktree, Optional.of("feat/readonly-dirty")).join());
+        assertInstanceOf(WorktreeNotCleanException.class, completion.getCause());
+        // The refusal protects work, so the recovery must not have paid for
+        // it by stripping write protection off the kept tree.
+        assertTrue(Files.exists(worktree));
+        Set<PosixFilePermission> staged = Files.getPosixFilePermissions(
+                worktree.resolve("config/drydock/sdlc/staging/wf-1"));
+        assertFalse(staged.contains(PosixFilePermission.OWNER_WRITE),
+                "a refused removal must leave the tree's permissions untouched");
+    }
+
+    @Test
+    void removeAfterAFailedOutsideRemovalCleansTheLeftoverDirectory(@TempDir Path repoDir,
+            @TempDir Path worktreeParent) throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "POSIX permissions drive the failure");
+        Path repo = initCommittedRepo(repoDir);
+        Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/leftover").get();
+        stageOwnerUnwritableTree(worktree);
+        // The observed outside-the-app failure: git unlinks what it can,
+        // deregisters the worktree, then dies on the unwritable directory,
+        // leaving a half-deleted directory behind with no registry entry.
+        runGitAllowingFailure(repo, "worktree", "remove", "--force", worktree.toString());
+
+        service.remove(repo, worktree, Optional.of("feat/leftover")).get();
+
+        assertFalse(Files.exists(worktree), "the leftover directory must not survive the retry");
+        assertFalse(runGitCapture(repo, "branch", "--list", "feat/leftover").contains("feat/leftover"));
     }
 
     @Test
