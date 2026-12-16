@@ -221,6 +221,11 @@ public final class ReviewDiffInlays {
     private Composer composer;
     private Owned composerInlay;
     private Decorations decorations;
+
+    /** The decorations the layer currently shows; null before the first application. EDT. */
+    public Decorations decorations() {
+        return decorations;
+    }
     /** What the layer has drawn, in the order of the decorations' findings. */
     private final List<Drawn> drawn = new ArrayList<>();
     private boolean rebuildPending;

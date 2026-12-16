@@ -228,8 +228,14 @@
         <action id="Drydock.Review.CommentOnSelection"
                 class="app.drydock.intellij.review.ReviewSelectionAction"
                 text="Comment on Selection"
-                description="Add a review comment on the selected lines of the diff">
+                description="Add a review comment on the selected lines of the diff"
+                icon="AllIcons.General.Balloon">
             <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
+            <!-- The selection toolbar's slot beside Air's Ask AI and Drydock's Ask Agent.
+                 The action's update() enables it only when DiffDataKeys.DIFF_REQUEST is a
+                 tagged Drydock review, so the floating toolbar renders it (disabled) nowhere
+                 but a review diff. -->
+            <add-to-group group-id="Floating.CodeToolbar.Extensions" anchor="last"/>
         </action>
         <!-- One Keymap action for the ordinary editor and tagged Drydock review diffs. -->
         <action id="Drydock.EditorAsk.Ask"

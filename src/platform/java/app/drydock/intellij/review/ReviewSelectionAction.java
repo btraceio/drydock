@@ -6,11 +6,15 @@ import com.intellij.diff.tools.util.DiffDataKeys;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.project.DumbAwareAction;
 import org.jetbrains.annotations.NotNull;
 
 /** Opens the review comment composer for a selection in a tagged Drydock review diff. */
 public final class ReviewSelectionAction extends DumbAwareAction {
+    /** The label in the selection toolbar, beside Ask Agent: short, and with no ellipsis, as toolbar buttons carry none. */
+    static final String TOOLBAR_TEXT = "Comment";
+
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
         return ActionUpdateThread.EDT;
@@ -18,6 +22,11 @@ public final class ReviewSelectionAction extends DumbAwareAction {
 
     @Override
     public void update(@NotNull AnActionEvent e) {
+        if (e.isFromActionToolbar()) {
+            // The selection toolbar shows icons only unless asked; labelled like Ask Agent beside it.
+            e.getPresentation().putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true);
+            e.getPresentation().setText(TOOLBAR_TEXT);
+        }
         e.getPresentation().setEnabledAndVisible(ReviewAskSelection.isDrydockReview(e.getData(DiffDataKeys.DIFF_REQUEST))
                 && e.getProject() != null && e.getData(CommonDataKeys.EDITOR) != null);
     }
