@@ -132,8 +132,33 @@ class GhCliBranchPullRequestsTest {
 
         assertEquals(false, legacy.conflicting());
         assertEquals(Set.of(), legacy.ciFailures());
+        assertEquals(GhCliService.MergeState.UNKNOWN, legacy.mergeState());
         assertNotEquals(new BranchPullRequest(1, PrLifecycle.OPEN, false, "a", "t", Optional.empty(),
                 false, Set.of(CiFailure.ERROR)), legacy, "a status-only change is a different answer");
+    }
+
+    @Test
+    void theMergeStateFollowsMergeStateStatusAndAbsenceIsUnknown() {
+        String stdout = """
+                [{"number":1,"state":"OPEN","headRefName":"a","title":"a","mergeStateStatus":"CLEAN"},
+                 {"number":2,"state":"OPEN","headRefName":"b","title":"b","mergeStateStatus":"UNSTABLE"},
+                 {"number":3,"state":"OPEN","headRefName":"c","title":"c","mergeStateStatus":"BLOCKED"},
+                 {"number":4,"state":"OPEN","headRefName":"d","title":"d","mergeStateStatus":"BEHIND"},
+                 {"number":5,"state":"OPEN","headRefName":"e","title":"e","mergeStateStatus":"UNKNOWN"},
+                 {"number":6,"state":"OPEN","headRefName":"f","title":"f"}]
+                """;
+
+        List<BranchPullRequest> parsed = GhCliService.parseBranchPullRequests(stdout);
+
+        assertEquals(GhCliService.MergeState.ENABLED, parsed.get(0).mergeState(), "CLEAN enables the merge");
+        assertEquals(GhCliService.MergeState.ENABLED, parsed.get(1).mergeState(),
+                "UNSTABLE keeps the merge enabled while only non-required checks fail");
+        assertEquals(GhCliService.MergeState.NOT_ENABLED, parsed.get(2).mergeState(), "BLOCKED refuses");
+        assertEquals(GhCliService.MergeState.NOT_ENABLED, parsed.get(3).mergeState(), "BEHIND refuses");
+        assertEquals(GhCliService.MergeState.UNKNOWN, parsed.get(4).mergeState(),
+                "GitHub's own UNKNOWN is not computed yet, not a refusal");
+        assertEquals(GhCliService.MergeState.UNKNOWN, parsed.get(5).mergeState(),
+                "an absent field (the light listings, the reduced retry) is no signal");
     }
 
     @Test
@@ -154,21 +179,22 @@ class GhCliBranchPullRequestsTest {
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
     @Test
-    void theOneBatchedQueryAsksForMergeabilityAndRollup(@TempDir Path dir) throws Exception {
+    void theOneBatchedQueryAsksForMergeabilityRollupAndMergeState(@TempDir Path dir) throws Exception {
         Path receipt = dir.resolve("receipt.txt");
         Path gh = scriptedGh(dir, "printf 'args=%s\\n' \"$*\" >> " + receipt + "\n"
                 + "printf '%s' '[{\"number\":5,\"state\":\"OPEN\",\"headRefName\":\"h\",\"title\":\"t\","
-                + "\"mergeable\":\"CONFLICTING\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\","
+                + "\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"CLEAN\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\","
                 + "\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]}]'\n");
 
         Map<String, BranchPullRequest> byBranch = GhCliService.branchPullRequestsWith(Optional.of(gh), dir,
                 Optional.of("o/r"), Duration.ofSeconds(15));
 
         assertEquals(List.of("args=pr list --state all --limit 100 --json "
-                + "number,state,isDraft,headRefName,title,url,isCrossRepository,mergeable,statusCheckRollup --repo o/r"),
+                + "number,state,isDraft,headRefName,title,url,isCrossRepository,mergeable,statusCheckRollup,mergeStateStatus"
+                + " --repo o/r"),
                 Files.readAllLines(receipt), "one listing call, no per-PR checks fan-out");
         assertEquals(new BranchPullRequest(5, PrLifecycle.OPEN, false, "h", "t", Optional.empty(),
-                true, Set.of(CiFailure.FAILURE)), byBranch.get("h"));
+                true, Set.of(CiFailure.FAILURE), GhCliService.MergeState.ENABLED), byBranch.get("h"));
     }
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
@@ -227,7 +253,8 @@ class GhCliBranchPullRequestsTest {
 
         List<String> calls = Files.readAllLines(receipt);
         assertEquals(2, calls.size(), "a server-side error gets exactly one reduced-field retry");
-        assertTrue(calls.get(1).contains("isCrossRepository") && !calls.get(1).contains("mergeable"),
+        assertTrue(calls.get(1).contains("isCrossRepository") && !calls.get(1).contains("mergeable")
+                        && !calls.get(1).contains("mergeStateStatus"),
                 calls::toString);
         assertEquals(new BranchPullRequest(5, PrLifecycle.OPEN, false, "h", "t", Optional.empty(),
                 false, Set.of()), byBranch.get("h"));
@@ -253,7 +280,8 @@ class GhCliBranchPullRequestsTest {
 
         List<String> calls = Files.readAllLines(receipt);
         assertEquals(2, calls.size(), "a truncated response gets exactly one reduced-field retry");
-        assertTrue(calls.get(1).contains("isCrossRepository") && !calls.get(1).contains("mergeable"),
+        assertTrue(calls.get(1).contains("isCrossRepository") && !calls.get(1).contains("mergeable")
+                        && !calls.get(1).contains("mergeStateStatus"),
                 calls::toString);
         assertEquals(new BranchPullRequest(5, PrLifecycle.OPEN, false, "h", "t", Optional.empty(),
                 false, Set.of()), byBranch.get("h"));

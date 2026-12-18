@@ -80,7 +80,8 @@ class TaskTreeInputsTest {
     void badgeSignalsJoinOntoListingRowsByNumber() {
         GhCliService.OpenPullRequest light = pr(12, "newest", "feature/x");
         GhCliService.OpenPullRequest unknown = pr(13, "brand new", "feature/y");
-        BranchPullRequest badge = pr(12, "feature/x", true, FAILING);
+        BranchPullRequest badge = new BranchPullRequest(12, PrLifecycle.OPEN, false, "feature/x", "PR 12",
+                Optional.empty(), true, FAILING, GhCliService.MergeState.ENABLED);
 
         GhCliService.PullRequestListing joined = TaskTreeInputs.withBadges(
                 new GhCliService.PullRequestListing.Listed(List.of(light, unknown)),
@@ -89,7 +90,9 @@ class TaskTreeInputsTest {
         List<GhCliService.OpenPullRequest> rows =
                 assertInstanceOf(GhCliService.PullRequestListing.Listed.class, joined).pullRequests();
         assertEquals(new GhCliService.OpenPullRequest(12, "newest", "feature/x", "main", false,
-                Optional.empty(), Optional.empty(), true, FAILING), rows.get(0));
+                Optional.empty(), Optional.empty(), true, FAILING, Optional.empty(),
+                GhCliService.MergeState.ENABLED), rows.get(0),
+                "the merge state joins with the conflict and CI signals");
         assertEquals(unknown, rows.get(1), "a row the badge map does not know keeps its no-signal row");
     }
 

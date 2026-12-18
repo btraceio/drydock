@@ -12,6 +12,8 @@ import app.drydock.domain.Repository;
 import app.drydock.domain.RepositoryCatalog;
 import app.drydock.domain.RepositoryId;
 import app.drydock.domain.SessionMode;
+import app.drydock.git.GhCliService;
+import app.drydock.git.GhMergeService;
 import app.drydock.intellij.projects.RemoteRepositoryDialog;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.DrydockSessionsListener;
@@ -68,7 +70,11 @@ import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationGroupManager;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.SimpleToolWindowPanel;
@@ -749,6 +755,30 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
                 }
             }
         };
+        // A mergeable pull request: squash-merge it and delete its head
+        // branch. The one action both row kinds share -- a PR row offers it
+        // for its own pull request, a session row for its branch's -- and
+        // the mergeable state (the badge listing's mergeStateStatus) gates
+        // it in both, so the entry appears exactly when the green check
+        // does.
+        AnAction mergePullRequest = new DumbAwareAction("Merge Pull Request…",
+                "Squash-merge this pull request and delete its head branch",
+                TaskTreeRenderer.PR_MERGEABLE_ICON) {
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                TaskActions.present(e, mergeRequestOf(e.getData(SELECTED_NODE)).isPresent());
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.BGT;
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                mergeRequestOf(e.getData(SELECTED_NODE)).ifPresent(TaskTreePanel.this::mergePullRequest);
+            }
+        };
         // "Review…" asks for the starting model and re-records the choice;
         // an idle worktree starts the session right there. A pull request is
         // reviewed from its workbench (Open in Review Workbench).
@@ -1087,6 +1117,7 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         menuActions.put(TaskMenu.Item.OPEN_JIRA_TICKETS, openJiraTickets);
         menuActions.put(TaskMenu.Item.OPEN_IN_WORKBENCH, openInWorkbench);
         menuActions.put(TaskMenu.Item.RESOLVE_CONFLICTS, resolveConflicts);
+        menuActions.put(TaskMenu.Item.MERGE_PULL_REQUEST, mergePullRequest);
         menuActions.put(TaskMenu.Item.QUICK_REVIEW, quickReview);
         menuActions.put(TaskMenu.Item.REVIEW, review);
         menuActions.put(TaskMenu.Item.REVIEW_IN_SPHINX, reviewInSphinx);
@@ -1520,6 +1551,92 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
     private void resolvePullRequestConflicts(PullRequestRow pullRequest) {
         pullRequestReview.resolveConflicts(project, pullRequest.mainRoot(), TaskTreeMapping.repositoryName(pullRequest.mainRoot()),
                 pullRequest.pullRequest());
+    }
+
+    /**
+     * The pull request a Merge action would merge, when the row carries one
+     * whose merge button would be enabled: a PR row's own pull request, or
+     * a session row's branch pull request. Reads the carried rows only, so
+     * {@code update} stays off the disk. Pure.
+     */
+    static Optional<MergeRequest> mergeRequestOf(@Nullable TaskNode node) {
+        return switch (node) {
+            case PullRequestRow pullRequest -> Optional.of(new MergeRequest(pullRequest.mainRoot(),
+                    pullRequest.pullRequest().number(), pullRequest.pullRequest().title()))
+                    .filter(request -> pullRequest.pullRequest().mergeState()
+                            == GhCliService.MergeState.ENABLED);
+            case TaskRow row -> row.branchPullRequest()
+                    .filter(pr -> pr.mergeState() == GhCliService.MergeState.ENABLED)
+                    .flatMap(pr -> {
+                        Path root = row.session().workingDirectory();
+                        return root == null ? Optional.<MergeRequest>empty()
+                                : Optional.of(new MergeRequest(root, pr.number(), pr.title()));
+                    });
+            case null, default -> Optional.empty();
+        };
+    }
+
+    /** The pull request a Merge action would merge: where gh runs, which PR, what it is called. */
+    record MergeRequest(Path mainRoot, int number, String title) {
+    }
+
+    /**
+     * Confirms, then squash-merges the pull request and deletes its head
+     * branch. The dialog names what will happen; the merge runs on the
+     * merge service's executor under a progress task, and the tree's
+     * pull-request caches drop either way so the badges re-read.
+     * EDT.
+     */
+    private void mergePullRequest(MergeRequest request) {
+        if (Messages.showOkCancelDialog(project,
+                "Merge PR #" + request.number() + (request.title().isBlank() ? "" : " — " + request.title())
+                        + "?\n\nThe pull request is squash-merged and its head branch is deleted.",
+                "Drydock", "Merge", "Cancel", Messages.getQuestionIcon()) != Messages.OK) {
+            return;
+        }
+        Optional<String> repository = Optional.ofNullable(repositoryIdsByRoot.get(request.mainRoot()))
+                .flatMap(id -> GitHubProjectSettings.load(id).repository());
+        GhMergeService service = new GhMergeService();
+        ProgressManager.getInstance().run(new Task.Backgroundable(project,
+                "Merging PR #" + request.number() + "…", true) {
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                GhMergeService.Outcome outcome = service.mergePullRequest(request.mainRoot(), repository,
+                        request.number()).join();
+                ApplicationManager.getApplication().invokeLater(() -> merged(outcome, request),
+                        ModalityState.nonModal(), project.getDisposed());
+            }
+
+            @Override
+            public void onCancel() {
+                service.close();
+            }
+
+            @Override
+            public void onSuccess() {
+                service.close();
+            }
+        });
+    }
+
+    /** Reports one merge outcome, and drops the pull-request caches so the badges and rows re-read. EDT. */
+    private void merged(GhMergeService.Outcome outcome, MergeRequest request) {
+        inputs.invalidatePullRequests(request.mainRoot());
+        requestRebuild(false);
+        String what = "PR #" + request.number();
+        if (outcome instanceof GhMergeService.Merged merged) {
+            Notification balloon = NotificationGroupManager.getInstance().getNotificationGroup(
+                    "Drydock pull requests").createNotification(what + " merged",
+                    merged.note().isEmpty() ? "The pull request was squash-merged and its head branch deleted."
+                            : merged.note(), NotificationType.INFORMATION);
+            balloon.notify(project);
+        } else if (outcome instanceof GhMergeService.Refused refused) {
+            Messages.showErrorDialog(project, "Could not merge " + what + ": " + refused.message(), "Drydock");
+        } else if (outcome instanceof GhMergeService.Unavailable unavailable) {
+            Messages.showErrorDialog(project, "Could not merge " + what + ": " + unavailable.message(), "Drydock");
+        } else if (outcome instanceof GhMergeService.Unknown unknown) {
+            Messages.showErrorDialog(project, unknown.message(), "Drydock");
+        }
     }
 
     /** Checks the pull request out and opens the plain New task dialog on its worktree. EDT. */

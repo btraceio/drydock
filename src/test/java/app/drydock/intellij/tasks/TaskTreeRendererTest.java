@@ -543,6 +543,34 @@ class TaskTreeRendererTest {
     }
 
     @Test
+    void theMergeableCheckRidesBesideTheNegativeSignalsAndTheTooltipNamesIt() {
+        Icon github = AllIcons.Vcs.Vendors.Github;
+        assertEquals(List.of(github, TaskTreeRenderer.PR_MERGEABLE_ICON),
+                ((RowIcon) TaskTreeRenderer.pullRequestRowIcon(false, Set.of(),
+                        GhCliService.MergeState.ENABLED)).getAllIcons(),
+                "mergeable: the check, nothing else");
+        Icon unstable = TaskTreeRenderer.pullRequestRowIcon(false, Set.of(CiFailure.FAILURE),
+                GhCliService.MergeState.ENABLED);
+        assertEquals(List.of(TaskTreeRenderer.pullRequestRowIcon(false, Set.of(CiFailure.FAILURE)),
+                        TaskTreeRenderer.PR_MERGEABLE_ICON),
+                ((RowIcon) unstable).getAllIcons(),
+                "UNSTABLE: the merge button is on while a non-required check fails, so both show");
+        assertSame(github, TaskTreeRenderer.pullRequestRowIcon(false, Set.of(),
+                GhCliService.MergeState.NOT_ENABLED), "BLOCKED: no check");
+        assertSame(github, TaskTreeRenderer.pullRequestRowIcon(false, Set.of(),
+                GhCliService.MergeState.UNKNOWN), "unknown: no check");
+        assertEquals(Optional.of("#7 is ready to merge"),
+                TaskTreeRenderer.healthTooltip(7, Optional.of("main"), false, Set.of(),
+                        GhCliService.MergeState.ENABLED));
+        assertEquals(Optional.of("#7 has failing CI checks · #7 is ready to merge"),
+                TaskTreeRenderer.healthTooltip(7, Optional.of("main"), false, Set.of(CiFailure.FAILURE),
+                        GhCliService.MergeState.ENABLED));
+        assertEquals(Optional.empty(),
+                TaskTreeRenderer.healthTooltip(7, Optional.of("main"), false, Set.of(),
+                        GhCliService.MergeState.NOT_ENABLED));
+    }
+
+    @Test
     void resolveConflictsIsOfferedExactlyWhenThePullRequestConflicts() {
         TaskTreeRenderer renderer = new TaskTreeRenderer();
         assertTrue(tags(painted(renderer, healthPr(true, Set.of()), Optional.empty()))
