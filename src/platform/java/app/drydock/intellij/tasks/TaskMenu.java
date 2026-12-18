@@ -2,6 +2,7 @@ package app.drydock.intellij.tasks;
 
 import app.drydock.delayedtasks.TaskStoreWatcher.WatchedSnapshot;
 import app.drydock.domain.PullRequestTarget;
+import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.BranchPullRequest;
 import app.drydock.intellij.agent.SessionTransfer;
 import app.drydock.tasks.TaskDocument;
@@ -110,6 +111,8 @@ final class TaskMenu {
         OPEN_IN_WORKBENCH,
         /** Check a conflicting pull request out and start a task that merges its base and resolves the conflicts. */
         RESOLVE_CONFLICTS,
+        /** Squash-merge a mergeable pull request and delete its head branch. Session and PR rows. */
+        MERGE_PULL_REQUEST,
         /** Review with the repository's remembered starting model. */
         QUICK_REVIEW,
         REVIEW,
@@ -272,7 +275,9 @@ final class TaskMenu {
             // the page the PR leads to close the menu.
             case PullRequestRow pullRequest -> nonEmpty(List.of(
                     section(Item.OPEN_IN_WORKBENCH,
-                            pullRequest.pullRequest().conflicting() ? Item.RESOLVE_CONFLICTS : null),
+                            pullRequest.pullRequest().conflicting() ? Item.RESOLVE_CONFLICTS : null,
+                            pullRequest.pullRequest().mergeState() == GhCliService.MergeState.ENABLED
+                                    ? Item.MERGE_PULL_REQUEST : null),
                     List.of(Item.NEW_TASK),
                     section(facts.showTask() != null ? Item.SHOW_TASK : null,
                             facts.showSession() != null ? Item.SHOW_SESSION : null,
@@ -364,6 +369,9 @@ final class TaskMenu {
                 BabysitActions.offersStart(row) ? Item.BABYSIT_PR : null,
                 BabysitActions.offersAssignedStart(row) ? Item.BABYSIT_ASSIGNED_PR : null,
                 BabysitActions.stoppable(row) ? Item.STOP_BABYSITTING : null,
+                row.branchPullRequest()
+                        .filter(pr -> pr.mergeState() == GhCliService.MergeState.ENABLED)
+                        .map(pr -> Item.MERGE_PULL_REQUEST).orElse(null),
                 Item.ASSOCIATE_PR);
     }
 
