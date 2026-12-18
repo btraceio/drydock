@@ -9,6 +9,7 @@ import app.drydock.git.BranchRef;
 import app.drydock.git.GhCliService;
 import app.drydock.git.GhCliService.BranchPullRequest;
 import app.drydock.git.GhCliService.CiFailure;
+import app.drydock.git.GhCliService.MergeState;
 import app.drydock.git.GhCliService.OpenIssue;
 import app.drydock.git.JiraIssue;
 import app.drydock.git.PrCheckoutService;
@@ -62,6 +63,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.ArrayList;
 import java.util.function.ToIntFunction;
 import java.util.function.Function;
 import java.util.List;
@@ -671,9 +673,9 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
      * renderer keeps nothing of the previous row.
      */
     void paintPullRequest(GhCliService.OpenPullRequest pullRequest, Optional<TaskDocument> linkedTask) {
-        setIcon(pullRequestRowIcon(pullRequest.conflicting(), pullRequest.ciFailures()));
+        setIcon(pullRequestRowIcon(pullRequest.conflicting(), pullRequest.ciFailures(), pullRequest.mergeState()));
         setToolTipText(healthTooltip(pullRequest.number(), Optional.of(pullRequest.baseRefName()),
-                pullRequest.conflicting(), pullRequest.ciFailures()).orElse(null));
+                pullRequest.conflicting(), pullRequest.ciFailures(), pullRequest.mergeState()).orElse(null));
         append("#" + pullRequest.number() + " " + pullRequest.title());
         pullRequest.author().ifPresent(author ->
                 append("  @" + author, SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES));
@@ -727,7 +729,16 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
 
     /** A pull request row's leading icon: GitHub's mark, then the conflict icon, then the CI-failure icon. */
     static Icon pullRequestRowIcon(boolean conflicting, Set<CiFailure> ciFailures) {
-        return healthIcon(AllIcons.Vcs.Vendors.Github, conflicting, !ciFailures.isEmpty());
+        return pullRequestRowIcon(conflicting, ciFailures, MergeState.UNKNOWN);
+    }
+
+    /**
+     * A pull request row's leading icon: GitHub's mark, then the conflict
+     * icon, then the CI-failure icon, then the mergeable check while the
+     * merge button would be enabled.
+     */
+    static Icon pullRequestRowIcon(boolean conflicting, Set<CiFailure> ciFailures, MergeState mergeState) {
+        return healthIcon(AllIcons.Vcs.Vendors.Github, conflicting, !ciFailures.isEmpty(), mergeState);
     }
 
     /**
@@ -737,8 +748,22 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
      * composite is cached, so repaints of unchanged state get the same icon.
      */
     static Icon healthIcon(Icon base, boolean conflicting, boolean ciFailing) {
+        return healthIcon(base, conflicting, ciFailing, MergeState.UNKNOWN);
+    }
+
+    /**
+     * Pure over the static glyphs. {@code base} followed by the conflict
+     * icon while the PR conflicts, then the CI-failure icon while its CI
+     * positively fails, then the mergeable check while the merge button
+     * would be enabled -- the check can ride beside a failing non-required
+     * check (UNSTABLE), because that is the state the merge button is on
+     * in. {@code base} itself when none. Each pairwise composite is
+     * cached, so repaints of unchanged state get the same icon.
+     */
+    static Icon healthIcon(Icon base, boolean conflicting, boolean ciFailing, MergeState mergeState) {
         Icon icon = conflicting ? rowIcon(base, PR_CONFLICT_ICON) : base;
-        return ciFailing ? rowIcon(icon, PR_CI_FAILURE_ICON) : icon;
+        icon = ciFailing ? rowIcon(icon, PR_CI_FAILURE_ICON) : icon;
+        return mergeState == MergeState.ENABLED ? rowIcon(icon, PR_MERGEABLE_ICON) : icon;
     }
 
     /** {@code first} then {@code second}, one cached composite per pair. */
@@ -754,22 +779,42 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
      */
     static Optional<String> healthTooltip(int number, Optional<String> baseRefName, boolean conflicting,
                                           Set<CiFailure> ciFailures) {
+        return healthTooltip(number, baseRefName, conflicting, ciFailures, MergeState.UNKNOWN);
+    }
+
+    /**
+     * Pure. The PR-specific hover details: its conflict (naming the base
+     * branch when known), its failing CI, and its mergeable state when the
+     * merge button would be enabled. Empty when none is positively known
+     * -- unknown data says nothing.
+     */
+    static Optional<String> healthTooltip(int number, Optional<String> baseRefName, boolean conflicting,
+                                          Set<CiFailure> ciFailures, MergeState mergeState) {
         String conflict = conflicting ? baseRefName
                 .map(base -> "#" + number + " cannot merge into " + base + ": it has conflicts")
                 .orElse("#" + number + " has merge conflicts") : null;
         String ci = ciFailures.isEmpty() ? null : "#" + number + " has failing CI checks"
                 + (ciFailures.contains(CiFailure.ERROR) && !ciFailures.contains(CiFailure.FAILURE)
                         ? " (errored)" : "");
-        if (conflict == null) {
-            return Optional.ofNullable(ci);
+        String mergeable = mergeState == MergeState.ENABLED
+                ? "#" + number + " is ready to merge" : null;
+        List<String> parts = new ArrayList<>();
+        if (conflict != null) {
+            parts.add(conflict);
         }
-        return Optional.of(ci == null ? conflict : joinTooltip(conflict, ci));
+        if (ci != null) {
+            parts.add(ci);
+        }
+        if (mergeable != null) {
+            parts.add(mergeable);
+        }
+        return parts.isEmpty() ? Optional.empty() : Optional.of(String.join(" · ", parts));
     }
 
     /** Pure. {@link #healthTooltip} for a session's branch pull request, whose base is not carried. */
     static Optional<String> healthTooltip(BranchPullRequest pullRequest) {
         return healthTooltip(pullRequest.number(), Optional.empty(), pullRequest.conflicting(),
-                pullRequest.ciFailures());
+                pullRequest.ciFailures(), pullRequest.mergeState());
     }
 
     private record IconPair(Icon first, Icon second) { }
@@ -780,6 +825,9 @@ final class TaskTreeRenderer extends ColoredTreeCellRenderer {
 
     /** Failing CI: a crossed-out circle in the error colour. Dark variant: {@code prCiFailure_dark.svg}. */
     static final Icon PR_CI_FAILURE_ICON = IconLoader.getIcon("/icons/prCiFailure.svg", TaskTreeRenderer.class);
+
+    /** Mergeable: a green check. Dark variant: {@code prMergeable_dark.svg}. */
+    static final Icon PR_MERGEABLE_ICON = IconLoader.getIcon("/icons/prMergeable.svg", TaskTreeRenderer.class);
 
     /** Marks either end of a task mirror: the task's row and the mirrored issue's row. */
     static final String MIRROR_MARK = "\u21c4";

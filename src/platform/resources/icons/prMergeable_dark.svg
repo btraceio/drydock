@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="-2 -2 16 16" fill="none" stroke="#3FB950" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Mergeable: a check in a circle, GitHub's mergeable green. -->
+  <circle cx="6" cy="6" r="4.6"/>
+  <path d="M3.9 6.1 5.4 7.6 8.2 4.5"/>
+</svg>

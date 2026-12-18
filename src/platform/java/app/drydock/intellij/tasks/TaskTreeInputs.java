@@ -1403,14 +1403,15 @@ final class TaskTreeInputs implements AutoCloseable {
     }
 
     /**
-     * The listing's rows carrying the conflict and CI signals of the badge
-     * listing ({@link #branchPullRequestsNow}, the one fetch that still
-     * asks for the heavy fields), joined by PR number. A row the badge map
-     * does not know yet -- a PR listed in the last minute that the badge
-     * fetch has not seen, or a badge fetch that failed -- keeps the light
-     * row's "no signal", which the renderer treats as neither red nor
-     * conflicting. A failed listing passes through unchanged: the section's
-     * error row is not something a badge join can repair. Pure.
+     * The listing's rows carrying the conflict, CI and merge-state signals
+     * of the badge listing ({@link #branchPullRequestsNow}, the one fetch
+     * that still asks for the heavy fields), joined by PR number. A row the
+     * badge map does not know yet -- a PR listed in the last minute that
+     * the badge fetch has not seen, or a badge fetch that failed -- keeps
+     * the light row's "no signal", which the renderer treats as neither red
+     * nor conflicting nor mergeable. A failed listing passes through
+     * unchanged: the section's error row is not something a badge join can
+     * repair. Pure.
      */
     static PullRequestListing withBadges(PullRequestListing listing,
                                          Map<String, BranchPullRequest> byHeadBranch) {
@@ -1425,7 +1426,7 @@ final class TaskTreeInputs implements AutoCloseable {
         for (OpenPullRequest row : listed.pullRequests()) {
             BranchPullRequest badge = byNumber.get(row.number());
             rows.add(badge == null ? row
-                    : row.withSignals(badge.conflicting(), badge.ciFailures()));
+                    : row.withSignals(badge.conflicting(), badge.ciFailures(), badge.mergeState()));
         }
         return new PullRequestListing.Listed(rows);
     }

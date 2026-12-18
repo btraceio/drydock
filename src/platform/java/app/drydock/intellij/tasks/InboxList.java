@@ -837,7 +837,8 @@ final class InboxList extends JBList<InboxList.Entry> {
                 Icon base = task.babysit().filter(part -> part.role() == SessionBabysit.Role.BABYSITTER).isPresent()
                         ? TaskTreeRenderer.rowIcon(dot, BABYSITTER_ICON) : dot;
                 Icon health = task.branchPullRequest()
-                        .map(pr -> TaskTreeRenderer.healthIcon(base, pr.conflicting(), !pr.ciFailures().isEmpty()))
+                        .map(pr -> TaskTreeRenderer.healthIcon(base, pr.conflicting(), !pr.ciFailures().isEmpty(),
+                                pr.mergeState()))
                         .orElse(base);
                 yield escalated(item) ? TaskTreeRenderer.rowIcon(health, ESCALATION_ICON) : health;
             }

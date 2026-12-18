@@ -75,6 +75,18 @@ public final class GhCliService implements AutoCloseable {
      */
     public enum CiFailure { FAILURE, ERROR }
 
+    /**
+     * A pull request's merge-button state, from {@code mergeStateStatus}:
+     * {@code ENABLED} when GitHub would let the merge through now ({@code
+     * CLEAN}, or {@code UNSTABLE} where only non-required checks fail),
+     * {@code NOT_ENABLED} when it would refuse ({@code BLOCKED}, {@code
+     * DRAFT}, {@code BEHIND}, {@code DIRTY}, {@code HAS_HOOKS}, ...), and
+     * {@code UNKNOWN} when the field was absent (the light listings, the
+     * reduced-field retry) or GitHub itself has not computed it. Unknown is
+     * no signal, never a refusal.
+     */
+    public enum MergeState { ENABLED, NOT_ENABLED, UNKNOWN }
+
     /** The bits of {@code gh pr view --json number,state,url} Drydock cares about. */
     public record PrInfo(int number, PrLifecycle state, Optional<String> url) {
         public enum PrLifecycle { OPEN, MERGED, CLOSED, UNKNOWN }
@@ -92,7 +104,7 @@ public final class GhCliService implements AutoCloseable {
     public record OpenPullRequest(int number, String title, String headRefName, String baseRefName,
                                   boolean draft, Optional<String> author, Optional<String> url,
                                   boolean conflicting, Set<CiFailure> ciFailures,
-                                  Optional<String> baseRefOid) {
+                                  Optional<String> baseRefOid, MergeState mergeState) {
         public OpenPullRequest {
             Objects.requireNonNull(title, "title");
             Objects.requireNonNull(headRefName, "headRefName");
@@ -111,10 +123,19 @@ public final class GhCliService implements AutoCloseable {
                     Optional.empty());
         }
 
-        /** The same row with the conflict and CI signals a badge join supplies. */
-        public OpenPullRequest withSignals(boolean conflicting, Set<CiFailure> ciFailures) {
+        /** The shape before the rows carried the merge state: not known. */
+        public OpenPullRequest(int number, String title, String headRefName, String baseRefName,
+                               boolean draft, Optional<String> author, Optional<String> url,
+                               boolean conflicting, Set<CiFailure> ciFailures, Optional<String> baseRefOid) {
+            this(number, title, headRefName, baseRefName, draft, author, url, conflicting, ciFailures,
+                    baseRefOid, MergeState.UNKNOWN);
+        }
+
+        /** The same row with the conflict, CI and merge-state signals a badge join supplies. */
+        public OpenPullRequest withSignals(boolean conflicting, Set<CiFailure> ciFailures,
+                                           MergeState mergeState) {
             return new OpenPullRequest(number, title, headRefName, baseRefName, draft, author, url,
-                    conflicting, ciFailures, baseRefOid);
+                    conflicting, ciFailures, baseRefOid, mergeState);
         }
 
         /** The shape before the listing carried CI results: no failure signal. */
@@ -165,7 +186,7 @@ public final class GhCliService implements AutoCloseable {
      */
     public record BranchPullRequest(int number, PrInfo.PrLifecycle state, boolean draft, String headRefName,
                                     String title, Optional<String> url,
-                                    boolean conflicting, Set<CiFailure> ciFailures) {
+                                    boolean conflicting, Set<CiFailure> ciFailures, MergeState mergeState) {
         public BranchPullRequest {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(headRefName, "headRefName");
@@ -178,6 +199,14 @@ public final class GhCliService implements AutoCloseable {
         public BranchPullRequest(int number, PrInfo.PrLifecycle state, boolean draft, String headRefName,
                                  String title, Optional<String> url) {
             this(number, state, draft, headRefName, title, url, false, Set.of());
+        }
+
+        /** The shape before the listing carried the merge state: not known. */
+        public BranchPullRequest(int number, PrInfo.PrLifecycle state, boolean draft, String headRefName,
+                                 String title, Optional<String> url,
+                                 boolean conflicting, Set<CiFailure> ciFailures) {
+            this(number, state, draft, headRefName, title, url, conflicting, ciFailures,
+                    MergeState.UNKNOWN);
         }
     }
 
@@ -222,7 +251,7 @@ public final class GhCliService implements AutoCloseable {
     private static final String BADGE_BASE_FIELDS = "number,state,isDraft,headRefName,title,url,isCrossRepository";
 
     /** The heavy fields only the badge fetch carries -- and the only ones its reduced retry drops. */
-    private static final String BADGE_HEAVY_FIELDS = "mergeable,statusCheckRollup";
+    private static final String BADGE_HEAVY_FIELDS = "mergeable,statusCheckRollup,mergeStateStatus";
 
     /** Enough for normal repositories without letting a large tracker swamp the task tree. */
     public static final int ISSUE_LIST_LIMIT = 100;
@@ -546,8 +575,8 @@ public final class GhCliService implements AutoCloseable {
     /**
      * One {@code gh pr list} run and its parsed rows; the plain and the
      * searched listing share every field, bound and failure answer. The
-     * listing is deliberately light -- no {@code mergeable} or
-     * {@code statusCheckRollup}: those two fields are what makes a listing
+     * listing is deliberately light -- none of {@code mergeable},
+     * {@code statusCheckRollup} or {@code mergeStateStatus}: those fields are what makes a listing
      * query's cost grow with every check of every listed PR, and a task tree
      * refreshing several listings a minute against the 5,000 points/hour
      * GraphQL budget was exhausting it. The rows leave here without
@@ -652,7 +681,7 @@ public final class GhCliService implements AutoCloseable {
                     pullRequests.add(new OpenPullRequest(number.asInt(), title.value(),
                             head.value(), base.value(), draft, author, url,
                             conflictingOf(obj.get("mergeable")), ciFailuresOf(obj.get("statusCheckRollup")),
-                            baseRefOidOf(obj)));
+                            baseRefOidOf(obj), mergeStateOf(obj.get("mergeStateStatus"))));
                 }
             }
             return new PullRequestListing.Listed(pullRequests);
@@ -823,7 +852,8 @@ public final class GhCliService implements AutoCloseable {
     }
 
     /**
-     * The same listing, light: no {@code mergeable,statusCheckRollup}. For
+     * The same listing, light: none of {@code mergeable,statusCheckRollup,
+     * mergeStateStatus}. For
      * consumers that match and join rows -- the session-to-PR lookup runs
      * it once per babysit-tool call and per babysit action, and reads only
      * the number, state and head branch -- so the events do not each pay
@@ -966,7 +996,8 @@ public final class GhCliService implements AutoCloseable {
                     Optional<String> url = obj.get("url") instanceof JsonString u
                             ? Optional.of(u.value()) : Optional.empty();
                     pullRequests.add(new BranchPullRequest(number.asInt(), state, draft, head.value(), title, url,
-                            conflictingOf(obj.get("mergeable")), ciFailuresOf(obj.get("statusCheckRollup"))));
+                            conflictingOf(obj.get("mergeable")), ciFailuresOf(obj.get("statusCheckRollup")),
+                            mergeStateOf(obj.get("mergeStateStatus"))));
                 }
             }
             return pullRequests;
@@ -982,6 +1013,26 @@ public final class GhCliService implements AutoCloseable {
      */
     static boolean conflictingOf(JsonValue mergeable) {
         return mergeable instanceof JsonString m && "CONFLICTING".equals(m.value());
+    }
+
+    /**
+     * Pure. The merge-button state of a PR's {@code mergeStateStatus}:
+     * {@code CLEAN} and {@code UNSTABLE} enable the merge (UNSTABLE keeps
+     * it enabled while only non-required checks fail), GitHub's own {@code
+     * UNKNOWN} (not computed yet) and an absent field read as no signal,
+     * and every other value -- {@code BLOCKED} (required checks or reviews
+     * unsatisfied), {@code DRAFT}, {@code BEHIND}, {@code DIRTY}, {@code
+     * HAS_HOOKS} -- refuses.
+     */
+    static MergeState mergeStateOf(JsonValue mergeStateStatus) {
+        if (!(mergeStateStatus instanceof JsonString state) || state.value().isBlank()) {
+            return MergeState.UNKNOWN;
+        }
+        return switch (state.value()) {
+            case "CLEAN", "UNSTABLE" -> MergeState.ENABLED;
+            case "UNKNOWN" -> MergeState.UNKNOWN;
+            default -> MergeState.NOT_ENABLED;
+        };
     }
 
     /**
@@ -1343,7 +1394,8 @@ public final class GhCliService implements AutoCloseable {
             return command;
         }
         List<String> fields = new ArrayList<>(List.of(command.get(jsonIndex + 1).split(",", -1)));
-        boolean removed = fields.removeIf(field -> "mergeable".equals(field) || "statusCheckRollup".equals(field));
+        boolean removed = fields.removeIf(field -> "mergeable".equals(field)
+                || "statusCheckRollup".equals(field) || "mergeStateStatus".equals(field));
         if (!removed) {
             return command;
         }
