@@ -127,6 +127,21 @@ public final class PrMonitorRead implements AutoCloseable {
     /** The check-runs page's array rides this member of its object answer. */
     private static final String CHECK_RUNS_MEMBER = "check_runs";
 
+    /** The combined-status page's array rides this member of its object answer. */
+    private static final String STATUSES_MEMBER = "statuses";
+
+    /**
+     * The synthetic check the read adds when the combined status's rollup
+     * state is a failure but every status context the read could see is
+     * green: the failing context exists but is invisible (beyond the read's
+     * page window), and a combined failure with no visible failing context
+     * must never read as "every check has concluded and none is failing".
+     * The name is stable and honest about what it knows; with no details URL
+     * the failure is keyed by the head commit, so a hidden failure that
+     * persists across polls is no news until a new push or a recovery.
+     */
+    public static final String HIDDEN_FAILURE_CHECK_NAME = "commit-status (hidden failing context)";
+
     /**
      * GitHub's {@code mergeable}, kept three-way: GitHub computes it lazily,
      * so {@code UNKNOWN} means "not computed yet", not "no conflict".
@@ -187,38 +202,72 @@ public final class PrMonitorRead implements AutoCloseable {
      * is invisible to others and a {@code DISMISSED} one is withdrawn), the
      * submission timestamp (the API's raw value, empty when none was
      * reported) and the body, flattened by no one: the monitor's rules quote
-     * a capped one-line excerpt of it. Strings the API left null are empty.
+     * a capped one-line excerpt of it. {@code authorType} is GitHub's raw
+     * {@code user.type} ({@code "Bot"} marks a GitHub App bot account).
+     * Strings the API left null are empty.
      */
     public record Review(String author, String state, String submittedAt, String body,
-                         String authorAssociation) {
+                         String authorAssociation, String authorType) {
         public Review {
             Objects.requireNonNull(author, "author");
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(submittedAt, "submittedAt");
             Objects.requireNonNull(body, "body");
             Objects.requireNonNull(authorAssociation, "authorAssociation");
+            Objects.requireNonNull(authorType, "authorType");
         }
 
-        /** A review whose author association GitHub did not report: never trusted. */
+        /** A review whose author type GitHub did not report: a bot only by its login suffix. */
+        public Review(String author, String state, String submittedAt, String body, String authorAssociation) {
+            this(author, state, submittedAt, body, authorAssociation, "");
+        }
+
+        /** A review whose author GitHub did not report: never trusted, a bot only by its login suffix. */
         public Review(String author, String state, String submittedAt, String body) {
-            this(author, state, submittedAt, body, "");
+            this(author, state, submittedAt, body, "", "");
         }
 
         /** Whether the author is a repository collaborator; see {@link #isCollaborator}. */
         public boolean trustedAuthor() {
             return isCollaborator(authorAssociation);
         }
+
+        /**
+         * Whether the author is a GitHub App bot account; see
+         * {@link PrMonitorRead#isBotAuthor}. A bot's review is quoted to the
+         * babysitter like a collaborator's, still as untrusted data -- the
+         * same rule as for its comments ({@link PrComment#botAuthor()}).
+         */
+        public boolean botAuthor() {
+            return isBotAuthor(authorType, author);
+        }
     }
 
     /**
      * Whether a GitHub {@code author_association} marks a repository
      * collaborator ({@code OWNER}, {@code MEMBER}, {@code COLLABORATOR}).
-     * Anything else, including a missing value, is an outsider: the
-     * babysitter never receives an outsider's text.
+     * Anything else, including a missing value, is an outsider. Only
+     * collaborator text and GitHub App bot text (see {@link #isBotAuthor},
+     * {@link PrComment#botAuthor()}, {@link Review#botAuthor()}) reaches the
+     * babysitter -- quoted, and bot text only as untrusted data; any other
+     * outsider's review or comment text is withheld.
      */
     public static boolean isCollaborator(String authorAssociation) {
         return "OWNER".equals(authorAssociation) || "MEMBER".equals(authorAssociation)
                 || "COLLABORATOR".equals(authorAssociation);
+    }
+
+    /**
+     * Whether an author is a GitHub App bot account: GitHub's own
+     * {@code user.type} marker ({@code "Bot"}), else the reserved
+     * {@code [bot]} login suffix (ordinary usernames cannot contain
+     * {@code [}, so the suffix must END the login -- {@code [bot]} elsewhere
+     * marks nothing). Machine authors read as non-collaborators (they hold
+     * no collaborator association), but their text is quoted to the
+     * babysitter like a collaborator's, still as untrusted data.
+     */
+    public static boolean isBotAuthor(String authorType, String login) {
+        return "Bot".equals(authorType) || login.endsWith("[bot]");
     }
 
     /**
@@ -228,22 +277,33 @@ public final class PrMonitorRead implements AutoCloseable {
      * id (used both to diff comments across polls without waking on in-place
      * bot edits, and to address replies to inline comments); {@code path},
      * {@code line} and {@code inReplyToId} are present only for inline
-     * comments when GitHub reports them.
+     * comments when GitHub reports them. {@code authorType} is GitHub's raw
+     * {@code user.type} ({@code "Bot"} marks a GitHub App bot account).
      */
     public record PrComment(Kind kind, long id, String author, String createdAt, String body,
                             Optional<String> path, OptionalInt line, OptionalLong inReplyToId,
-                            String authorAssociation) {
+                            String authorAssociation, String authorType) {
         public enum Kind { INLINE, CONVERSATION }
 
-        /** A comment whose author association GitHub did not report: never trusted. */
+        /** A comment whose author GitHub did not report: never trusted, never a bot. */
         public PrComment(Kind kind, long id, String author, String createdAt, String body,
                          Optional<String> path, OptionalInt line, OptionalLong inReplyToId) {
-            this(kind, id, author, createdAt, body, path, line, inReplyToId, "");
+            this(kind, id, author, createdAt, body, path, line, inReplyToId, "", "");
         }
 
         /** Whether the author is a repository collaborator; see {@link PrMonitorRead#isCollaborator}. */
         public boolean trustedAuthor() {
             return isCollaborator(authorAssociation);
+        }
+
+        /**
+         * Whether the author is a GitHub App bot account; see
+         * {@link PrMonitorRead#isBotAuthor}. A bot's comment is quoted to the
+         * babysitter like a collaborator's, still as untrusted data -- the
+         * same rule as for its reviews ({@link Review#botAuthor()}).
+         */
+        public boolean botAuthor() {
+            return isBotAuthor(authorType, author);
         }
 
         public PrComment {
@@ -258,6 +318,7 @@ public final class PrMonitorRead implements AutoCloseable {
             Objects.requireNonNull(line, "line");
             Objects.requireNonNull(inReplyToId, "inReplyToId");
             Objects.requireNonNull(authorAssociation, "authorAssociation");
+            Objects.requireNonNull(authorType, "authorType");
         }
     }
 
@@ -417,9 +478,8 @@ public final class PrMonitorRead implements AutoCloseable {
             List<Check> checks = new ArrayList<>(parseCheckRunEntries(pagedEntries(gh, root, repo,
                     repo.resolve("commits/" + core.headRefOid() + "/check-runs"),
                     timeout, Optional.of(CHECK_RUNS_MEMBER), etags)));
-            checks.addAll(parseLegacyStatuses(conditionalGet(gh, root,
-                    repo.resolve("commits/" + core.headRefOid() + "/status"), timeout, repo.host(), false,
-                    etags).body()));
+            checks.addAll(assembleChecks(List.of(), readCombinedStatus(gh, root, repo,
+                    repo.resolve("commits/" + core.headRefOid() + "/status"), timeout, etags)));
             List<Review> reviews = parseReviewEntries(pagedEntries(gh, root, repo,
                     repo.resolve("pulls/" + prNumber + "/reviews"), timeout, Optional.empty(), etags));
             List<PrComment> comments = new ArrayList<>(parseInlineCommentEntries(pagedEntries(gh, root, repo,
@@ -671,16 +731,24 @@ public final class PrMonitorRead implements AutoCloseable {
     }
 
     /**
-     * The pure half of a {@code status} answer: legacy status contexts to
-     * rollup entries. A status whose {@code state} is missing still counts
-     * as a context, with an empty state; a malformed body is no statuses.
+     * One combined-status answer: the rollup {@code state} ({@code success},
+     * {@code pending}, {@code failure}, {@code error}) and the status
+     * contexts the read could see.
      */
-    static List<Check> parseLegacyStatuses(String body) {
-        return parseStatusEntries(arrayEntries(body, Optional.of("statuses")));
+    record CombinedStatus(String state, List<Check> statuses) {
+        CombinedStatus {
+            Objects.requireNonNull(state, "state");
+            statuses = List.copyOf(statuses);
+        }
     }
 
-    /** The entries half of {@link #parseLegacyStatuses}. */
-    private static List<Check> parseStatusEntries(List<JsonValue> entries) {
+    /** The pure half of a {@code status} answer: legacy status contexts to rollup entries. */
+    static List<Check> parseStatuses(String body) {
+        return parseStatusEntries(arrayEntries(body, Optional.of(STATUSES_MEMBER)));
+    }
+
+    /** The entries half of {@link #parseStatuses}. */
+    static List<Check> parseStatusEntries(List<JsonValue> entries) {
         List<Check> checks = new ArrayList<>();
         for (JsonValue entry : entries) {
             if (!(entry instanceof JsonObject status)) {
@@ -689,6 +757,86 @@ public final class PrMonitorRead implements AutoCloseable {
             checks.add(new Check(Check.Kind.STATUS_CONTEXT, string(status.get("context")),
                     string(status.get("state")).toUpperCase(Locale.ROOT), "",
                     Optional.empty(), nonBlank(status.get("target_url"))));
+        }
+        return checks;
+    }
+
+    /**
+     * The paged {@code commits/{sha}/status} read: the combined rollup
+     * {@code state} (the page-1 object field) and every status context of
+     * every page. The combined status answer truncates its {@code statuses}
+     * array to one page whatever {@code total_count} says, so a read that
+     * takes only the first page silently drops the oldest contexts -- the
+     * exact window a rarely-updated gate status falls out of while newer
+     * statuses keep arriving (PR #1127: the failing codeowner gate was
+     * invisible behind 30 newer green statuses, and the monitor read 130
+     * green checks while CI was red). Pages are read like every paged
+     * endpoint until one comes back short; still-full pages after
+     * {@link #MAX_PAGES} end the read with a WARNING, and the rollup state
+     * cross-check in {@link #assembleChecks} still reports a hidden
+     * failure.
+     */
+    static CombinedStatus readCombinedStatus(Path gh, Path root, RepoSpec repo, String path, Duration timeout,
+                                             Map<String, CachedResponse> etags) {
+        String state = "";
+        long total = -1;
+        List<Check> statuses = new ArrayList<>();
+        boolean firstPageFresh = false;
+        for (int page = 1; page <= MAX_PAGES; page++) {
+            FetchedAnswer answer = conditionalGet(gh, root, path + "?per_page=" + PER_PAGE + "&page=" + page,
+                    timeout, repo.host(), page > 1 && firstPageFresh, etags);
+            JsonValue parsed;
+            try {
+                parsed = JsonParser.parse(answer.body().strip());
+            } catch (JsonParseException | NumberFormatException e) {
+                throw new Unusable("gh api " + path + " returned a page that could not be parsed: " + e.getMessage());
+            }
+            if (!(parsed instanceof JsonObject obj)) {
+                throw new Unusable("gh api " + path + " returned a page that was not a JSON object");
+            }
+            if (page == 1) {
+                state = string(obj.get("state")).toUpperCase(Locale.ROOT);
+                firstPageFresh = answer.fresh();
+            }
+            JsonValue selected = obj.get(STATUSES_MEMBER);
+            if (!(selected instanceof JsonArray array)) {
+                throw new Unusable("gh api " + path + " returned a page whose " + STATUSES_MEMBER
+                        + " member was not a JSON array");
+            }
+            statuses.addAll(parseStatusEntries(array.elements()));
+            // The answer names its real size in total_count: read pages until
+            // it is covered, even when a page comes back short (the combined
+            // status truncates its array at GitHub's own page size, so a
+            // short page is NOT proof the list ended). A host that reports
+            // no total falls back to the short-page rule the other paged
+            // endpoints use.
+            long reported = positiveLong(obj.get("total_count")).orElse(-1);
+            if (reported >= 0) {
+                total = reported;
+            }
+            if (total >= 0 ? statuses.size() >= total : array.elements().size() < PER_PAGE) {
+                return new CombinedStatus(state, statuses);
+            }
+        }
+        LOG.log(Level.WARNING, "gh api " + path + " still returned full status pages after " + MAX_PAGES
+                + " pages; the read is truncated at " + (MAX_PAGES * PER_PAGE) + " entries");
+        return new CombinedStatus(state, statuses);
+    }
+
+    /**
+     * The check rollup of one read: every check run and every visible
+     * status context, plus the hidden-failure check when the combined
+     * status's rollup state is a failure that none of the visible contexts
+     * explains (see {@link #HIDDEN_FAILURE_CHECK_NAME}).
+     */
+    static List<Check> assembleChecks(List<Check> checkRuns, CombinedStatus combined) {
+        List<Check> checks = new ArrayList<>(checkRuns);
+        checks.addAll(combined.statuses());
+        boolean visibleFailure = combined.statuses().stream()
+                .anyMatch(check -> check.kind() == Check.Kind.STATUS_CONTEXT && check.failing());
+        if (("FAILURE".equals(combined.state()) || "ERROR".equals(combined.state())) && !visibleFailure) {
+            checks.add(new Check(Check.Kind.STATUS_CONTEXT, HIDDEN_FAILURE_CHECK_NAME, combined.state(), "",
+                    Optional.empty(), Optional.empty()));
         }
         return checks;
     }
@@ -722,9 +870,11 @@ public final class PrMonitorRead implements AutoCloseable {
             if (!"APPROVED".equals(state) && !"CHANGES_REQUESTED".equals(state) && !"COMMENTED".equals(state)) {
                 continue;
             }
-            String author = review.get("user") instanceof JsonObject who ? string(who.get("login")) : "";
+            JsonObject who = review.get("user") instanceof JsonObject user ? user : null;
+            String author = who != null ? string(who.get("login")) : "";
+            String authorType = who != null ? string(who.get("type")) : "";
             reviews.add(new Review(author, state, string(review.get("submitted_at")), string(review.get("body")),
-                    string(review.get("author_association"))));
+                    string(review.get("author_association")), authorType));
         }
         return reviews.size() > MAX_REVIEWS ? List.copyOf(reviews.subList(reviews.size() - MAX_REVIEWS,
                 reviews.size())) : List.copyOf(reviews);
@@ -754,7 +904,8 @@ public final class PrMonitorRead implements AutoCloseable {
             comments.add(new PrComment(PrComment.Kind.INLINE, id.getAsLong(), author,
                     string(obj.get("created_at")), string(obj.get("body")),
                     nonBlank(obj.get("path")), line, positiveLong(obj.get("in_reply_to_id")),
-                    string(obj.get("author_association"))));
+                    string(obj.get("author_association")),
+                    obj.get("user") instanceof JsonObject who ? string(who.get("type")) : ""));
         }
         return comments.size() > MAX_INLINE_COMMENTS
                 ? List.copyOf(comments.subList(comments.size() - MAX_INLINE_COMMENTS, comments.size()))
@@ -781,7 +932,8 @@ public final class PrMonitorRead implements AutoCloseable {
             comments.add(new PrComment(PrComment.Kind.CONVERSATION, id.getAsLong(), author,
                     string(obj.get("created_at")), string(obj.get("body")),
                     Optional.empty(), OptionalInt.empty(), OptionalLong.empty(),
-                    string(obj.get("author_association"))));
+                    string(obj.get("author_association")),
+                    obj.get("user") instanceof JsonObject who ? string(who.get("type")) : ""));
         }
         return comments.size() > MAX_CONVERSATION_COMMENTS
                 ? List.copyOf(comments.subList(comments.size() - MAX_CONVERSATION_COMMENTS, comments.size()))

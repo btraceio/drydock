@@ -149,7 +149,7 @@ class PrMonitorReadTest {
 
     @Test
     void legacyStatusesAreParsedAsStatusContexts() {
-        List<Check> checks = PrMonitorRead.parseLegacyStatuses(
+        List<Check> checks = PrMonitorRead.parseStatuses(
                 "{\"state\":\"pending\",\"statuses\":["
                         + "{\"context\":\"DDCI Status\",\"state\":\"pending\",\"target_url\":\"https://ci.example/change/1\"},"
                         + "{\"context\":\"docs\",\"state\":\"error\",\"target_url\":null}]}");
@@ -164,9 +164,25 @@ class PrMonitorReadTest {
 
     @Test
     void aMissingOrMalformedStatusBodyIsNoStatuses() {
-        assertEquals(List.of(), PrMonitorRead.parseLegacyStatuses("not json"));
-        assertEquals(List.of(), PrMonitorRead.parseLegacyStatuses("{\"state\":\"pending\"}"));
-        assertEquals(List.of(), PrMonitorRead.parseLegacyStatuses("{\"statuses\":null}"));
+        assertEquals(List.of(), PrMonitorRead.parseStatuses("not json"));
+        assertEquals(List.of(), PrMonitorRead.parseStatuses("{\"state\":\"pending\"}"));
+        assertEquals(List.of(), PrMonitorRead.parseStatuses("{\"statuses\":null}"));
+    }
+
+    @Test
+    void aFailingCombinedStateNoVisibleContextExplainsAddsTheHiddenFailureCheck() {
+        Check green = new Check(Check.Kind.STATUS_CONTEXT, "a", "SUCCESS", "", Optional.empty(), Optional.empty());
+        Check red = new Check(Check.Kind.STATUS_CONTEXT, "gate", "FAILURE", "", Optional.empty(), Optional.empty());
+
+        assertEquals(List.of(green, new Check(Check.Kind.STATUS_CONTEXT,
+                        PrMonitorRead.HIDDEN_FAILURE_CHECK_NAME, "FAILURE", "", Optional.empty(), Optional.empty())),
+                PrMonitorRead.assembleChecks(List.of(), new PrMonitorRead.CombinedStatus("FAILURE", List.of(green))));
+        assertEquals(List.of(green, red), PrMonitorRead.assembleChecks(List.of(),
+                new PrMonitorRead.CombinedStatus("FAILURE", List.of(green, red))),
+                "a visible failing context already explains the combined state");
+        assertEquals(List.of(green), PrMonitorRead.assembleChecks(List.of(),
+                new PrMonitorRead.CombinedStatus("SUCCESS", List.of(green))),
+                "a green rollup never fabricates a failure");
     }
 
     @Test
@@ -184,6 +200,70 @@ class PrMonitorReadTest {
         assertFalse(PrMonitorRead.parseConversationComments(
                 "[{\"id\":1,\"user\":{\"login\":\"x\"},\"body\":\"b\",\"author_association\":\"NONE\"}]")
                 .get(0).trustedAuthor());
+    }
+
+    /**
+     * Author fixtures shared by the comment and review parse tests: a bot by
+     * type and suffix, a bot by type alone (its login has no {@code [bot]},
+     * so only the parsed {@code user.type} marks it), a bot by suffix alone,
+     * a human, a human whose login holds {@code [bot]} but does not END with
+     * it, and an unreported user.
+     */
+    private static final List<String> AUTHOR_USERS = List.of(
+            "{\"login\":\"dd-octo-sts[bot]\",\"type\":\"Bot\"}",
+            "{\"login\":\"renovate\",\"type\":\"Bot\"}",
+            "{\"login\":\"lint[bot]\"}",
+            "{\"login\":\"alice\",\"type\":\"User\"}",
+            "{\"login\":\"bot[bot]x\",\"type\":\"User\"}",
+            "null");
+    private static final List<String> AUTHOR_TYPES = List.of("Bot", "Bot", "", "User", "User", "");
+    private static final List<Boolean> AUTHOR_BOTS = List.of(true, true, true, false, false, false);
+
+    private static String commentEntries() {
+        StringBuilder entries = new StringBuilder("[");
+        for (int i = 0; i < AUTHOR_USERS.size(); i++) {
+            entries.append(i > 0 ? "," : "").append("{\"id\":").append(i + 1).append(",\"user\":")
+                    .append(AUTHOR_USERS.get(i)).append(",\"body\":\"b\",\"author_association\":\"NONE\"}");
+        }
+        return entries.append(']').toString();
+    }
+
+    @Test
+    void aConversationCommentCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        List<PrMonitorRead.PrComment> comments = PrMonitorRead.parseConversationComments(commentEntries());
+
+        assertEquals(AUTHOR_TYPES, comments.stream().map(PrMonitorRead.PrComment::authorType).toList());
+        assertEquals(AUTHOR_BOTS, comments.stream().map(PrMonitorRead.PrComment::botAuthor).toList());
+    }
+
+    @Test
+    void anInlineCommentCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        List<PrMonitorRead.PrComment> comments = PrMonitorRead.parseInlineComments(commentEntries());
+
+        assertEquals(AUTHOR_TYPES, comments.stream().map(PrMonitorRead.PrComment::authorType).toList());
+        assertEquals(AUTHOR_BOTS, comments.stream().map(PrMonitorRead.PrComment::botAuthor).toList());
+    }
+
+    @Test
+    void aReviewCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        StringBuilder entries = new StringBuilder("[");
+        for (int i = 0; i < AUTHOR_USERS.size(); i++) {
+            entries.append(i > 0 ? "," : "").append("{\"user\":").append(AUTHOR_USERS.get(i))
+                    .append(",\"state\":\"COMMENTED\",\"author_association\":\"NONE\"}");
+        }
+        List<PrMonitorRead.Review> reviews = PrMonitorRead.parseReviews(entries.append(']').toString());
+
+        assertEquals(AUTHOR_TYPES, reviews.stream().map(PrMonitorRead.Review::authorType).toList());
+        assertEquals(AUTHOR_BOTS, reviews.stream().map(PrMonitorRead.Review::botAuthor).toList());
+    }
+
+    @Test
+    void onlyATrailingBotSuffixOrTheBotTypeMarksABot() {
+        assertTrue(PrMonitorRead.isBotAuthor("", "ci[bot]"));
+        assertTrue(PrMonitorRead.isBotAuthor("Bot", "renovate"));
+        assertFalse(PrMonitorRead.isBotAuthor("User", "bot[bot]x"));
+        assertFalse(PrMonitorRead.isBotAuthor("", "[bot]alice"));
+        assertFalse(PrMonitorRead.isBotAuthor("User", "alice"));
     }
 
     @Test
@@ -235,7 +315,7 @@ class PrMonitorReadTest {
                 + "{\"name\":\"d\",\"status\":\"completed\",\"conclusion\":\"success\"},"
                 + "{\"name\":\"e\",\"status\":\"completed\",\"conclusion\":\"timed_out\"},"
                 + "{\"name\":\"f\",\"status\":\"completed\",\"conclusion\":\"cancelled\"}]");
-        List<Check> statuses = PrMonitorRead.parseLegacyStatuses("{\"statuses\":["
+        List<Check> statuses = PrMonitorRead.parseStatuses("{\"statuses\":["
                 + "{\"context\":\"a\",\"state\":\"failure\"},"
                 + "{\"context\":\"b\",\"state\":\"error\"},"
                 + "{\"context\":\"c\",\"state\":\"pending\"},"
@@ -335,10 +415,53 @@ class PrMonitorReadTest {
         assertEquals(List.of(
                 "args=api repos/o/r/pulls/42 --include",
                 "args=api repos/o/r/commits/" + SHA + "/check-runs?per_page=100&page=1 --include",
-                "args=api repos/o/r/commits/" + SHA + "/status --include",
+                "args=api repos/o/r/commits/" + SHA + "/status?per_page=100&page=1 --include",
                 "args=api repos/o/r/pulls/42/reviews?per_page=100&page=1 --include",
                 "args=api repos/o/r/pulls/42/comments?per_page=100&page=1 --include",
                 "args=api repos/o/r/issues/42/comments?per_page=100&page=1 --include"), Files.readAllLines(receipt));
+    }
+
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    @Test
+    void aCombinedStatusBeyondOnePageIsReadInFull(@TempDir Path dir) throws Exception {
+        Path receipt = dir.resolve("receipt.txt");
+        Path gh = GhCliPullRequestListingTest.scriptedGh(dir, multiPageStatusScript(receipt));
+
+        PrSnapshot.Snapshot snapshot = assertInstanceOf(PrSnapshot.Snapshot.class,
+                PrMonitorRead.readWith(Optional.of(gh), dir, Optional.of("o/r"), 42,
+                        Duration.ofSeconds(15), new HashMap<>()));
+
+        // The failing gate sits on page 2, behind the newer green statuses.
+        assertEquals(List.of(
+                new Check(Check.Kind.STATUS_CONTEXT, "dd-gitlab/build", "SUCCESS", "", Optional.empty(), Optional.empty()),
+                new Check(Check.Kind.STATUS_CONTEXT, "ddci", "SUCCESS", "", Optional.empty(), Optional.empty()),
+                new Check(Check.Kind.STATUS_CONTEXT, "codeowner-review/head", "FAILURE", "", Optional.empty(),
+                        Optional.of("https://github.com/o/r/pull/42"))), snapshot.checks());
+        assertEquals(List.of(
+                "args=api repos/o/r/pulls/42 --include",
+                "args=api repos/o/r/commits/" + SHA + "/check-runs?per_page=100&page=1 --include",
+                "args=api repos/o/r/commits/" + SHA + "/status?per_page=100&page=1 --include",
+                "args=api repos/o/r/commits/" + SHA + "/status?per_page=100&page=2 --include",
+                "args=api repos/o/r/pulls/42/reviews?per_page=100&page=1 --include",
+                "args=api repos/o/r/pulls/42/comments?per_page=100&page=1 --include",
+                "args=api repos/o/r/issues/42/comments?per_page=100&page=1 --include"), Files.readAllLines(receipt));
+    }
+
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    @Test
+    void aGarbledStatusPageFailsTheWholeRead(@TempDir Path dir) throws Exception {
+        Path gh = GhCliPullRequestListingTest.scriptedGh(dir,
+                "case \"$2\" in\n"
+                + "  */pulls/42) printf 'HTTP/2.0 200 OK\\n\\n%s' '" + pull("\"mergeable\":true,\"mergeable_state\":\"clean\"") + "' ;;\n"
+                + "  *check-runs*) printf 'HTTP/2.0 200 OK\\n\\n%s' '{\"total_count\":0,\"check_runs\":[]}' ;;\n"
+                + "  *status*) printf 'HTTP/2.0 200 OK\\n\\n%s' 'not json' ;;\n"
+                + "  *) printf 'HTTP/2.0 200 OK\\n\\n%s' '[]' ;;\n"
+                + "esac\n");
+
+        PrSnapshot.Failed failed = assertInstanceOf(PrSnapshot.Failed.class,
+                PrMonitorRead.readWith(Optional.of(gh), dir, Optional.empty(), 42, Duration.ofSeconds(15),
+                        new HashMap<>()));
+        assertTrue(failed.message().contains("could not be parsed"), failed.message());
     }
 
     @EnabledOnOs({OS.MAC, OS.LINUX})
@@ -439,7 +562,7 @@ class PrMonitorReadTest {
                 + "  *" + SHA + "/check-runs*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '{\"total_count\":1,\"check_runs\":[]}'\n"
                 + "    ;;\n"
-                + "  *" + SHA + "/status)\n"
+                + "  *" + SHA + "/status*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\n\\n%s' '{\"state\":\"pending\",\"statuses\":[]}'\n"
                 + "    ;;\n"
                 + "  *pulls/42/reviews*)\n"
@@ -485,6 +608,9 @@ class PrMonitorReadTest {
                 "case \"$2\" in\n"
                 + "  */pulls/42)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"p\"\\n\\n%s' \"$(cat " + pulls + ")\"\n"
+                + "    ;;\n"
+                + "  *status*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"s\"\\n\\n%s' '{\"total_count\":0,\"state\":\"success\",\"statuses\":[]}'\n"
                 + "    ;;\n"
                 + "  *" + SHA + "*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"c1\"\\n\\n%s' '[]'\n"
@@ -562,7 +688,7 @@ class PrMonitorReadTest {
                 + "  *" + SHA + "/check-runs*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"c\"\\n\\n%s' '{\"total_count\":0,\"check_runs\":[]}'\n"
                 + "    ;;\n"
-                + "  *" + SHA + "/status)\n"
+                + "  *" + SHA + "/status*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"s\"\\n\\n%s' '{\"state\":\"pending\",\"statuses\":[]}'\n"
                 + "    ;;\n"
                 + "  *'reviews?per_page=100&page=1')\n"
@@ -623,7 +749,7 @@ class PrMonitorReadTest {
                 + "  *" + SHA + "/check-runs*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"c\"\\n\\n%s' '{\"total_count\":0,\"check_runs\":[]}'\n"
                 + "    ;;\n"
-                + "  *" + SHA + "/status)\n"
+                + "  *" + SHA + "/status*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"s\"\\n\\n%s' '{\"state\":\"pending\",\"statuses\":[]}'\n"
                 + "    ;;\n"
                 + "  *reviews*)\n"
@@ -670,6 +796,33 @@ class PrMonitorReadTest {
      * answered 304 (gh's real behavior: non-2xx exit, headers on stdout, no
      * body); without it, every call is answered 200 with a fresh body.
      */
+    /** A full five-endpoint script whose combined status spills onto a second page. */
+    private static String multiPageStatusScript(Path receipt) {
+        String log = receipt == null ? "" : "printf 'args=%s\\n' \"$*\" >> " + receipt + "\n";
+        return log + "case \"$2\" in\n"
+                + "  */pulls/42)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"ep\"\\n\\n%s' '"
+                + pull("\"mergeable\":true,\"mergeable_state\":\"clean\"") + "'\n    ;;\n"
+                + "  *" + SHA + "/check-runs*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"ec\"\\n\\n%s' '{\"total_count\":0,\"check_runs\":[]}'\n"
+                + "    ;;\n"
+                + "  *page=2*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"es2\"\\n\\n%s' '{\"total_count\":3,\"state\":\"failure\","
+                + "\"statuses\":[{\"context\":\"codeowner-review/head\",\"state\":\"failure\","
+                + "\"target_url\":\"https://github.com/o/r/pull/42\"}]}'\n"
+                + "    ;;\n"
+                + "  *" + SHA + "/status*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"es\"\\n\\n%s' '{\"total_count\":3,\"state\":\"failure\","
+                + "\"statuses\":[{\"context\":\"dd-gitlab/build\",\"state\":\"success\"},"
+                + "{\"context\":\"ddci\",\"state\":\"success\"}]}'\n"
+                + "    ;;\n"
+                + "  *pulls/42/reviews*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"er\"\\n\\n%s' '[]'\n    ;;\n"
+                + "  *comments*)\n"
+                + "    printf 'HTTP/2.0 200 OK\\nEtag: \"cm\"\\n\\n%s' '[]'\n    ;;\n"
+                + "esac\n";
+    }
+
     private static String apiScript(Path receipt, boolean conditionally) {
         String log = receipt == null ? "" : "printf 'args=%s\\n' \"$*\" >> " + receipt + "\n";
         String conditional = conditionally
@@ -685,7 +838,7 @@ class PrMonitorReadTest {
                 + "'{\"total_count\":1,\"check_runs\":[{\"name\":\"tests\",\"status\":\"completed\",\"conclusion\":\"failure\","
                 + "\"details_url\":\"https://github.com/o/r/actions/runs/44315117281/job/134839058118\"}]}'\n"
                 + "    ;;\n"
-                + "  *" + SHA + "/status)\n"
+                + "  *" + SHA + "/status*)\n"
                 + "    printf 'HTTP/2.0 200 OK\\nEtag: \"es\"\\n\\n%s' "
                 + "'{\"state\":\"pending\",\"statuses\":[{\"context\":\"DDCI Status\",\"state\":\"pending\","
                 + "\"target_url\":\"https://ci.example/change/1\"}]}'\n    ;;\n"
