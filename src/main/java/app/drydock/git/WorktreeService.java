@@ -591,26 +591,13 @@ public final class WorktreeService implements AutoCloseable {
             // to the branch-delete step so the caller can refresh the UI to
             // mirror reality instead of stranding a row that no longer exists.
             // A failed removal can leave the registry clean while a
-            // half-deleted directory survives on disk. Two shapes exist,
-            // depending on where git's deletion traversal died (per
-            // filesystem readdir order, same git version): the .git pointer
-            // file survives with its gitdir target gone
-            // (isWorktreeLeftover), or git already unlinked the .git file
-            // and everything else it could reach, leaving a directory with
-            // no .git marker at all (observed on the CI runner: contents=[config]).
-            // Both are cleaned: the caller asked to remove a worktree at this
-            // exact path and the registry no longer claims it, a directory
-            // git still owns always carries a .git marker (file for a
-            // worktree, directory for a standalone repo), and the retry path
-            // (removeWithRecovery) already deletes such leftovers
-            // unconditionally -- refusing the gitless shape here alone would
-            // strand the debris, since nothing else ever cleans it. The
-            // residual risk -- an outside-removed worktree whose directory
-            // the user repurposed with gitless, versionless content before
-            // clicking remove on the stale row -- is accepted; anything with
-            // a .git marker keeps hands off.
-            if (Files.exists(normalizedTarget)
-                    && (isWorktreeLeftover(normalizedTarget) || isGitless(normalizedTarget))) {
+            // half-deleted directory survives on disk (git unlinks what it
+            // can, deregisters, then dies on an owner-unwritable directory);
+            // isWorktreeLeftover fingerprints that state by the dangling
+            // gitdir pointer a registered worktree can never have -- anything
+            // else keeps hands off, and prune clears a registry that is
+            // stale rather than clean.
+            if (Files.exists(normalizedTarget) && isWorktreeLeftover(normalizedTarget)) {
                 deleteLeftoverTree(normalizedTarget);
             }
             run(List.of(git.toString(), "-C", repositoryRoot.toString(), "worktree", "prune"));
@@ -1116,13 +1103,10 @@ public final class WorktreeService implements AutoCloseable {
      * pointer resolves into the repository's {@code .git/worktrees/<name>};
      * git deregisters a worktree by deleting that directory, so a surviving
      * {@code .git} file pointing at a gitdir that no longer exists is the
-     * fingerprint of a removal that died mid-deletion. A directory with no
-     * {@code .git} marker at all is the same removal, one unlink further
-     * along (git's traversal order is readdir order, so where it dies -- and
-     * whether the pointer file survives -- depends on the filesystem); the
-     * caller decides whether that shape is safe to clean here. Anything with
-     * an unresolvable or foreign pointer keeps hands off: a stale sidebar
-     * row must never delete a directory the user has repurposed.
+     * fingerprint of a removal that died mid-deletion. Anything else -- no
+     * {@code .git} file at all, an unresolvable or foreign pointer -- keeps
+     * its hands off: a stale sidebar row must never delete a directory the
+     * user has repurposed.
      */
     private static boolean isWorktreeLeftover(Path dir) {
         Path gitFile = dir.resolve(".git");
@@ -1143,17 +1127,6 @@ public final class WorktreeService implements AutoCloseable {
         } catch (IOException e) {
             return false;
         }
-    }
-
-    /**
-     * Whether {@code dir} carries no {@code .git} marker at all: not the
-     * pointer file of a worktree, not the directory of a standalone repo.
-     * At a removal target the registry no longer claims, that is deletion
-     * debris from a removal that died after unlinking the pointer file --
-     * never a directory git still identifies as its own.
-     */
-    private static boolean isGitless(Path dir) {
-        return !Files.exists(dir.resolve(".git"));
     }
 
     /**
