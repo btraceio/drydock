@@ -186,6 +186,70 @@ class PrMonitorReadTest {
                 .get(0).trustedAuthor());
     }
 
+    /**
+     * Author fixtures shared by the comment and review parse tests: a bot by
+     * type and suffix, a bot by type alone (its login has no {@code [bot]},
+     * so only the parsed {@code user.type} marks it), a bot by suffix alone,
+     * a human, a human whose login holds {@code [bot]} but does not END with
+     * it, and an unreported user.
+     */
+    private static final List<String> AUTHOR_USERS = List.of(
+            "{\"login\":\"dd-octo-sts[bot]\",\"type\":\"Bot\"}",
+            "{\"login\":\"renovate\",\"type\":\"Bot\"}",
+            "{\"login\":\"lint[bot]\"}",
+            "{\"login\":\"alice\",\"type\":\"User\"}",
+            "{\"login\":\"bot[bot]x\",\"type\":\"User\"}",
+            "null");
+    private static final List<String> AUTHOR_TYPES = List.of("Bot", "Bot", "", "User", "User", "");
+    private static final List<Boolean> AUTHOR_BOTS = List.of(true, true, true, false, false, false);
+
+    private static String commentEntries() {
+        StringBuilder entries = new StringBuilder("[");
+        for (int i = 0; i < AUTHOR_USERS.size(); i++) {
+            entries.append(i > 0 ? "," : "").append("{\"id\":").append(i + 1).append(",\"user\":")
+                    .append(AUTHOR_USERS.get(i)).append(",\"body\":\"b\",\"author_association\":\"NONE\"}");
+        }
+        return entries.append(']').toString();
+    }
+
+    @Test
+    void aConversationCommentCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        List<PrMonitorRead.PrComment> comments = PrMonitorRead.parseConversationComments(commentEntries());
+
+        assertEquals(AUTHOR_TYPES, comments.stream().map(PrMonitorRead.PrComment::authorType).toList());
+        assertEquals(AUTHOR_BOTS, comments.stream().map(PrMonitorRead.PrComment::botAuthor).toList());
+    }
+
+    @Test
+    void anInlineCommentCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        List<PrMonitorRead.PrComment> comments = PrMonitorRead.parseInlineComments(commentEntries());
+
+        assertEquals(AUTHOR_TYPES, comments.stream().map(PrMonitorRead.PrComment::authorType).toList());
+        assertEquals(AUTHOR_BOTS, comments.stream().map(PrMonitorRead.PrComment::botAuthor).toList());
+    }
+
+    @Test
+    void aReviewCarriesTheRawAuthorTypeAndBotAuthorsAreRecognized() {
+        StringBuilder entries = new StringBuilder("[");
+        for (int i = 0; i < AUTHOR_USERS.size(); i++) {
+            entries.append(i > 0 ? "," : "").append("{\"user\":").append(AUTHOR_USERS.get(i))
+                    .append(",\"state\":\"COMMENTED\",\"author_association\":\"NONE\"}");
+        }
+        List<PrMonitorRead.Review> reviews = PrMonitorRead.parseReviews(entries.append(']').toString());
+
+        assertEquals(AUTHOR_TYPES, reviews.stream().map(PrMonitorRead.Review::authorType).toList());
+        assertEquals(AUTHOR_BOTS, reviews.stream().map(PrMonitorRead.Review::botAuthor).toList());
+    }
+
+    @Test
+    void onlyATrailingBotSuffixOrTheBotTypeMarksABot() {
+        assertTrue(PrMonitorRead.isBotAuthor("", "ci[bot]"));
+        assertTrue(PrMonitorRead.isBotAuthor("Bot", "renovate"));
+        assertFalse(PrMonitorRead.isBotAuthor("User", "bot[bot]x"));
+        assertFalse(PrMonitorRead.isBotAuthor("", "[bot]alice"));
+        assertFalse(PrMonitorRead.isBotAuthor("User", "alice"));
+    }
+
     @Test
     void reviewsAreParsedByAuthorStateTimeAndBodyAndNonActionableOnesAreSkipped() {
         List<PrMonitorRead.Review> reviews = PrMonitorRead.parseReviews("""

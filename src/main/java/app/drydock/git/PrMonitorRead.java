@@ -187,38 +187,72 @@ public final class PrMonitorRead implements AutoCloseable {
      * is invisible to others and a {@code DISMISSED} one is withdrawn), the
      * submission timestamp (the API's raw value, empty when none was
      * reported) and the body, flattened by no one: the monitor's rules quote
-     * a capped one-line excerpt of it. Strings the API left null are empty.
+     * a capped one-line excerpt of it. {@code authorType} is GitHub's raw
+     * {@code user.type} ({@code "Bot"} marks a GitHub App bot account).
+     * Strings the API left null are empty.
      */
     public record Review(String author, String state, String submittedAt, String body,
-                         String authorAssociation) {
+                         String authorAssociation, String authorType) {
         public Review {
             Objects.requireNonNull(author, "author");
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(submittedAt, "submittedAt");
             Objects.requireNonNull(body, "body");
             Objects.requireNonNull(authorAssociation, "authorAssociation");
+            Objects.requireNonNull(authorType, "authorType");
         }
 
-        /** A review whose author association GitHub did not report: never trusted. */
+        /** A review whose author type GitHub did not report: a bot only by its login suffix. */
+        public Review(String author, String state, String submittedAt, String body, String authorAssociation) {
+            this(author, state, submittedAt, body, authorAssociation, "");
+        }
+
+        /** A review whose author GitHub did not report: never trusted, a bot only by its login suffix. */
         public Review(String author, String state, String submittedAt, String body) {
-            this(author, state, submittedAt, body, "");
+            this(author, state, submittedAt, body, "", "");
         }
 
         /** Whether the author is a repository collaborator; see {@link #isCollaborator}. */
         public boolean trustedAuthor() {
             return isCollaborator(authorAssociation);
         }
+
+        /**
+         * Whether the author is a GitHub App bot account; see
+         * {@link PrMonitorRead#isBotAuthor}. A bot's review is quoted to the
+         * babysitter like a collaborator's, still as untrusted data -- the
+         * same rule as for its comments ({@link PrComment#botAuthor()}).
+         */
+        public boolean botAuthor() {
+            return isBotAuthor(authorType, author);
+        }
     }
 
     /**
      * Whether a GitHub {@code author_association} marks a repository
      * collaborator ({@code OWNER}, {@code MEMBER}, {@code COLLABORATOR}).
-     * Anything else, including a missing value, is an outsider: the
-     * babysitter never receives an outsider's text.
+     * Anything else, including a missing value, is an outsider. Only
+     * collaborator text and GitHub App bot text (see {@link #isBotAuthor},
+     * {@link PrComment#botAuthor()}, {@link Review#botAuthor()}) reaches the
+     * babysitter -- quoted, and bot text only as untrusted data; any other
+     * outsider's review or comment text is withheld.
      */
     public static boolean isCollaborator(String authorAssociation) {
         return "OWNER".equals(authorAssociation) || "MEMBER".equals(authorAssociation)
                 || "COLLABORATOR".equals(authorAssociation);
+    }
+
+    /**
+     * Whether an author is a GitHub App bot account: GitHub's own
+     * {@code user.type} marker ({@code "Bot"}), else the reserved
+     * {@code [bot]} login suffix (ordinary usernames cannot contain
+     * {@code [}, so the suffix must END the login -- {@code [bot]} elsewhere
+     * marks nothing). Machine authors read as non-collaborators (they hold
+     * no collaborator association), but their text is quoted to the
+     * babysitter like a collaborator's, still as untrusted data.
+     */
+    public static boolean isBotAuthor(String authorType, String login) {
+        return "Bot".equals(authorType) || login.endsWith("[bot]");
     }
 
     /**
@@ -228,22 +262,33 @@ public final class PrMonitorRead implements AutoCloseable {
      * id (used both to diff comments across polls without waking on in-place
      * bot edits, and to address replies to inline comments); {@code path},
      * {@code line} and {@code inReplyToId} are present only for inline
-     * comments when GitHub reports them.
+     * comments when GitHub reports them. {@code authorType} is GitHub's raw
+     * {@code user.type} ({@code "Bot"} marks a GitHub App bot account).
      */
     public record PrComment(Kind kind, long id, String author, String createdAt, String body,
                             Optional<String> path, OptionalInt line, OptionalLong inReplyToId,
-                            String authorAssociation) {
+                            String authorAssociation, String authorType) {
         public enum Kind { INLINE, CONVERSATION }
 
-        /** A comment whose author association GitHub did not report: never trusted. */
+        /** A comment whose author GitHub did not report: never trusted, never a bot. */
         public PrComment(Kind kind, long id, String author, String createdAt, String body,
                          Optional<String> path, OptionalInt line, OptionalLong inReplyToId) {
-            this(kind, id, author, createdAt, body, path, line, inReplyToId, "");
+            this(kind, id, author, createdAt, body, path, line, inReplyToId, "", "");
         }
 
         /** Whether the author is a repository collaborator; see {@link PrMonitorRead#isCollaborator}. */
         public boolean trustedAuthor() {
             return isCollaborator(authorAssociation);
+        }
+
+        /**
+         * Whether the author is a GitHub App bot account; see
+         * {@link PrMonitorRead#isBotAuthor}. A bot's comment is quoted to the
+         * babysitter like a collaborator's, still as untrusted data -- the
+         * same rule as for its reviews ({@link Review#botAuthor()}).
+         */
+        public boolean botAuthor() {
+            return isBotAuthor(authorType, author);
         }
 
         public PrComment {
@@ -258,6 +303,7 @@ public final class PrMonitorRead implements AutoCloseable {
             Objects.requireNonNull(line, "line");
             Objects.requireNonNull(inReplyToId, "inReplyToId");
             Objects.requireNonNull(authorAssociation, "authorAssociation");
+            Objects.requireNonNull(authorType, "authorType");
         }
     }
 
@@ -722,9 +768,11 @@ public final class PrMonitorRead implements AutoCloseable {
             if (!"APPROVED".equals(state) && !"CHANGES_REQUESTED".equals(state) && !"COMMENTED".equals(state)) {
                 continue;
             }
-            String author = review.get("user") instanceof JsonObject who ? string(who.get("login")) : "";
+            JsonObject who = review.get("user") instanceof JsonObject user ? user : null;
+            String author = who != null ? string(who.get("login")) : "";
+            String authorType = who != null ? string(who.get("type")) : "";
             reviews.add(new Review(author, state, string(review.get("submitted_at")), string(review.get("body")),
-                    string(review.get("author_association"))));
+                    string(review.get("author_association")), authorType));
         }
         return reviews.size() > MAX_REVIEWS ? List.copyOf(reviews.subList(reviews.size() - MAX_REVIEWS,
                 reviews.size())) : List.copyOf(reviews);
@@ -754,7 +802,8 @@ public final class PrMonitorRead implements AutoCloseable {
             comments.add(new PrComment(PrComment.Kind.INLINE, id.getAsLong(), author,
                     string(obj.get("created_at")), string(obj.get("body")),
                     nonBlank(obj.get("path")), line, positiveLong(obj.get("in_reply_to_id")),
-                    string(obj.get("author_association"))));
+                    string(obj.get("author_association")),
+                    obj.get("user") instanceof JsonObject who ? string(who.get("type")) : ""));
         }
         return comments.size() > MAX_INLINE_COMMENTS
                 ? List.copyOf(comments.subList(comments.size() - MAX_INLINE_COMMENTS, comments.size()))
@@ -781,7 +830,8 @@ public final class PrMonitorRead implements AutoCloseable {
             comments.add(new PrComment(PrComment.Kind.CONVERSATION, id.getAsLong(), author,
                     string(obj.get("created_at")), string(obj.get("body")),
                     Optional.empty(), OptionalInt.empty(), OptionalLong.empty(),
-                    string(obj.get("author_association"))));
+                    string(obj.get("author_association")),
+                    obj.get("user") instanceof JsonObject who ? string(who.get("type")) : ""));
         }
         return comments.size() > MAX_CONVERSATION_COMMENTS
                 ? List.copyOf(comments.subList(comments.size() - MAX_CONVERSATION_COMMENTS, comments.size()))
