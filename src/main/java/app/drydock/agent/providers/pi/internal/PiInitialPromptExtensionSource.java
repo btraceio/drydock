@@ -12,6 +12,17 @@ import app.drydock.agent.api.CreateContext;
  * first {@code session_start}: a later extension reload or in-process session
  * switch must not replay the implementation task.</p>
  *
+ * <p>The submission waits for the startup model selection to settle: pi
+ * awaits each {@code session_start} handler in turn, but one extension's
+ * handler finishing does not mean the others have -- an extension that
+ * restores the startup model (cost-router restoring {@code cost-router/auto})
+ * does so from its own async {@code session_start} handler, and a one-tick
+ * deferral can start the model turn before that handler finished. A run
+ * started mid-restore made the router's virtual provider reject the turn
+ * with "cost-router not initialized yet". The extension therefore arms the
+ * submission at {@code session_start} and re-arms it on every
+ * {@code model_select}, submitting once MODEL_SETTLE_MS pass with no switch.</p>
+ *
  * <p>When the prompt carries drydock's framing (composed by
  * {@code NewTaskPlan.initialPrompt} as {@code framing +
  * CreateContext.TASK_SEPARATOR + task}), the two halves travel on separate
@@ -34,6 +45,10 @@ public final class PiInitialPromptExtensionSource {
 
             const PROMPT_ENV = "DRYDOCK_PI_INITIAL_PROMPT";
             const TASK_SEPARATOR = "__TASK_SEPARATOR__";
+            // Quiet window after the last model_select before the task is
+            // submitted: small next to process startup, large next to the
+            // microtask gap between a model restore and its session init.
+            const MODEL_SETTLE_MS = 250;
 
             export default function (pi: ExtensionAPI) {
               const encoded = process.env[PROMPT_ENV];
@@ -72,25 +87,33 @@ public final class PiInitialPromptExtensionSource {
               });
 
               let submitted = false;
-              pi.on("session_start", () => {
+              let sessionStarted = false;
+              let settleTimer;
+              function submitTask() {
                 if (submitted) return;
                 submitted = true;
-                // session_start fires after Pi's interactive UI is mounted.
-                // Deferring one event-loop turn lets session initialization
-                // finish before this starts the model turn. framingPending
-                // marks the run this extension itself initiates: the framing
-                // custom message rides that run only, never a user-typed
-                // one. Only a single-line task starting with '/' is a
-                // harness command (mirrors NewTaskPlan.isSlashOneLiner):
-                // expansion must be on or the command arrives as dead text
-                // -- AgentSession.prompt expands by default,
-                // sendUserMessage does not. A multi-line prompt that merely
-                // starts with '/' is a framed task, not a command, and must
-                // not be expanded.
-                setTimeout(() => {
-                  framingPending = true;
-                  pi.sendUserMessage(task, { expandPromptTemplates: task.startsWith("/") && task.indexOf("\\n") < 0 });
-                }, 0);
+                framingPending = true;
+                pi.sendUserMessage(task, { expandPromptTemplates: task.startsWith("/") && task.indexOf("\\n") < 0 });
+              }
+              function scheduleSubmission() {
+                // Never before session_start (Pi's UI is not mounted yet)
+                // and never twice: a later session_start, reload or
+                // in-process session switch must not replay the task.
+                if (!sessionStarted || submitted) return;
+                if (settleTimer) clearTimeout(settleTimer);
+                settleTimer = setTimeout(submitTask, MODEL_SETTLE_MS);
+              }
+              // pi awaits each session_start handler in turn, so this one
+              // finishing proves nothing about the others: an extension that
+              // restores the startup model does so from its own async
+              // session_start handler. Every model_select during the settle
+              // window re-arms the submission; MODEL_SETTLE_MS without a
+              // switch means the startup model (and the model-dependent
+              // session initialization behind it) has settled.
+              pi.on("model_select", () => scheduleSubmission());
+              pi.on("session_start", () => {
+                sessionStarted = true;
+                scheduleSubmission();
               });
             }
             """;
