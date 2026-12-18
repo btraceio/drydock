@@ -389,6 +389,32 @@ class WorktreeServiceTest {
     }
 
     @Test
+    void aGitlessLeftoverDirectoryIsCleanedOnRemove(@TempDir Path repoDir, @TempDir Path worktreeParent)
+            throws Exception {
+        assumeTrue(OwnerOnlyFiles.posix(repoDir), "POSIX permissions drive the failure");
+        Path repo = initCommittedRepo(repoDir);
+        Path worktree = gitStatusService.createWorktree(repo, worktreeParent.resolve("wt"), "feat/gitless").get();
+        stageOwnerUnwritableTree(worktree);
+        // The CI-runner shape of a mid-deletion leftover (2026-12-18): git's
+        // traversal unlinked the .git pointer file and everything else it
+        // could reach before dying on the unwritable directory, leaving
+        // debris with no .git marker and no registry entry. Where the
+        // traversal dies is readdir-order dependent, so simulate that shape
+        // exactly instead of hoping for it.
+        Files.deleteIfExists(worktree.resolve(".git"));
+        runGit(repo, "worktree", "prune");
+        assertTrue(Files.exists(worktree.resolve("config/drydock/sdlc/staging/wf-1")),
+                "the unwritable debris must be in place");
+        assertFalse(runGitCapture(repo, "worktree", "list", "--porcelain").contains(worktree.toString()),
+                "the registry must not claim the debris");
+
+        service.remove(repo, worktree, Optional.of("feat/gitless")).get();
+
+        assertFalse(Files.exists(worktree), "the gitless leftover must not survive the retry");
+        assertFalse(runGitCapture(repo, "branch", "--list", "feat/gitless").contains("feat/gitless"));
+    }
+
+    @Test
     void uncommittedChangesListsWhatARemoveWouldDiscard(@TempDir Path repoDir, @TempDir Path worktreeParent)
             throws Exception {
         Path repo = initCommittedRepo(repoDir);
