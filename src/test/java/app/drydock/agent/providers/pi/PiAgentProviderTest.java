@@ -966,6 +966,14 @@ class PiAgentProviderTest {
         assertTrue(source.contains("pi.sendUserMessage(task, { expandPromptTemplates: task.startsWith(\"/\") && task.indexOf(\"\\n\") < 0 })"),
                 source);
         assertTrue(source.contains("framingPending = true"), source);
+        // The submission settles on the startup model before it runs: a
+        // one-tick deferral raced another extension's async session_start
+        // handler restoring the model (cost-router/auto), and the run
+        // started mid-restore.
+        assertTrue(source.contains("const MODEL_SETTLE_MS"), source);
+        assertTrue(source.contains("pi.on(\"model_select\""), source);
+        assertTrue(source.contains("clearTimeout(settleTimer)"), source);
+        assertTrue(source.contains("if (!sessionStarted || submitted) return"), source);
     }
 
     /**
@@ -997,8 +1005,9 @@ class PiAgentProviderTest {
         assertTrue(source.indexOf("framingPending = false", messageTypeGuard) >= 0, source);
         // Empty-task drop is visible.
         assertTrue(source.contains("initial prompt had framing but no task"), source);
-        // The setTimeout(0) deferral stays.
-        assertTrue(source.contains("setTimeout("), source);
+        // The settle deferral stays: the submission is scheduled through a
+        // timer, re-armed on every model_select.
+        assertTrue(source.contains("setTimeout(submitTask, MODEL_SETTLE_MS)"), source);
         // Expansion is on only for a single-line task starting with '/'.
         assertTrue(source.contains("task.startsWith(\"/\") && task.indexOf(\"\\n\") < 0"), source);
     }
@@ -1020,7 +1029,9 @@ class PiAgentProviderTest {
      * Buffer, mock console (warns land in {@code __warns}), and a
      * recording {@code setTimeout} that never runs the callback inline --
      * the test runs the deferred submission explicitly, which also pins
-     * the design's preserved deferral rule.
+     * the design's preserved deferral rule. {@code clearTimeout} makes a
+     * re-armed timer's callback permanently unrunnable, matching the
+     * runtime the extension actually executes on.
      */
     private static final String EXTENSION_HARNESS = """
             var __sent = [];
@@ -1036,14 +1047,18 @@ class PiAgentProviderTest {
             };
             var Buffer = { from: function (s, enc) { return { toString: function (e) { return s; } }; } };
             var process = { env: {} };
-            function setTimeout(cb, ms) { __deferred.push(cb); return __deferred.length; }
+            var __timers = {};
+            var __nextTimerId = 0;
+            function setTimeout(cb, ms) { var id = ++__nextTimerId; __timers[id] = cb; __deferred.push(id); return id; }
+            function clearTimeout(id) { delete __timers[id]; }
             var pi = {
               on: function (name, handler) { (__handlers[name] = __handlers[name] || []).push(handler); },
               sendUserMessage: function (message, options) { __sent.push({ message: message, options: options }); }
             };
             function fireSessionStart() { if (__handlers.session_start) __handlers.session_start[0](); }
+            function fireModelSelect() { (__handlers.model_select || []).forEach(function (h) { h({}); }); }
             function fireBeforeAgentStart(event) { return __handlers.before_agent_start[0](event); }
-            function runDeferred(i) { __deferred[i](); }
+            function runDeferred(i) { var id = __deferred[i]; var cb = __timers[id]; if (cb) { delete __timers[id]; cb(); } }
             """;
 
     /** Injected JS constants so the scenario scripts compare against real values. */
@@ -1114,6 +1129,11 @@ class PiAgentProviderTest {
      * JUnit assertion failure.
      */
     private void runExtensionScenario(String prompt, String scenarioJs) {
+        runExtensionScenario(prompt, scenarioJs, true);
+    }
+
+    /** Same, with {@code fireStartup=false} leaving session_start to the scenario -- for pre-startup ordering. */
+    private void runExtensionScenario(String prompt, String scenarioJs, boolean fireStartup) {
         String stripped = stripTypeScript(PiInitialPromptExtensionSource.SOURCE);
         try (Context context = Context.newBuilder("js")
                 .option("engine.WarnInterpreterOnly", "false")
@@ -1122,7 +1142,7 @@ class PiAgentProviderTest {
             context.eval("js", "process.env[\"DRYDOCK_PI_INITIAL_PROMPT\"] = " + jsString(prompt) + ";");
             context.eval("js", stripped);
             context.eval("js", "extension(pi);");
-            context.eval("js", "fireSessionStart();");
+            if (fireStartup) context.eval("js", "fireSessionStart();");
             context.eval("js", scenarioJs);
             Value failures = context.getBindings("js").getMember("__failures");
             int count = (int) failures.getArraySize();
@@ -1267,6 +1287,42 @@ class PiAgentProviderTest {
                 expect(__sent.length === 0, "blank prompt dropped");
                 expect(__warns.length === 0, "blank prompt dropped silently, without a warn");
                 """);
+    }
+
+    /**
+     * A model_select during the settle window re-arms the submission: the
+     * first timer's callback becomes unrunnable and only the re-armed one
+     * submits. This is the cost-router race pin -- its async session_start
+     * handler restores cost-router/auto by emitting model_select, and the
+     * run must not start until that restore has gone quiet.
+     */
+    @Test
+    void theGeneratedInitialPromptExtensionRearmsOnAModelSelectDuringTheSettleWindow() {
+        runExtensionScenario("Do the thing", scenarioConstants("", "Do the thing") + """
+                expect(__deferred.length === 1, "runExtensionScenario armed the settle timer");
+                fireModelSelect();
+                expect(__deferred.length === 2, "model_select re-arms a second timer");
+                runDeferred(0);
+                expect(__sent.length === 0, "the re-armed-away timer's callback is dead");
+                runDeferred(1);
+                expect(__sent.length === 1 && __sent[0].message === "Do the thing", "the settle timer submits once");
+                fireModelSelect();
+                expect(__sent.length === 1, "a model_select after submission never resubmits");
+                expect(__deferred.length === 2, "no further timer is armed after submission");
+                """);
+    }
+
+    /** A model_select before session_start schedules nothing; submission arms only at session_start. */
+    @Test
+    void theGeneratedInitialPromptExtensionSchedulesNothingBeforeSessionStart() {
+        runExtensionScenario("Do the thing", scenarioConstants("", "Do the thing") + """
+                fireModelSelect();
+                expect(__deferred.length === 0, "a pre-session_start model_select arms nothing");
+                fireSessionStart();
+                expect(__deferred.length === 1, "session_start arms the settle timer");
+                runDeferred(0);
+                expect(__sent.length === 1, "the settle timer submits once");
+                """, false);
     }
 
     /** The state words and the events that produce them, matching the Claude hook's contract. */
