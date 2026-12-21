@@ -24,9 +24,12 @@ public interface SessionHostListener {
     }
 
     /**
-     * The pane of {@code sessionId} took keyboard focus. Published on every
-     * accepted deliberate pane focus, even when the shown identity is
-     * unchanged and {@link #sessionSelected} therefore stays silent. EDT.
+     * The pane of {@code sessionId} took keyboard focus, or the user
+     * indicated that session. Published on every accepted deliberate pane
+     * focus, even when the shown identity is unchanged and
+     * {@link #sessionSelected} therefore stays silent; and, committing
+     * nothing on the host, on a primary click inside an attached pane or the
+     * selection of a session's tab in the editor area. EDT.
      */
     default void sessionFocused(ManagedSessionId sessionId) {
     }

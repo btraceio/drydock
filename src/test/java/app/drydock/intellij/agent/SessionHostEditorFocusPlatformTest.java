@@ -8,8 +8,12 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
 import javax.swing.JPanel;
 
+import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.awt.Toolkit;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +22,10 @@ import java.util.List;
  * The leased editor's focus-owner watcher: a focus landing inside a mounted
  * pane root is a deliberate pane focus (announced through the controller's
  * focus publisher), a focus leaving the panes departs, a null owner is a
- * window switch and is ignored, and a disposed editor reacts to nothing.
+ * window switch and is ignored, and a disposed editor reacts to nothing. Its
+ * toolkit click watcher turns a primary click anywhere inside a mounted pane
+ * into an announcement that commits no focused slot, and ignores presses,
+ * popup triggers, other buttons and clicks outside the panes.
  */
 public class SessionHostEditorFocusPlatformTest extends BasePlatformTestCase {
 
@@ -91,6 +98,79 @@ public class SessionHostEditorFocusPlatformTest extends BasePlatformTestCase {
 
         editor.focusOwnerChanged(ownerEvent(pane.root()));
         assertEquals("the disposed watcher announces nothing", List.of(), focusEvents);
+    }
+
+    public void testAClickOnAChildOfAPaneAnnouncesItThroughTheToolkit() {
+        controller.show(a);
+        editor.refreshLayout();
+        SessionPane pane = controller.paneFor(a);
+
+        // Dispatched to the strip, a child of the root: AWT hands a mouse
+        // event to that component alone, so only the toolkit watcher can hear it.
+        Component child = pane.strip();
+        child.dispatchEvent(click(child, MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0, false));
+        assertEquals("a click inside the pane announces its session", List.of(a), focusEvents);
+    }
+
+    public void testAClickOnTheHeldPaneAnnouncesItWithoutMovingTheFocusedSlot() {
+        controller.show(a);
+        editor.refreshLayout();
+        controller.hold();
+        controller.show(b);
+        editor.refreshLayout();
+        Slot before = controller.layout().focusedSlot();
+        var current = controller.layout().current();
+        var previous = controller.layout().previous();
+        SessionPane held = controller.paneFor(a);
+
+        editor.mouseEvent(click(held.strip(), MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0, false));
+        assertEquals("the click announces the held session", List.of(a), focusEvents);
+        assertEquals("an indication commits no focused slot", before, controller.layout().focusedSlot());
+        assertEquals("nor the current session", current, controller.layout().current());
+        assertEquals("nor the previous one", previous, controller.layout().previous());
+    }
+
+    public void testNonSelectiveMouseEventsAnnounceNothing() {
+        controller.show(a);
+        editor.refreshLayout();
+        SessionPane pane = controller.paneFor(a);
+        Component child = pane.strip();
+
+        editor.mouseEvent(click(child, MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, 0, false));
+        editor.mouseEvent(click(child, MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, 0, true));
+        editor.mouseEvent(click(child, MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON3, 0, false));
+        editor.mouseEvent(click(child, MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON2, 0, false));
+        editor.mouseEvent(click(child, MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, 0, true));
+        editor.mouseEvent(click(new JPanel(), MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0, false));
+        assertEquals("presses, popup triggers, other buttons and outside clicks announce nothing",
+                List.of(), focusEvents);
+    }
+
+    public void testADisposedEditorHearsNoClicks() {
+        controller.show(a);
+        editor.refreshLayout();
+        SessionPane pane = controller.paneFor(a);
+        int watching = mouseWatchers();
+        Disposer.dispose(editor);
+        assertEquals("the toolkit watcher leaves with the editor", watching - 1, mouseWatchers());
+
+        editor.mouseEvent(click(pane.strip(), MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0, false));
+        assertEquals("the disposed watcher announces nothing", List.of(), focusEvents);
+    }
+
+    private static int mouseWatchers() {
+        return Toolkit.getDefaultToolkit().getAWTEventListeners(AWTEvent.MOUSE_EVENT_MASK).length;
+    }
+
+    /** A synthetic mouse event on {@code source} as AWT would deliver it. */
+    private static MouseEvent click(Component source, int id, int button, int modifiers, boolean popupTrigger) {
+        int buttonMask = switch (button) {
+            case MouseEvent.BUTTON1 -> InputEvent.BUTTON1_DOWN_MASK;
+            case MouseEvent.BUTTON2 -> InputEvent.BUTTON2_DOWN_MASK;
+            default -> InputEvent.BUTTON3_DOWN_MASK;
+        };
+        int mask = id == MouseEvent.MOUSE_PRESSED ? modifiers | buttonMask : modifiers;
+        return new MouseEvent(source, id, System.currentTimeMillis(), mask, 5, 5, 1, popupTrigger, button);
     }
 
     /** A synthetic focus-owner change as the shared {@link KeyboardFocusManager} would publish it. */
