@@ -1289,6 +1289,15 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
             @Override
             public void executionShown(ManagedSessionId sessionId, Project to) {
                 requestRebuild(false);
+                // A run landing in this window pulls the card out of the
+                // Projects tree: the task is running, and the inbox is
+                // where its row lives. Every launch path ends with the
+                // console shown in some window, so this one event covers
+                // them all; windows the run did not land in keep their card.
+                // A background event: flip the card, never take the focus.
+                if (to == project && browsing) {
+                    showCard(false);
+                }
             }
 
             @Override
@@ -1803,11 +1812,25 @@ public final class TaskTreePanel extends SimpleToolWindowPanel implements Dispos
         }
     }
 
-    /** EDT: shows the projects tree ({@code true}) or the inbox. */
+    /**
+     * EDT: shows the projects tree ({@code true}) or the inbox and moves the
+     * keyboard focus onto it. For user gestures only; event and refresh
+     * callbacks use {@link #showCard} so they never take the user's typing.
+     */
     void showProjects(boolean projects) {
+        showCard(projects);
+        (projects ? tree : inbox).requestFocusInWindow();
+    }
+
+    /** EDT: shows the projects tree ({@code true}) or the inbox, leaving the keyboard focus where it is. */
+    private void showCard(boolean projects) {
         browsing = projects;
         cardLayout.show(cards, projects ? "projects" : "inbox");
-        (projects ? tree : inbox).requestFocusInWindow();
+    }
+
+    /** Whether the projects tree, not the inbox, is the card shown. Tests read the card's state. */
+    boolean browsingProjects() {
+        return browsing;
     }
 
     /** The projects tree. */
