@@ -3,6 +3,9 @@ package app.drydock.intellij.agent;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.intellij.agent.SessionHostModel.Outcome;
 
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
+import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
@@ -12,7 +15,9 @@ import java.util.List;
 /**
  * An accepted focus announces {@code sessionFocused} even when the shown
  * identity is unchanged (no {@code sessionSelected} rides along), and a
- * refused one announces nothing.
+ * refused one announces nothing. A mere indication — a click inside an
+ * attached pane, a session tab's selection in the editor area — announces
+ * {@code sessionFocused} and commits nothing.
  */
 public class SessionHostControllerFocusPublishTest extends BasePlatformTestCase {
 
@@ -61,5 +66,33 @@ public class SessionHostControllerFocusPublishTest extends BasePlatformTestCase 
         assertEquals("the held session's focus changes the identity too",
                 List.of(a, b, a), selections);
         assertEquals(List.of(a), focusEvents);
+    }
+
+    public void testSelectingALegacyConsoleTabAnnouncesItsSessionAndCommitsNothing() {
+        controller.show(a);
+        var before = controller.layout();
+
+        // The editor manager's own event, on the project bus: the host side
+        // observes the tab selection, no panel has to.
+        getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
+                .selectionChanged(new FileEditorManagerEvent(FileEditorManager.getInstance(getProject()),
+                        null, null, null, AgentConsoleFileSystem.getInstance().fileFor(b), null, null));
+        assertEquals("the tab's session is announced", List.of(b), focusEvents);
+        assertEquals("no selection rides along", List.of(a), selections);
+        assertEquals("and the layout is untouched", before, controller.layout());
+    }
+
+    public void testSelectingTheSessionsTabWithoutAnAttachedPaneOrAnotherFileAnnouncesNothing() {
+        controller.show(a);
+        controller.tabSelected(AgentConsoleFileSystem.getInstance().sessionHostFile());
+        controller.tabSelected(null);
+        assertEquals("no lease: the canonical tab names no session", List.of(), focusEvents);
+    }
+
+    public void testAPaneClickWithoutALeaseAnnouncesNothing() {
+        controller.show(a);
+        controller.paneFor(a);
+        controller.paneSelected(a);
+        assertEquals("a released attachment's click is stale input", List.of(), focusEvents);
     }
 }

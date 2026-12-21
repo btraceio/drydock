@@ -81,10 +81,12 @@ final class AgentTabCommands {
      * context carries — the right-clicked tab's file in the popup, the label's
      * own file in the header — resolved to its session. A legacy console file
      * resolves to its own session. The canonical host file resolves to that
-     * project's last focused attached pane ({@link #lastFocusedAttached}), never
-     * to the globally selected editor. Empty for any other place, any other
-     * file, a missing or disposed project, a canonical file with no attached
-     * focused pane, or a session that is not (yet) in the loaded catalog.
+     * project's last focused attached pane, read from that project's own
+     * controller only ({@link #tabSession}), so a canonical tab never targets
+     * another window's pane, nor the globally selected editor. Empty for any
+     * other place, any other file, a missing or disposed project, a canonical
+     * file with no attached focused pane, or a session that is not (yet) in
+     * the loaded catalog.
      */
     static Optional<Target> resolve(AnActionEvent e) {
         if (!placeSupported(e.getPlace())) {
@@ -98,9 +100,9 @@ final class AgentTabCommands {
         if (project == null || project.isDisposed()) {
             return Optional.empty();
         }
-        ManagedAgentSession session = file instanceof SessionHostFile
-                ? lastFocusedAttached(project).map(AgentConsoleTabPresentation::sessionById).orElse(null)
-                : AgentConsoleTabPresentation.sessionOf(file);
+        SessionHostController controller = SessionHostController.getInstance(project);
+        ManagedAgentSession session = tabSession(file, controller.layout(), controller.ageTickRunning())
+                .map(AgentConsoleTabPresentation::sessionById).orElse(null);
         if (session == null) {
             return Optional.empty();
         }
@@ -108,14 +110,23 @@ final class AgentTabCommands {
     }
 
     /**
-     * The session of {@code project}'s last focused attached pane: read from
-     * that project's own controller only (memory-only, EDT), so a canonical
-     * tab never targets another window's pane. Nothing is selected, focused
-     * or acknowledged by asking.
+     * The session a session tab's {@code file} names, the one resolution
+     * shared by the tab's commands and the host's tab-selection announcement:
+     * a legacy {@link AgentConsoleFile} names its own session; the canonical
+     * {@link SessionHostFile} names the window's last focused attached pane
+     * ({@link #lastFocusedAttached(SessionHostController.Layout, boolean)}).
+     * Empty for any other file (null included). Memory only; nothing is
+     * selected, focused or acknowledged by asking.
      */
-    static Optional<ManagedSessionId> lastFocusedAttached(Project project) {
-        SessionHostController controller = SessionHostController.getInstance(project);
-        return lastFocusedAttached(controller.layout(), controller.ageTickRunning());
+    static Optional<ManagedSessionId> tabSession(VirtualFile file, SessionHostController.Layout layout,
+                                                 boolean attached) {
+        if (file instanceof SessionHostFile) {
+            return lastFocusedAttached(layout, attached);
+        }
+        if (file instanceof AgentConsoleFile console) {
+            return Optional.of(console.sessionId());
+        }
+        return Optional.empty();
     }
 
     /**

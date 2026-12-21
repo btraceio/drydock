@@ -10,10 +10,16 @@ import app.drydock.domain.SessionStatus;
 import app.drydock.domain.SessionWorkspace;
 import app.drydock.intellij.DrydockPluginService;
 import app.drydock.intellij.IsolatedCatalog;
+import app.drydock.intellij.agent.SessionHostController;
 import app.drydock.intellij.agent.SessionHostListener;
+import app.drydock.intellij.agent.AgentConsoleFileSystem;
 import app.drydock.projects.SharedProject;
 
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
+import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -32,8 +38,12 @@ import java.util.stream.Stream;
 
 /**
  * Session-area focus selects the session's row in the tool window's inbox,
- * and selects nothing while the Projects view is up: the bus event of a pane
- * focus drives the panel the way the controller publishes it in production.
+ * and so does selecting the session's console tab in the editor area (a tab
+ * switch carries no pane-focus event), and selects nothing while the Projects
+ * view is up: the bus events drive the panel the way the controller and the
+ * editor manager publish them in production. The panel hears only the
+ * session host's events; the window's host controller observes the editor
+ * manager's tab selection and relays it as a session focus.
  */
 public class TaskTreeSessionFocusSelectionPlatformTest extends BasePlatformTestCase {
 
@@ -70,6 +80,9 @@ public class TaskTreeSessionFocusSelectionPlatformTest extends BasePlatformTestC
                 "the other focused session", AgentBinding.unlaunched(AgentKind.CLAUDE),
                 new SessionWorkspace(repoRoot, Optional.empty(), false), SessionStatus.INACTIVE,
                 anHourAgo, anHourAgo, Optional.empty(), PrLink.none(), false, Optional.empty(), false));
+        // The host side observes the editor area's tab selection; the panel
+        // only hears what the controller publishes.
+        SessionHostController.getInstance(getProject());
         // The light project is shared across cases: start every panel from no saved view.
         InboxViewState.getInstance(getProject()).loadState(new InboxViewState.Stored());
         panel = new TaskTreePanel(getProject());
@@ -130,6 +143,52 @@ public class TaskTreeSessionFocusSelectionPlatformTest extends BasePlatformTestC
         getProject().getMessageBus().syncPublisher(SessionHostListener.TOPIC).sessionFocused(otherSessionId);
         pump();
         assertEquals("the Projects view preserves the selected inbox row",
+                baseline, inbox.selectedItems());
+    }
+
+    public void testSelectingALegacyConsoleTabSelectsItsRowInTheInbox() {
+        // The console file is the tab's address, not a document: publishing the
+        // selection change the editor manager would publish drives the panel
+        // the way a real tab switch does.
+        VirtualFile console = AgentConsoleFileSystem.getInstance().fileFor(sessionId);
+        getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
+                .selectionChanged(new FileEditorManagerEvent(FileEditorManager.getInstance(getProject()),
+                        null, null, null, console, null, null));
+        awaitTree(() -> sessionRow(sessionId) >= 0 && inbox.getSelectedIndex() == sessionRow(sessionId),
+                "the console tab's session row selected");
+    }
+
+    public void testSelectingALegacyConsoleTabWhileBrowsingTheProjectsViewLeavesTheSelectionAlone() {
+        getProject().getMessageBus().syncPublisher(SessionHostListener.TOPIC).sessionSelected(sessionId);
+        awaitTree(() -> !inbox.selectedItems().isEmpty(), "the first seeded session selected");
+        List<InboxModel.Item> baseline = List.copyOf(inbox.selectedItems());
+        assertTrue("the Projects guard starts from a non-empty selection", !baseline.isEmpty());
+
+        panel.showProjects(true);
+        awaitTree(() -> panel.tree().getModel().getChildCount(panel.tree().getModel().getRoot()) > 0,
+                "the Projects view");
+        VirtualFile console = AgentConsoleFileSystem.getInstance().fileFor(otherSessionId);
+        getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
+                .selectionChanged(new FileEditorManagerEvent(FileEditorManager.getInstance(getProject()),
+                        null, null, null, console, null, null));
+        pump();
+        assertEquals("a tab selected while browsing the Projects view preserves the selected inbox row",
+                baseline, inbox.selectedItems());
+    }
+
+    public void testSelectingTheSessionsTabWithoutAPresentedSessionLeavesTheSelectionAlone() {
+        getProject().getMessageBus().syncPublisher(SessionHostListener.TOPIC).sessionSelected(sessionId);
+        awaitTree(() -> !inbox.selectedItems().isEmpty(), "the seeded session selected");
+        List<InboxModel.Item> baseline = List.copyOf(inbox.selectedItems());
+
+        // No lease is held in this headless window, so the canonical Sessions
+        // tab names no session: the selection stays, it never invents one.
+        VirtualFile sessions = AgentConsoleFileSystem.getInstance().sessionHostFile();
+        getProject().getMessageBus().syncPublisher(FileEditorManagerListener.FILE_EDITOR_MANAGER)
+                .selectionChanged(new FileEditorManagerEvent(FileEditorManager.getInstance(getProject()),
+                        null, null, null, sessions, null, null));
+        pump();
+        assertEquals("a Sessions tab that names no session leaves the prior selection alone",
                 baseline, inbox.selectedItems());
     }
 

@@ -13,8 +13,11 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileEditor.FileEditor;
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
+import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
 import com.intellij.terminal.TerminalExecutionConsole;
@@ -49,8 +52,12 @@ import java.util.function.Supplier;
  * current session, hold, close, invalidation and availability changes do
  * neither. Every accepted {@link #focus} publishes
  * {@link SessionHostListener#sessionFocused}; when the identity changes,
- * {@link SessionHostListener#sessionSelected} is published as well. Previous/current are data,
- * never a target by themselves. The one exception in spirit is
+ * {@link SessionHostListener#sessionSelected} is published as well. A mere
+ * indication — a primary click inside an attached pane ({@link #paneSelected})
+ * or the selection of a session tab in the editor area ({@link #tabSelected})
+ * — is not intentional: it publishes {@code sessionFocused} for the session it
+ * names and commits nothing (no focused slot, history, state or permission).
+ * Previous/current are data, never a target by themselves. The one exception in spirit is
  * {@link #sessionDone}: a Done flow that emptied the shown slot picks the
  * next remaining catalog session and shows it through {@link #show}, so the
  * committed identity and event follow what is now on screen.</p>
@@ -239,6 +246,16 @@ public final class SessionHostController implements Disposable, SessionPane.Host
         });
         connection.subscribe(SessionActivityListener.TOPIC,
                 (SessionActivityListener) (id, activity) -> mark(id));
+        // The editor area's tab selection is observed here, on the host side:
+        // a tab switch carries no pane-focus event, and the listeners of
+        // SessionHostListener stay driven by this controller's events alone.
+        project.getMessageBus().connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER,
+                new FileEditorManagerListener() {
+                    @Override
+                    public void selectionChanged(@NotNull FileEditorManagerEvent event) {
+                        tabSelected(event.getNewFile());
+                    }
+                });
         this.visibility = new SessionHostVisibility(project, this, this::layout, panes::get, this::closed);
         this.focusRequest = target -> IdeFocusManager.getInstance(project).requestFocus(target, true);
     }
@@ -415,6 +432,37 @@ public final class SessionHostController implements Disposable, SessionPane.Host
                 && (id.equals(layout.primary().orElse(null)) || id.equals(layout.held().orElse(null)))) {
             focus(id);
         }
+    }
+
+    /**
+     * A primary click inside the attached pane of {@code id}: an indication,
+     * not a deliberate focus. It announces {@link SessionHostListener#sessionFocused}
+     * under the same guards as {@link #paneFocused} (a held lease, the pane
+     * in the primary or held slot) and commits nothing — no focused slot,
+     * current/previous pair, remembered id, epoch or focus permission. A click
+     * that also moves the keyboard into the pane reaches {@link #focus}
+     * through the focus-owner path, which is the deliberate focus. EDT.
+     */
+    void paneSelected(ManagedSessionId id) {
+        if (id != null && lease != null && !closed() && panes.containsKey(id)
+                && (id.equals(layout.primary().orElse(null)) || id.equals(layout.held().orElse(null)))) {
+            focusPublisher.accept(id);
+        }
+    }
+
+    /**
+     * {@code file} became the editor area's selected tab. A session tab names
+     * a session — resolved by {@link AgentTabCommands#tabSession}, the same
+     * answer the tab's own commands target — and that session is announced
+     * through {@link SessionHostListener#sessionFocused}, committing nothing.
+     * Any other file, a canonical tab with no attached focused pane, or a
+     * closed host announces nothing. EDT.
+     */
+    void tabSelected(VirtualFile file) {
+        if (closed()) {
+            return;
+        }
+        AgentTabCommands.tabSession(file, layout, ageTickRunning()).ifPresent(focusPublisher);
     }
 
     /**

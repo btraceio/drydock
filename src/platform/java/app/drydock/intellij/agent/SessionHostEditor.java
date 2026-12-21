@@ -12,6 +12,7 @@ import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorState;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.JBColor;
@@ -24,10 +25,14 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
+import java.awt.Toolkit;
+import java.awt.event.AWTEventListener;
+import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import javax.swing.SwingUtilities;
@@ -58,6 +63,15 @@ import java.util.Optional;
  * panes into {@code focusDeparted}. A null owner (window switches, transient
  * AWT states) is ignored, so the focused slot survives deactivation and the
  * activation refocus still knows where the keyboard was.</p>
+ *
+ * <p>Also while leased, one toolkit-level mouse watcher (AWT dispatches a
+ * mouse event to the deepest component under the cursor and never to its
+ * ancestors, so a listener on a pane root hears only its bare background)
+ * turns a primary-button click anywhere inside a mounted pane root — the
+ * terminal, the strip, a placeholder — into the controller's
+ * {@code paneSelected}: an indication that publishes the session and commits
+ * no focused slot. A click is announced, not a press, so a drag never counts;
+ * popup triggers and other buttons are ignored.</p>
  */
 final class SessionHostEditor extends UserDataHolderBase implements FileEditor {
 
@@ -82,6 +96,9 @@ final class SessionHostEditor extends UserDataHolderBase implements FileEditor {
 
     /** The watcher registered with the shared {@link KeyboardFocusManager}; only while leased. */
     private final PropertyChangeListener focusWatcher = this::focusOwnerChanged;
+
+    /** The watcher registered with the shared {@link Toolkit} for mouse events; only while leased. */
+    private final AWTEventListener clickWatcher = this::mouseEvent;
 
     SessionHostEditor(Project project, SessionHostController controller) {
         Objects.requireNonNull(project, "project");
@@ -121,6 +138,7 @@ final class SessionHostEditor extends UserDataHolderBase implements FileEditor {
                     });
             KeyboardFocusManager.getCurrentKeyboardFocusManager()
                     .addPropertyChangeListener("focusOwner", focusWatcher);
+            Toolkit.getDefaultToolkit().addAWTEventListener(clickWatcher, AWTEvent.MOUSE_EVENT_MASK);
             refreshLayout();
         }
     }
@@ -149,6 +167,31 @@ final class SessionHostEditor extends UserDataHolderBase implements FileEditor {
             controller.paneFocused(inside.sessionId());
         } else {
             controller.focusDeparted();
+        }
+    }
+
+    /**
+     * EDT: maps a toolkit mouse event onto the mounted panes; see the class
+     * javadoc. Only a primary-button click counts: AWT generates no click for
+     * a press that was dragged, a press is not yet a click, and a popup
+     * trigger (macOS: a control-click) or another button selects nothing.
+     */
+    void mouseEvent(AWTEvent event) {
+        if (disposed || !leased || !(event instanceof MouseEvent mouse)
+                || mouse.getID() != MouseEvent.MOUSE_CLICKED
+                || !SwingUtilities.isLeftMouseButton(mouse) || mouse.isPopupTrigger()
+                || SystemInfo.isMac && mouse.isControlDown()) {
+            return;
+        }
+        Component target = mouse.getComponent();
+        if (target == null) {
+            return;
+        }
+        for (SessionPane pane : mounted) {
+            if (SwingUtilities.isDescendingFrom(target, pane.root())) {
+                controller.paneSelected(pane.sessionId());
+                return;
+            }
         }
     }
 
@@ -272,6 +315,7 @@ final class SessionHostEditor extends UserDataHolderBase implements FileEditor {
         if (leased) {
             KeyboardFocusManager.getCurrentKeyboardFocusManager()
                     .removePropertyChangeListener("focusOwner", focusWatcher);
+            Toolkit.getDefaultToolkit().removeAWTEventListener(clickWatcher);
             controller.releaseLease(this);
         }
         mounted.forEach(SessionPane::detachRoot);
