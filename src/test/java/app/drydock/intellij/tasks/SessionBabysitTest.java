@@ -105,12 +105,26 @@ class SessionBabysitTest {
         Escalation raised = escalation(escalated, "Rebase needs a design call\nDetails: the API moved", false);
         Map<ManagedSessionId, SessionBabysit> joined = SessionBabysit.join(List.of(escalated), List.of(raised));
 
-        assertEquals("escalated #12", joined.get(babysitter).chipText());
-        assertEquals("babysat · escalated", joined.get(watched).chipText());
-        assertEquals("Babysitter of PR #12 (escalated) · escalated: Rebase needs a design call",
+        assertEquals("escalated #12 · since " + SessionBabysit.since(raised.createdAt()),
+                joined.get(babysitter).chipText());
+        assertEquals("babysat · escalated · since " + SessionBabysit.since(raised.createdAt()),
+                joined.get(watched).chipText());
+        assertEquals("Babysitter of PR #12 (escalated) · escalated: Rebase needs a design call · waiting since "
+                        + SessionBabysit.since(raised.createdAt()),
                 joined.get(babysitter).tooltipText());
-        assertEquals("PR #12 is babysat (escalated) · escalated: Rebase needs a design call",
+        assertEquals("PR #12 is babysat (escalated) · escalated: Rebase needs a design call · waiting since "
+                        + SessionBabysit.since(raised.createdAt()),
                 joined.get(watched).tooltipText());
+    }
+
+    @Test
+    void anEscalationFreeChipCarriesNoWaitingSince() {
+        ManagedSessionId watched = ManagedSessionId.newId();
+        ManagedSessionId babysitter = ManagedSessionId.newId();
+        BabysitPairing watching = pairing(babysitter, watched, BabysitState.WATCHING);
+        Map<ManagedSessionId, SessionBabysit> joined = SessionBabysit.join(List.of(watching), List.of());
+        assertEquals("watching #12", joined.get(babysitter).chipText());
+        assertEquals("babysat · watching", joined.get(watched).chipText());
     }
 
     @Test

@@ -178,7 +178,19 @@ implementation changes) back to the main session.
   watched agent, under the babysitter wake's own rule: only into an agent
   reported idle at its prompt, one write at a time per session, and never a
   resume — a watched agent that is not running was deactivated by the
-  human, and its escalation waits for the engagement's resume. The pass
+  human, and its escalation waits for the engagement's resume. One
+  deliberate widening: an agent of a kind that ships an activity reporter
+  (pi, Claude) and still reports NO activity is treated as sitting at its
+  prompt — a silent reporter means the reporter is not working in that
+  agent process (observed 2026-12-21: pi sessions launched by the IDE's
+  startup resume never wrote a state file, so their escalations waited
+  forever while the agent sat idle), and input typed while such a harness
+  works is queued by the harness. A kind with no reporter (Codex, terminal)
+  keeps skipping: its silence says nothing. The monitor logs a waiting
+  hand-off at INFO once per escalation — with the reason the agent is not
+  ready — and the chip, tooltip and Send Now balloon carry it and the
+  waiting-since time, so a stuck escalation reads as what it is: a
+  delivery waiting for the watched agent. The pass
   runs right after `babysit_escalate` records the escalation, at the top of
   every monitor tick (before and independent of the PR read), and on the
   human's Send Now. A delivered escalation is marked resolved and its

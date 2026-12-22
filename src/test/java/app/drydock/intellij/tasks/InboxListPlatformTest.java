@@ -695,9 +695,9 @@ public class InboxListPlatformTest extends BasePlatformTestCase {
                 List.of("v Needs you", "  Watched", "    babysit PR #12", "v Running", "  Plain"),
                 describe(list.entries()));
         assertEquals("the engagement chip rides the meta line's right edge",
-                List.of("babysit PR #12", "Claude", "escalated #12", "alpha"),
+                List.of("babysit PR #12", "Claude", "escalated #12 · since " + SessionBabysit.since(NOW), "alpha"),
                 renderedLabels(indexOf("babysit PR #12")));
-        assertEquals(List.of("Watched", "Claude", "babysat · escalated", "alpha"),
+        assertEquals(List.of("Watched", "Claude", "babysat · escalated · since " + SessionBabysit.since(NOW), "alpha"),
                 renderedLabels(indexOf("Watched")));
         assertEquals("a plain row has no chip", List.of("Plain", "Claude", "alpha"),
                 renderedLabels(indexOf("Plain")));

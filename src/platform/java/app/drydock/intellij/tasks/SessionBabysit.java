@@ -7,6 +7,9 @@ import app.drydock.babysit.Escalation;
 import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedSessionId;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +21,9 @@ import java.util.Optional;
  * shows it -- the inbox row, the console strip, the tab popup and the
  * escalation balloon -- decided in this one place from {@link
  * ApplicationState#pairings()} and {@link ApplicationState#escalations()}.
- * Pure: no I/O, no clock, no IDE type; carried on {@link TaskNode.TaskRow}
+ * Pure: no I/O, no IDE type; the only ambient read is the formatting zone
+ * of {@link #since} (the "waiting since" clock time). Carried on {@link
+ * TaskNode.TaskRow}
  * by the tree rebuild (which every {@code publishChanged} triggers), never
  * looked up while painting.
  *
@@ -38,6 +43,9 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
 
     /** How long an escalation's message may run in a tooltip, a strip chip or a balloon. */
     public static final int SUMMARY_LIMIT = 120;
+
+    /** The clock time an open escalation has been waiting since, on the chip and the tooltip. */
+    private static final DateTimeFormatter SINCE = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
 
     /** Which side of the pairing the session is. */
     public enum Role { BABYSITTER, WATCHED }
@@ -192,14 +200,25 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
     }
 
     /**
+     * Pure modulo the formatting zone. The clock time {@code at} shows as on
+     * this machine: the "waiting since" the escalation surfaces carry.
+     */
+    public static String since(Instant at) {
+        return SINCE.format(at);
+    }
+
+    /**
      * Pure. The row's (and the strip's) engagement chip: a babysitter's
      * {@code watching #12}, a watched session's {@code babysat · watching},
      * or {@code babysat · error}/{@code babysat · paused} when monitoring or
-     * delivery is currently failing.
+     * delivery is currently failing. An open escalation adds the clock time
+     * it has been waiting since, so "escalated forever" reads as what it is:
+     * a delivery waiting for the watched agent to be ready.
      */
     public String chipText() {
         String word = hasProblem() ? problem.get().stateWord() : stateWord(pairing.state());
-        return role == Role.BABYSITTER ? word + " #" + pairing.prNumber() : "babysat · " + word;
+        String chip = role == Role.BABYSITTER ? word + " #" + pairing.prNumber() : "babysat · " + word;
+        return escalation.isEmpty() ? chip : chip + " · since " + since(escalation.get().createdAt());
     }
 
     /**
@@ -216,7 +235,8 @@ public record SessionBabysit(Role role, BabysitPairing pairing, Optional<Escalat
             text.append(" · ").append(problem.get().stateWord()).append(": ")
                     .append(summary(problem.get().message()));
         }
-        escalation.ifPresent(found -> text.append(" · escalated: ").append(summary(found.message())));
+        escalation.ifPresent(found -> text.append(" · escalated: ").append(summary(found.message()))
+                .append(" · waiting since ").append(since(found.createdAt())));
         return text.toString();
     }
 

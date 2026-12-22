@@ -155,8 +155,8 @@ public final class BabysitEscalations implements DrydockSessionsListener {
             case EscalationHandoff.Delivered delivered -> delivered.count() == 1
                     ? "The escalation was handed to " + session + "."
                     : delivered.count() + " escalations were handed to " + session + ".";
-            case EscalationHandoff.Waiting waiting -> session + " is not idle at its prompt (its agent is busy,"
-                    + " starting or stopped). Drydock hands the escalation over as soon as it is.";
+            case EscalationHandoff.Waiting waiting -> session + " is not ready to receive it (" + waiting.reason()
+                    + "). Drydock hands the escalation over as soon as its agent is ready.";
             case EscalationHandoff.Nothing nothing -> "No escalation is open for " + session
                     + " any more; it was already handed over or dismissed.";
             case EscalationHandoff.Failed failed -> "The escalation could not be handed to " + session + ": "
