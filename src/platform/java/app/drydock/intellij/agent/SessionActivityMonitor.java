@@ -13,16 +13,20 @@ import com.intellij.openapi.application.ApplicationManager;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -51,14 +55,25 @@ public final class SessionActivityMonitor implements Disposable {
 
     static final long DEFAULT_PERIOD_MILLIS = 1_000;
 
+    /** How long a live reporter-backed session may stay silent before the WARNING names it. */
+    static final Duration SILENCE_WARN_AFTER = Duration.ofMinutes(5);
+
     private final Supplier<ApplicationStateStore> stateStore;
     private final Supplier<SessionActivityWatcher> watcher;
+    private final Predicate<ManagedAgentSession> canReport;
+    private final LongSupplier nanoClock;
     private final ExecutorService executor;
     private final long periodMillis;
     private final Function<Long, CompletableFuture<Void>> delay;
 
     /** Last activity emitted per session; an unchanged value is not re-emitted. */
     private final Map<ManagedSessionId, Optional<SessionActivity>> lastActivity = new ConcurrentHashMap<>();
+
+    /** When a live reporter-backed session was first seen reporting nothing; the warning names it once per episode. */
+    private final Map<ManagedSessionId, Long> silentSince = new ConcurrentHashMap<>();
+
+    /** The sessions whose current silence episode has already been warned about. */
+    private final Set<ManagedSessionId> silenceWarned = ConcurrentHashMap.newKeySet();
 
     private volatile boolean started;
     private volatile boolean disposed;
@@ -68,12 +83,36 @@ public final class SessionActivityMonitor implements Disposable {
         this(stateStore, watcher, executor, DEFAULT_PERIOD_MILLIS, millis -> delayedWake(millis, executor));
     }
 
-    /** Full-seam constructor for tests: injectable period and delay. */
+    /** The production constructor with the silence watch; the default period and delay. */
+    public SessionActivityMonitor(Supplier<ApplicationStateStore> stateStore,
+                                  Supplier<SessionActivityWatcher> watcher, ExecutorService executor,
+                                  Predicate<ManagedAgentSession> canReport, LongSupplier nanoClock) {
+        this(stateStore, watcher, executor, DEFAULT_PERIOD_MILLIS, millis -> delayedWake(millis, executor),
+                canReport, nanoClock);
+    }
+
+    /** Full-seam constructor for tests: injectable period and delay; no silence watch. */
     SessionActivityMonitor(Supplier<ApplicationStateStore> stateStore, Supplier<SessionActivityWatcher> watcher,
                            ExecutorService executor, long periodMillis,
                            Function<Long, CompletableFuture<Void>> delay) {
+        this(stateStore, watcher, executor, periodMillis, delay, session -> false, System::nanoTime);
+    }
+
+    /**
+     * Full-seam constructor with the silence watch: {@code canReport}
+     * answers whether the session's agent kind ships an activity reporter
+     * (only such a session's silence is a defect — a harness without a
+     * reporter never reports, and that is normal), {@code nanoClock} orders
+     * the silence episodes.
+     */
+    SessionActivityMonitor(Supplier<ApplicationStateStore> stateStore, Supplier<SessionActivityWatcher> watcher,
+                           ExecutorService executor, long periodMillis,
+                           Function<Long, CompletableFuture<Void>> delay, Predicate<ManagedAgentSession> canReport,
+                           LongSupplier nanoClock) {
         this.stateStore = Objects.requireNonNull(stateStore, "stateStore");
         this.watcher = Objects.requireNonNull(watcher, "watcher");
+        this.canReport = Objects.requireNonNull(canReport, "canReport");
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.periodMillis = periodMillis;
         this.delay = Objects.requireNonNull(delay, "delay");
@@ -162,40 +201,79 @@ public final class SessionActivityMonitor implements Disposable {
         if (disposed) {
             return CompletableFuture.completedFuture(null);
         }
-        Map<ManagedSessionId, Optional<String>> running = runningAgentSessionIds();
+        Map<ManagedSessionId, ManagedAgentSession> running = runningRows();
         if (running.isEmpty()) {
             // Nothing live to report on. The remembered values still have to
             // go, or a session that comes back would not re-emit its first
             // activity (the value would compare equal to the stale one).
             lastActivity.keySet().retainAll(running.keySet());
+            silentSince.clear();
+            silenceWarned.clear();
             return CompletableFuture.completedFuture(null);
         }
         // Exactly one watcher poll per tick, joined per session below.
         return watcher.get().poll().thenAcceptAsync(activities -> emitChanges(running, activities), executor);
     }
 
-    /** The running-band sessions and the agent session id each one's activity is filed under. */
-    private Map<ManagedSessionId, Optional<String>> runningAgentSessionIds() {
-        Map<ManagedSessionId, Optional<String>> running = new LinkedHashMap<>();
+    /** One polling tick, for tests; join the returned future before asserting. */
+    CompletableFuture<Void> tickForTest() {
+        return tickAsync();
+    }
+
+    /** The running-band sessions; the map the rest of the tick works from. */
+    private Map<ManagedSessionId, ManagedAgentSession> runningRows() {
+        Map<ManagedSessionId, ManagedAgentSession> running = new LinkedHashMap<>();
         for (ManagedAgentSession session : stateStore.get().state().sessions()) {
             SessionStatus status = session.status();
             if (status == SessionStatus.RUNNING || status == SessionStatus.STARTING) {
-                running.put(session.id(), session.agentSessionId());
+                running.put(session.id(), session);
             }
         }
         return running;
     }
 
-    private void emitChanges(Map<ManagedSessionId, Optional<String>> running,
+    private void emitChanges(Map<ManagedSessionId, ManagedAgentSession> running,
                              Map<String, SessionActivity> activities) {
         lastActivity.keySet().retainAll(running.keySet());
-        for (Map.Entry<ManagedSessionId, Optional<String>> entry : running.entrySet()) {
-            Optional<SessionActivity> activity = entry.getValue().map(activities::get);
+        for (Map.Entry<ManagedSessionId, ManagedAgentSession> entry : running.entrySet()) {
+            Optional<SessionActivity> activity = entry.getValue().agentSessionId().map(activities::get);
             if (Objects.equals(lastActivity.get(entry.getKey()), activity)) {
                 continue;
             }
             lastActivity.put(entry.getKey(), activity);
             publish(entry.getKey(), activity);
+        }
+        watchSilence(running, activities);
+    }
+
+    /**
+     * Names a live session of a reporter-backed kind that has produced no
+     * activity state for {@link #SILENCE_WARN_AFTER}: its reporter is not
+     * working in that agent process, so the badge shows nothing and every
+     * wake policy read of its activity sees a session that is silently
+     * there. Once per episode — a report, or the session leaving the running
+     * band, starts a fresh one. Diagnostic only: it changes no behavior.
+     */
+    private void watchSilence(Map<ManagedSessionId, ManagedAgentSession> running,
+                              Map<String, SessionActivity> activities) {
+        silentSince.keySet().retainAll(running.keySet());
+        for (Map.Entry<ManagedSessionId, ManagedAgentSession> entry : running.entrySet()) {
+            ManagedAgentSession session = entry.getValue();
+            boolean silent = canReport.test(session) && session.agentSessionId().isPresent()
+                    && !activities.containsKey(session.agentSessionId().get());
+            if (!silent) {
+                silentSince.remove(entry.getKey());
+                silenceWarned.remove(entry.getKey());
+                continue;
+            }
+            long now = nanoClock.getAsLong();
+            long since = silentSince.computeIfAbsent(entry.getKey(), ignored -> now);
+            if (now - since >= SILENCE_WARN_AFTER.toNanos() && silenceWarned.add(entry.getKey())) {
+                LOG.log(Level.WARNING, "The agent of session " + entry.getKey() + " (" + session.agentKind()
+                        .persistedName() + ") has reported no activity for " + SILENCE_WARN_AFTER.toMinutes()
+                        + " minutes; its attention badge is dead and the wake policy reads it as silently there"
+                        + " — its activity reporter is not working in that agent process");
+            }
         }
     }
 
