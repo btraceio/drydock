@@ -241,7 +241,8 @@ public class AgentConsoleStripPlatformTest extends BasePlatformTestCase {
                 "Needs a design call\nsecond line", Instant.EPOCH, false);
 
         strip.showBabysit(Optional.of(new SessionBabysit(SessionBabysit.Role.WATCHED, pairing, Optional.of(raised))));
-        assertEquals(Optional.of("babysat · escalated: Needs a design call"), strip.babysitChip());
+        assertEquals(Optional.of("babysat · escalated · since " + SessionBabysit.since(raised.createdAt())
+                + ": Needs a design call"), strip.babysitChip());
         assertEquals("an open escalation offers the watched tab its two overrides",
                 List.of(AgentTabCommands.BABYSIT_BABYSITTER_LABEL, AgentStripText.SEND_ESCALATION,
                         AgentStripText.DISMISS_ESCALATION), strip.overflowItems());

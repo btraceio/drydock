@@ -94,10 +94,11 @@ class BabysitEscalationsTest {
         assertEquals(NotificationType.INFORMATION,
                 BabysitEscalations.handoffSeverity(new EscalationHandoff.Delivered(1)));
 
-        String waiting = BabysitEscalations.handoffText("S", new EscalationHandoff.Waiting());
-        assertTrue(waiting.startsWith("S is not idle at its prompt") && waiting.contains("as soon as it is"),
-                waiting);
-        assertEquals(NotificationType.WARNING, BabysitEscalations.handoffSeverity(new EscalationHandoff.Waiting()));
+        String waiting = BabysitEscalations.handoffText("S", new EscalationHandoff.Waiting("its agent reported it is busy"));
+        assertTrue(waiting.startsWith("S is not ready to receive it (its agent reported it is busy)")
+                && waiting.contains("as soon as its agent is ready"), waiting);
+        assertEquals(NotificationType.WARNING,
+                BabysitEscalations.handoffSeverity(new EscalationHandoff.Waiting("x")));
 
         assertTrue(BabysitEscalations.handoffText("S", new EscalationHandoff.Nothing())
                 .startsWith("No escalation is open for S any more"));

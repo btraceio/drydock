@@ -64,6 +64,8 @@ class BabysitWakerTest {
         return new BabysitWaker(CompletableFuture.completedFuture(null),
                 ignored -> engaged, ignored -> running, ignored -> startingOrClaimed, ignored -> activity,
                 ignored -> row,
+                // The test row is a Claude session: its kind ships an activity reporter.
+                kind -> true,
                 (sessionId, prompt) -> {
                     submitted.add(prompt);
                     return submitAnswer;
@@ -72,6 +74,19 @@ class BabysitWakerTest {
                     resumed.add(prompt);
                     return resumeAnswer != null ? resumeAnswer : CompletableFuture.completedFuture(row.orElseThrow());
                 },
+                stopped::add, Runnable::run, nanos::get);
+    }
+
+    /** A waker whose agent kind ships no activity reporter (Codex, terminal): silence stays unreadable. */
+    private BabysitWaker silentKindWaker() {
+        return new BabysitWaker(CompletableFuture.completedFuture(null),
+                ignored -> engaged, ignored -> running, ignored -> startingOrClaimed, ignored -> activity,
+                ignored -> row, kind -> false,
+                (sessionId, prompt) -> {
+                    submitted.add(prompt);
+                    return submitAnswer;
+                },
+                (sessionId, prompt) -> CompletableFuture.completedFuture(row.orElseThrow()),
                 stopped::add, Runnable::run, nanos::get);
     }
 
@@ -103,14 +118,14 @@ class BabysitWakerTest {
         assertEquals(new WakeOutcome.Submitted(), wake());
 
         // The monitor still shows the IDLE from before the paste: not trusted.
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), wake());
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), wake());
         assertEquals(1, submitted.size());
 
         // The agent reports its turn; the IDLE after it is a real one.
         activity = Optional.of(SessionActivity.BUSY);
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), wake());
         activity = Optional.of(SessionActivity.IDLE);
         assertEquals(new WakeOutcome.Submitted(), wake());
         assertEquals(2, submitted.size());
@@ -123,7 +138,7 @@ class BabysitWakerTest {
         assertEquals(new WakeOutcome.Submitted(), wake());
 
         nanos.addAndGet(BabysitWaker.WOKEN_STALE_WINDOW.toNanos() - 1);
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), wake());
         nanos.addAndGet(1);
         assertEquals(new WakeOutcome.Submitted(), wake());
         assertEquals(2, submitted.size());
@@ -134,7 +149,8 @@ class BabysitWakerTest {
         assertInstanceOf(WakeOutcome.Resumed.class, wake());
         running = true;
         activity = Optional.of(SessionActivity.IDLE);
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake(), "the resumed turn has not been reported");
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), wake(),
+                "the resumed turn has not been reported");
 
         BabysitWaker fresh = newWaker();
         running = false;
@@ -155,6 +171,7 @@ class BabysitWakerTest {
         try {
             BabysitWaker serialised = new BabysitWaker(CompletableFuture.completedFuture(null),
                     ignored -> true, ignored -> running, ignored -> false, ignored -> activity, ignored -> row,
+                    kind -> true,
                     (sessionId, prompt) -> {
                         writes.incrementAndGet();
                         writing.countDown();
@@ -176,7 +193,7 @@ class BabysitWakerTest {
             release.countDown();
 
             assertEquals(new WakeOutcome.Submitted(), first.get(5, TimeUnit.SECONDS));
-            assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), second.get(5, TimeUnit.SECONDS));
+            assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, activity), second.get(5, TimeUnit.SECONDS));
             assertEquals(1, writes.get());
         } finally {
             pool.shutdownNow();
@@ -189,7 +206,8 @@ class BabysitWakerTest {
         activity = Optional.of(SessionActivity.IDLE);
 
         submitAnswer = PromptOutcome.REFUSED;
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake(), "nothing was written: retry later");
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()), wake(),
+                "nothing was written: retry later");
         submitAnswer = PromptOutcome.FAILED;
         WakeOutcome.Failed failed = assertInstanceOf(WakeOutcome.Failed.class, wake());
         assertEquals(Optional.of(Decision.WAKE_VIA_SUBMIT), failed.attempted());
@@ -215,16 +233,27 @@ class BabysitWakerTest {
     @Test
     void aRunningBabysitterThatMayBeMidTurnIsLeftAlone() throws Exception {
         running = true;
-        for (Optional<SessionActivity> unsafe : List.of(Optional.<SessionActivity>empty(),
-                Optional.of(SessionActivity.BUSY), Optional.of(SessionActivity.NEEDS_ATTENTION))) {
+        for (Optional<SessionActivity> unsafe : List.of(Optional.of(SessionActivity.BUSY),
+                Optional.of(SessionActivity.NEEDS_ATTENTION))) {
             activity = unsafe;
-            assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake(), unsafe.toString());
+            assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, unsafe), wake(), unsafe.toString());
         }
-        startingOrClaimed = true;
-        running = false;
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
         assertTrue(submitted.isEmpty());
-        assertTrue(resumed.isEmpty());
+    }
+
+    @Test
+    void aSilentReporterIsTypedIntoButAReporterlessKindIsNot() throws Exception {
+        running = true;
+        activity = Optional.empty();
+        assertEquals(new WakeOutcome.Submitted(), wake(),
+                "a kind with a reporter that reports nothing is sitting at its prompt");
+        assertEquals(List.of("Read /tmp/delta.md"), submitted);
+
+        submitted.clear();
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()),
+                silentKindWaker().wake(id, "Read /tmp/delta.md").get(5, TimeUnit.SECONDS),
+                "a kind with no reporter (Codex, terminal) keeps its silence unreadable");
+        assertTrue(submitted.isEmpty());
     }
 
     @Test
@@ -262,18 +291,19 @@ class BabysitWakerTest {
     void aStoppedUnboundBabysitterIsSkippedWithoutAResume() throws Exception {
         row = Optional.of(session(Optional.empty()));
 
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_UNBOUND), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_UNBOUND, Optional.empty()), wake());
         assertTrue(resumed.isEmpty());
     }
 
     @Test
     void aResumeThatLostTheRaceIsASkipAndAnyOtherFailureIsReported() throws Exception {
+        running = false;
         resumeAnswer = CompletableFuture.failedFuture(new DrydockSessionService.SessionBusyException(id));
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()), wake());
 
         resumeAnswer = CompletableFuture.failedFuture(
                 new DrydockSessionService.UnboundConversationException(id, "no conversation id is bound yet"));
-        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_UNBOUND), wake());
+        assertEquals(new WakeOutcome.Skipped(Decision.SKIP_UNBOUND, Optional.empty()), wake());
 
         resumeAnswer = CompletableFuture.failedFuture(new IllegalStateException("tab could not open"));
         WakeOutcome.Failed failed = assertInstanceOf(WakeOutcome.Failed.class, wake());

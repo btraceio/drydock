@@ -20,6 +20,7 @@ import app.drydock.domain.ApplicationState;
 import app.drydock.domain.ManagedAgentSession;
 import app.drydock.domain.ManagedSessionId;
 import app.drydock.domain.Repository;
+import app.drydock.domain.SessionActivity;
 import app.drydock.git.PrMonitorRead;
 import app.drydock.git.PrMonitorRead.PrSnapshot;
 import app.drydock.git.PrMonitorRead.PrSnapshot.Snapshot;
@@ -142,9 +143,14 @@ import java.util.function.Supplier;
  * and a one-line pointer is typed into the watched session's agent, but
  * only while that agent sits idle at its prompt -- the same rule a
  * babysitter's own wake obeys, since a paste mid-turn is garbled and a
- * paste into a permission prompt answers it. A busy, starting or stopped
- * watched agent leaves the escalation waiting for the next tick; a
- * suspended engagement's waits for its resume. A delivered escalation is
+ * paste into a permission prompt answers it. One deliberate widening: an
+ * agent of a reporter-backed kind that reports NO activity at all is
+ * treated as sitting at its prompt (a silent reporter means the reporter
+ * is not working in that process, and waiting for a report that will never
+ * come held escalations forever while the agent sat idle). A busy, waiting
+ * at a prompt, starting or stopped watched agent leaves the escalation
+ * waiting for the next tick; a suspended engagement's waits for its
+ * resume. A delivered escalation is
  * marked resolved and its pairing returns from ESCALATED to WATCHING, which
  * clears the flag on every surface; a tick also returns an ESCALATED pairing
  * with no open escalation to WATCHING, so the mark never outlives them. The
@@ -206,8 +212,12 @@ public final class BabysitMonitorService implements Disposable {
         record Delivered(int count) implements EscalationHandoff {
         }
 
-        /** The watched agent is not idle at its prompt (busy, starting or stopped); the escalations wait. */
-        record Waiting() implements EscalationHandoff {
+        /** The watched agent is not ready for a programmatic prompt (busy or waiting on a prompt, starting or
+         * stopped, just woken); {@code reason} says which, for the human's Send Now answer. The escalations wait. */
+        record Waiting(String reason) implements EscalationHandoff {
+            public Waiting {
+                Objects.requireNonNull(reason, "reason");
+            }
         }
 
         /** Nothing is open for the session. */
@@ -286,6 +296,8 @@ public final class BabysitMonitorService implements Disposable {
     private final ReentrantLock escalationLock = new ReentrantLock();
     /** The escalations whose failed hand-off was already logged; cleared as they are resolved. */
     private final Set<UUID> handoffFailureLogged = ConcurrentHashMap.newKeySet();
+    /** The escalations whose waiting hand-off was already logged at INFO; cleared as they are resolved. */
+    private final Set<UUID> handoffWaitingLogged = ConcurrentHashMap.newKeySet();
 
     /**
      * The full seam; {@code closeOnDispose} is closed by {@link #dispose()};
@@ -871,11 +883,12 @@ public final class BabysitMonitorService implements Disposable {
             if (open.isEmpty()) {
                 return new EscalationHandoff.Nothing();
             }
+            Escalation latest = open.get(open.size() - 1);
             if (live.get().state() == BabysitState.SUSPENDED) {
                 // The watched agent is not running; the resume makes the pairing live again.
-                return new EscalationHandoff.Waiting();
+                return waiting(pairing, open, latest,
+                        "its agent is not running (the engagement is suspended until the session is resumed)");
             }
-            Escalation latest = open.get(open.size() - 1);
             Path note = BabysitEscalationNote.fileFor(baseDir, pairing.watchedId(), pairing.prNumber(), latest.id());
             try {
                 BabysitEscalationNote.write(note, BabysitEscalationNote.render(pairing.prNumber(), open));
@@ -902,12 +915,37 @@ public final class BabysitMonitorService implements Disposable {
             if (failed(outcome)) {
                 return handoffFailed(pairing, latest, ((WakeOutcome.Failed) outcome.get()).message());
             }
-            LOG.log(Level.DEBUG, () -> "The watched session " + pairing.watchedId() + " is not idle at its prompt; "
-                    + open.size() + " escalation(s) wait");
-            return new EscalationHandoff.Waiting();
+            return waiting(pairing, open, latest,
+                    waitingReason((WakeOutcome.Skipped) outcome.get()));
         } finally {
             escalationLock.unlock();
         }
+    }
+
+    /** A waiting hand-off: the escalations stay open and the reason is logged at INFO once per latest escalation. */
+    private EscalationHandoff waiting(BabysitPairing pairing, List<Escalation> open, Escalation latest, String reason) {
+        if (handoffWaitingLogged.add(latest.id())) {
+            LOG.log(Level.INFO, "Babysitting PR #" + pairing.prNumber() + " of " + pairing.watchedId() + ": "
+                    + open.size() + " escalation(s) wait for the watched agent (" + reason + "); the hand-off"
+                    + " retries every tick, and the human's Send Now can force it");
+        }
+        return new EscalationHandoff.Waiting(reason);
+    }
+
+    /**
+     * Why a skipped wake leaves the escalation waiting, from the skip reason
+     * and the activity snapshot the decision read. Honest over precise: the
+     * snapshot can be a moment old by the time the human reads it.
+     */
+    private static String waitingReason(WakeOutcome.Skipped skipped) {
+        return switch (skipped.activity().orElse(SessionActivity.UNKNOWN)) {
+            case BUSY -> "its agent reported it is busy";
+            case NEEDS_ATTENTION -> "its agent is waiting for the human at a prompt";
+            case IDLE, IDLE_ATTENTION -> "the previous hand-over has not been picked up yet";
+            case UNKNOWN -> skipped.reason() == BabysitWakePolicy.Decision.SKIP_UNBOUND
+                    ? "its agent is not running and no conversation is bound to resume"
+                    : "its agent is not running, or it reports no activity and is of a kind that never does";
+        };
     }
 
     /** Marks {@code ids} resolved (returning their pairings to WATCHING) and publishes the change. */
@@ -919,6 +957,7 @@ public final class BabysitMonitorService implements Disposable {
             return updated;
         });
         handoffFailureLogged.removeAll(ids);
+        handoffWaitingLogged.removeAll(ids);
         if (changed.get()) {
             publish.run();
         }
@@ -1102,7 +1141,7 @@ public final class BabysitMonitorService implements Disposable {
                         + " watcher; its " + track.pending.size() + " event(s) wait for the re-attach");
                 track.heldLogged = true;
             }
-            return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY));
+            return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY, Optional.empty()));
         }
         track.heldLogged = false;
         if (BabysitLocks.isHeld(BabysitLocks.runLockFile(baseDir, pairing.babysitterId()))) {
@@ -1113,7 +1152,7 @@ public final class BabysitMonitorService implements Disposable {
                         + " detached watcher; not woken");
                 track.runLogged = true;
             }
-            return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY));
+            return Optional.of(new WakeOutcome.Skipped(BabysitWakePolicy.Decision.SKIP_BUSY, Optional.empty()));
         }
         track.runLogged = false;
         Path instructions = BabysitInstructions.fileFor(baseDir, pairing.watchedId(), pairing.prNumber());

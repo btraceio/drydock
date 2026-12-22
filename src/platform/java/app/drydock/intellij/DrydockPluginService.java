@@ -853,7 +853,10 @@ public final class DrydockPluginService implements Disposable {
         startEditorAsk();
         watcher = new SessionActivityWatcher(baseDir.resolve("activity"), executor);
         installActivityReporters();
-        activityMonitor = new SessionActivityMonitor(this::stateStore, this::watcher, executor);
+        activityMonitor = new SessionActivityMonitor(this::stateStore, this::watcher, executor,
+                // Only a kind whose provider ships an activity reporter can be
+                // silently defective; Codex and terminal never report, by design.
+                session -> registry().activity(session.agentKind()).isPresent(), System::nanoTime);
         activityMonitor.start();
         sharedProjects.start();
     }

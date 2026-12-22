@@ -302,7 +302,7 @@ class BabysitMonitorServiceTest {
 
     @Test
     void aSkippedWakeIsNotLoggedAtInfoAndADeliveredOneNamesTheBabysitterAndTheEventsOnly() {
-        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()));
         tickWith(open(Mergeable.MERGEABLE));
         tickWith(open(Mergeable.CONFLICTING));
         assertEquals(0, loggedContaining("wake for"), "routine skips stay below INFO");
@@ -472,7 +472,7 @@ class BabysitMonitorServiceTest {
 
     @Test
     void aSkippedWakeRevertsActingAndTheEventIsRetriedNextTick() throws Exception {
-        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()));
         tickWith(open(Mergeable.MERGEABLE));
         tickWith(open(Mergeable.CONFLICTING));
 
@@ -526,10 +526,12 @@ class BabysitMonitorServiceTest {
     @Test
     void aWatchedSessionThatIsNotIdleKeepsTheEscalationUntilItIs() {
         escalate("The rebase needs a decision");
-        watchedAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+        watchedAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()));
 
         tickWith(open(Mergeable.MERGEABLE));
-        assertEquals(new EscalationHandoff.Waiting(), monitor.sendEscalationsOf(watched));
+        assertEquals(new EscalationHandoff.Waiting(
+                "its agent is not running, or it reports no activity and is of a kind that never does"),
+                monitor.sendEscalationsOf(watched));
 
         assertEquals(2, watchedPointers.size(), "asked each time, typed by neither");
         assertEquals(List.of(false), resolved());
@@ -589,7 +591,9 @@ class BabysitMonitorServiceTest {
         store.update(state -> BabysitStateTransforms.withWatchedSuspended(state, watched));
 
         tickWith(open(Mergeable.MERGEABLE));
-        assertEquals(new EscalationHandoff.Waiting(), monitor.sendEscalationsOf(watched));
+        assertEquals(new EscalationHandoff.Waiting(
+                "its agent is not running (the engagement is suspended until the session is resumed)"),
+                monitor.sendEscalationsOf(watched));
 
         assertEquals(List.of(), watchedPointers, "its watched agent is not running");
         assertEquals(List.of(false), resolved());
@@ -700,7 +704,7 @@ class BabysitMonitorServiceTest {
     void aMergedPullRequestStopsTheEngagementAndCleansItsFiles() throws Exception {
         tickWith(open(Mergeable.MERGEABLE));
         assertEquals(1, pointers.size(), "the engagement's first-status delta");
-        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY));
+        wakeAnswer = () -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty()));
         tickWith(open(Mergeable.CONFLICTING));
         assertFalse(babysitFiles().isEmpty());
         int publishedBefore = published.get();
@@ -929,7 +933,7 @@ class BabysitMonitorServiceTest {
                 root -> Optional.empty(),
                 (pairing, branch, knownBase) -> CompletableFuture.completedFuture(verdict),
                 (pairing, pointer) -> CompletableFuture.completedFuture(
-                        new WakeOutcome.Skipped(Decision.SKIP_BUSY)),
+                        new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty())),
                 (pairing, pointer) -> watchedAnswer.get(),
                 published::incrementAndGet, pairing -> forgottenBabysitters.add(pairing.babysitterId()),
                 now::get, 1, 1, 30_000, null);
