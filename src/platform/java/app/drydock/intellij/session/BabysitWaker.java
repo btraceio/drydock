@@ -1,5 +1,6 @@
 package app.drydock.intellij.session;
 
+import app.drydock.agent.api.AgentKind;
 import app.drydock.babysit.BabysitPairing;
 import app.drydock.babysit.BabysitStateTransforms;
 import app.drydock.babysit.BabysitWakePolicy;
@@ -94,10 +95,12 @@ public final class BabysitWaker {
             }
         }
 
-        /** Nothing was done; {@code reason} is {@link Decision#SKIP_BUSY} or {@link Decision#SKIP_UNBOUND}. */
-        record Skipped(Decision reason) implements WakeOutcome {
+        /** Nothing was done; {@code reason} is {@link Decision#SKIP_BUSY} or {@link Decision#SKIP_UNBOUND}, and
+         * {@code activity} is the activity snapshot the decision read (empty when none was reported or none was read). */
+        record Skipped(Decision reason, Optional<SessionActivity> activity) implements WakeOutcome {
             public Skipped {
                 Objects.requireNonNull(reason, "reason");
+                Objects.requireNonNull(activity, "activity");
             }
         }
 
@@ -120,6 +123,7 @@ public final class BabysitWaker {
     private final Predicate<ManagedSessionId> startingOrClaimed;
     private final Function<ManagedSessionId, Optional<SessionActivity>> activity;
     private final Function<ManagedSessionId, Optional<ManagedAgentSession>> row;
+    private final Predicate<AgentKind> canReportActivity;
     private final BiFunction<ManagedSessionId, String, PromptOutcome> submit;
     private final BiFunction<ManagedSessionId, Optional<String>, CompletableFuture<ManagedAgentSession>> resume;
     private final Consumer<ManagedSessionId> stop;
@@ -135,10 +139,12 @@ public final class BabysitWaker {
     /**
      * The full seam. {@code engaged}, {@code running}, {@code
      * startingOrClaimed} and {@code activity} must not block; {@code row}
-     * reads the in-memory catalog; {@code submit} blocks (a PTY write) and
-     * runs on {@code executor}; {@code stop} stops a babysitter's agent
-     * wherever it runs and must not block; {@code nanoClock} is {@link
-     * System#nanoTime} in production.
+     * reads the in-memory catalog; {@code canReportActivity} answers whether
+     * the agent kind ships an activity reporter (the wake policy treats a
+     * silent reporter of such a kind as sitting at the prompt); {@code
+     * submit} blocks (a PTY write) and runs on {@code executor}; {@code
+     * stop} stops a babysitter's agent wherever it runs and must not block;
+     * {@code nanoClock} is {@link System#nanoTime} in production.
      */
     BabysitWaker(CompletableFuture<Void> initialization,
                  Predicate<ManagedSessionId> engaged,
@@ -146,6 +152,7 @@ public final class BabysitWaker {
                  Predicate<ManagedSessionId> startingOrClaimed,
                  Function<ManagedSessionId, Optional<SessionActivity>> activity,
                  Function<ManagedSessionId, Optional<ManagedAgentSession>> row,
+                 Predicate<AgentKind> canReportActivity,
                  BiFunction<ManagedSessionId, String, PromptOutcome> submit,
                  BiFunction<ManagedSessionId, Optional<String>, CompletableFuture<ManagedAgentSession>> resume,
                  Consumer<ManagedSessionId> stop,
@@ -157,6 +164,7 @@ public final class BabysitWaker {
         this.startingOrClaimed = Objects.requireNonNull(startingOrClaimed, "startingOrClaimed");
         this.activity = Objects.requireNonNull(activity, "activity");
         this.row = Objects.requireNonNull(row, "row");
+        this.canReportActivity = Objects.requireNonNull(canReportActivity, "canReportActivity");
         this.submit = Objects.requireNonNull(submit, "submit");
         this.resume = Objects.requireNonNull(resume, "resume");
         this.stop = Objects.requireNonNull(stop, "stop");
@@ -182,6 +190,7 @@ public final class BabysitWaker {
                 id -> executions.isStarting(id) || claims.isClaimed(id),
                 id -> plugin.activityMonitor().current(id),
                 id -> Optional.ofNullable(DrydockSessionService.findIn(plugin.stateStore().state(), id)),
+                kind -> plugin.registry().activity(kind).isPresent(),
                 executions::submitPrompt,
                 (id, prompt) -> BabysitStateTransforms.activePairingOf(plugin.stateStore().state(), id)
                         .flatMap(sessionsFor)
@@ -212,6 +221,7 @@ public final class BabysitWaker {
                 id -> executions.isStarting(id) || claims.isClaimed(id),
                 id -> plugin.activityMonitor().current(id),
                 id -> Optional.ofNullable(DrydockSessionService.findIn(plugin.stateStore().state(), id)),
+                kind -> plugin.registry().activity(kind).isPresent(),
                 executions::submitPrompt,
                 (id, prompt) -> CompletableFuture.failedFuture(new DrydockSessionService.SessionBusyException(id)),
                 id -> { },
@@ -267,13 +277,16 @@ public final class BabysitWaker {
             // its next idle sample is a real one.
             wokenAt.remove(babysitterId);
         }
+        boolean reporterExpected = canReportActivity.test(session.get().agentKind());
         Decision decision = BabysitWakePolicy.decide(running.test(babysitterId),
-                startingOrClaimed.test(babysitterId), current, session.get().agentSessionId().isPresent());
+                startingOrClaimed.test(babysitterId), current, session.get().agentSessionId().isPresent(),
+                reporterExpected);
         if (decision == Decision.WAKE_VIA_SUBMIT && staleIdle(babysitterId)) {
             decision = Decision.SKIP_BUSY;
         }
         return switch (decision) {
-            case SKIP_BUSY, SKIP_UNBOUND -> CompletableFuture.completedFuture(new WakeOutcome.Skipped(decision));
+            case SKIP_BUSY, SKIP_UNBOUND -> CompletableFuture.completedFuture(
+                    new WakeOutcome.Skipped(decision, current));
             case WAKE_VIA_SUBMIT -> CompletableFuture.completedFuture(submitted(babysitterId,
                     submit.apply(babysitterId, pointer)));
             case WAKE_VIA_RESUME -> {
@@ -345,7 +358,7 @@ public final class BabysitWaker {
             }
             // Nothing was written: the agent ended or lost its input since the
             // decision. The next attempt decides afresh (a resume, typically).
-            case REFUSED -> new WakeOutcome.Skipped(Decision.SKIP_BUSY);
+            case REFUSED -> new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty());
             case FAILED -> new WakeOutcome.Failed(Optional.of(Decision.WAKE_VIA_SUBMIT),
                     "The pointer could not be written to the session's agent, or it ended right after");
         };
@@ -353,10 +366,10 @@ public final class BabysitWaker {
 
     private static WakeOutcome resumeFailure(ManagedSessionId babysitterId, Throwable cause) {
         if (cause instanceof DrydockSessionService.SessionBusyException) {
-            return new WakeOutcome.Skipped(Decision.SKIP_BUSY);
+            return new WakeOutcome.Skipped(Decision.SKIP_BUSY, Optional.empty());
         }
         if (cause instanceof DrydockSessionService.UnboundConversationException) {
-            return new WakeOutcome.Skipped(Decision.SKIP_UNBOUND);
+            return new WakeOutcome.Skipped(Decision.SKIP_UNBOUND, Optional.empty());
         }
         LOG.log(Level.WARNING, () -> "Resuming babysitter " + babysitterId + " failed: " + cause);
         return new WakeOutcome.Failed(Optional.of(Decision.WAKE_VIA_RESUME), String.valueOf(cause.getMessage()));
